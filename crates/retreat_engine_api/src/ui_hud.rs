@@ -1,9 +1,18 @@
-//! On-screen readouts a module changes while the game runs: lines of text and a crosshair. The
-//! engine draws them (`retreat_engine/src/ui_hud.rs`).
+//! On-screen readouts a module changes while the game runs: lines of text, a crosshair, bars (a
+//! health bar, a cooldown) and maps (a minimap with markers). The engine draws them
+//! (`retreat_engine/src/ui_hud.rs`).
 //!
 //! A module declares each widget with [`AppHudExt::register_hud_widget`] (an id, a place, a kind)
-//! and then only changes the [`UiHud`] resource: [`UiHud::set_text`], [`UiHud::set_visible`]. Set
-//! them in an `Update` system from game state (a rewind's replayed ticks never show).
+//! and then only changes the [`UiHud`] resource: [`UiHud::set_text`], [`UiHud::set_visible`],
+//! [`UiHud::set_fill`] (a bar), [`UiHud::set_map`] (a map). Set them in an `Update` system from game
+//! state (a rewind's replayed ticks never show).
+//!
+//! **Bars** ([`HudKind::Bar`], crawler phase 4): a box `width` x `height` pixels, filled from the
+//! left to its fill (0 to 1) in the style's color over the style's panel color (dark when none),
+//! with the widget's text centered on it. **Maps** ([`HudKind::Map`]): a square `size` pixels wide
+//! over the panel color, holding [`HudMap`] rectangles (walls) and markers (dots), both in map
+//! coordinates from 0 to 1 (x to the right, y downwards). Bars and maps stack at their anchor like
+//! text lines (each is its own block) and are drawn even without text.
 //!
 //! **Layout is computed from what is shown** ([`compute_hud_layout`], pure): widgets at one anchor
 //! stack in id order, hidden ones and text widgets with no text leave no gap, button panels at a top
@@ -52,6 +61,45 @@ pub enum HudKind {
     Text { font_size: f32 },
     /// A cross `size` pixels wide at the center of the view (its anchor is ignored).
     Crosshair { size: f32 },
+    /// A bar `width` x `height` pixels, filled to [`UiHud::set_fill`] (see the module docs).
+    Bar { width: f32, height: f32 },
+    /// A square map `size` pixels wide showing [`UiHud::set_map`] (see the module docs).
+    Map { size: f32 },
+}
+
+impl HudKind {
+    /// The box a bar or map takes (`None` for text and the crosshair).
+    pub fn box_size(&self) -> Option<Vec2> {
+        match *self {
+            HudKind::Bar { width, height } => Some(Vec2::new(width, height)),
+            HudKind::Map { size } => Some(Vec2::splat(size)),
+            HudKind::Text { .. } | HudKind::Crosshair { .. } => None,
+        }
+    }
+}
+
+/// A filled rectangle of a map (a wall), corners from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudMapRect {
+    pub min: Vec2,
+    pub max: Vec2,
+    pub color: Color,
+}
+
+/// A dot on a map: its middle (0 to 1), its width in pixels and color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudMapMarker {
+    pub at: Vec2,
+    pub size: f32,
+    pub color: Color,
+}
+
+/// What a map widget shows (see the module docs). Rectangles are drawn first, then markers in order
+/// (a later marker covers an earlier one). Points outside 0..1 are not drawn.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HudMap {
+    pub rects: Vec<HudMapRect>,
+    pub markers: Vec<HudMapMarker>,
 }
 
 /// What a module declares for one widget.
@@ -90,13 +138,16 @@ pub struct HudState {
     pub text: String,
     pub visible: bool,
     pub style: HudStyle,
+    /// How full a bar is, 0 to 1.
+    pub fill: f32,
+    /// What a map shows.
+    pub map: HudMap,
 }
 
 impl HudState {
     /// Whether it takes a place on screen: visible, and a text widget has text.
     pub fn is_drawn(&self) -> bool {
-        self.visible
-            && (matches!(self.widget.kind, HudKind::Crosshair { .. }) || !self.text.is_empty())
+        self.visible && (!matches!(self.widget.kind, HudKind::Text { .. }) || !self.text.is_empty())
     }
 }
 
@@ -120,6 +171,8 @@ impl UiHud {
             text: String::new(),
             visible: widget.visible,
             style: HudStyle::default(),
+            fill: 0.0,
+            map: HudMap::default(),
         };
         assert!(
             self.widgets.insert(widget.id, state).is_none(),
@@ -160,6 +213,43 @@ impl UiHud {
 
     pub fn set_style(&mut self, id: &str, style: HudStyle) -> Result<(), String> {
         self.state_mut(id)?.style = style;
+        Ok(())
+    }
+
+    /// Whether the bar's fill is already `fill` (see [`UiHud::has_text`]).
+    pub fn has_fill(&self, id: &str, fill: f32) -> bool {
+        self.widget(id)
+            .is_some_and(|state| state.fill == fill.clamp(0.0, 1.0))
+    }
+
+    /// Sets how full a bar is (clamped to 0..1; a NaN counts as 0).
+    pub fn set_fill(&mut self, id: &str, fill: f32) -> Result<(), String> {
+        let state = self.state_mut(id)?;
+        if state.widget.kind.box_size().is_none()
+            || matches!(state.widget.kind, HudKind::Map { .. })
+        {
+            return Err(format!("HUD widget `{id}` is not a bar"));
+        }
+        state.fill = if fill.is_nan() {
+            0.0
+        } else {
+            fill.clamp(0.0, 1.0)
+        };
+        Ok(())
+    }
+
+    /// Whether the map already shows `map`.
+    pub fn has_map(&self, id: &str, map: &HudMap) -> bool {
+        self.widget(id).is_some_and(|state| state.map == *map)
+    }
+
+    /// Sets what a map shows.
+    pub fn set_map(&mut self, id: &str, map: HudMap) -> Result<(), String> {
+        let state = self.state_mut(id)?;
+        if !matches!(state.widget.kind, HudKind::Map { .. }) {
+            return Err(format!("HUD widget `{id}` is not a map"));
+        }
+        state.map = map;
         Ok(())
     }
 
@@ -240,7 +330,8 @@ pub struct HudOccupied {
     pub top_right: f32,
 }
 
-/// Widgets drawn together: one crosshair, one text line, or the lines sharing a panel.
+/// Widgets drawn together: one crosshair, one text line, one bar or map, or the lines sharing a
+/// panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HudBlock {
     pub anchor: HudAnchor,
@@ -288,6 +379,19 @@ pub fn compute_hud_layout(
                     rect,
                     panel: None,
                     lines: vec![(id, rect)],
+                });
+            }
+            HudKind::Bar { .. } | HudKind::Map { .. } => {
+                // Its own block: nothing joins it (its panel color is its background).
+                let size = state
+                    .widget
+                    .kind
+                    .box_size()
+                    .expect("a bar or map has a box");
+                groups.push(TextGroup {
+                    anchor: state.widget.anchor,
+                    panel: None,
+                    lines: vec![(id, size.y)],
                 });
             }
             HudKind::Text { font_size } => {
@@ -423,7 +527,93 @@ mod tests {
             text: id.to_string(),
             visible: true,
             style: HudStyle::default(),
+            fill: 0.0,
+            map: HudMap::default(),
         }
+    }
+
+    fn boxed(id: &'static str, anchor: HudAnchor, kind: HudKind) -> HudState {
+        let mut state = text(id, anchor);
+        state.widget.kind = kind;
+        state.text.clear();
+        state
+    }
+
+    #[test]
+    fn bars_and_maps_stack_like_lines_without_text_and_never_share_a_panel() {
+        let bar = HudKind::Bar {
+            width: 300.0,
+            height: 14.0,
+        };
+        let widgets = [
+            boxed("a_health", HudAnchor::BottomCenter, bar),
+            boxed("b_mana", HudAnchor::BottomCenter, bar),
+            paneled("c_note", HudAnchor::BottomCenter, 0.0),
+            boxed("map", HudAnchor::BottomRight, HudKind::Map { size: 180.0 }),
+        ];
+        let blocks = layout(&widgets, VIEW, HudOccupied::default());
+        assert_eq!(
+            blocks.len(),
+            4,
+            "every bar and the map are blocks of their own"
+        );
+        let (health, mana, note) = (
+            rect(&blocks, "a_health"),
+            rect(&blocks, "b_mana"),
+            rect(&blocks, "c_note"),
+        );
+        assert_eq!(health.height, 14.0);
+        assert_eq!(health.top + health.height, 720.0 - PANEL_MARGIN);
+        assert_eq!(mana.top + mana.height, health.top - PANEL_GAP);
+        assert!(note.top + note.height <= mana.top);
+        let map = rect(&blocks, "map");
+        assert_eq!(map.height, 180.0);
+        assert_eq!(map.top + map.height, 720.0 - PANEL_MARGIN);
+        // A hidden bar leaves no gap.
+        let mut hidden = widgets.clone();
+        hidden[0].visible = false;
+        let blocks = layout(&hidden, VIEW, HudOccupied::default());
+        assert_eq!(rect(&blocks, "b_mana").top, health.top);
+    }
+
+    #[test]
+    fn fills_are_clamped_and_only_bars_take_them() {
+        let mut hud = UiHud::default();
+        hud.register(HudWidget {
+            id: "bar",
+            anchor: HudAnchor::BottomCenter,
+            kind: HudKind::Bar {
+                width: 100.0,
+                height: 10.0,
+            },
+            visible: true,
+        });
+        hud.register(HudWidget {
+            id: "map",
+            anchor: HudAnchor::BottomRight,
+            kind: HudKind::Map { size: 100.0 },
+            visible: true,
+        });
+        hud.set_fill("bar", 1.5).unwrap();
+        assert!(hud.has_fill("bar", 1.0));
+        hud.set_fill("bar", f32::NAN).unwrap();
+        assert!(hud.has_fill("bar", 0.0));
+        assert!(hud.set_fill("map", 0.5).unwrap_err().contains("not a bar"));
+        let map = HudMap {
+            rects: Vec::new(),
+            markers: vec![HudMapMarker {
+                at: Vec2::splat(0.5),
+                size: 6.0,
+                color: Color::WHITE,
+            }],
+        };
+        hud.set_map("map", map.clone()).unwrap();
+        assert!(hud.has_map("map", &map));
+        assert!(hud.set_map("bar", map).unwrap_err().contains("not a map"));
+        assert!(
+            hud.widget("bar").unwrap().is_drawn(),
+            "a bar is drawn without text"
+        );
     }
 
     fn paneled(id: &'static str, anchor: HudAnchor, shade: f32) -> HudState {

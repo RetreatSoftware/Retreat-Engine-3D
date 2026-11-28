@@ -1,0 +1,40 @@
+# HUD bars and maps (crawler phase 4): two bars at the bottom center (filled, with text, colors),
+# a map at the bottom right with walls and markers, hiding a bar re-flows the other.
+# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/hud_boxes.cmds
+# Expected pictures:
+#   hud_boxes.png:        bottom center two bars: the lower one "Health 75 / 100" three quarters red,
+#                         the upper one "Mana 20 / 80" a quarter blue; bottom right a dark square
+#                         map with a grey frame, a grey wall across its middle, a white dot in the
+#                         middle-left and a small orange dot top right.
+#   hud_boxes_hidden.png: the health bar hidden: the mana bar has moved down into its place; the
+#                         map has no markers left, only its walls.
+
+ui.show_widget demo_bar_a
+ui.show_widget demo_bar_b
+ui.show_widget demo_map
+ui.set_text demo_bar_a Health 75 / 100
+ui.set_text_color demo_bar_a 0.8 0.15 0.15
+ui.set_fill demo_bar_a 0.75
+ui.set_text demo_bar_b Mana 20 / 80
+ui.set_text_color demo_bar_b 0.2 0.35 0.9
+ui.set_fill demo_bar_b 0.25
+assert.ui_bar demo_bar_a 0.75
+assert.ui_bar demo_bar_b 0.25
+ui.map_rect demo_map 0 0 1 0.02 0.5 0.5 0.5
+ui.map_rect demo_map 0 0.98 1 1 0.5 0.5 0.5
+ui.map_rect demo_map 0 0 0.02 1 0.5 0.5 0.5
+ui.map_rect demo_map 0.98 0 1 1 0.5 0.5 0.5
+ui.map_rect demo_map 0.2 0.48 0.8 0.52 0.5 0.5 0.5
+ui.map_marker demo_map 0.25 0.6 10 1 1 1
+ui.map_marker demo_map 0.85 0.15 6 1 0.55 0.1
+assert.ui_map_markers demo_map 2
+assert.ui_map_marker demo_map 0 0.25 0.6
+wait 3
+snapshot hud_boxes
+ui.hide_widget demo_bar_a
+ui.clear_map demo_map
+ui.map_rect demo_map 0.2 0.48 0.8 0.52 0.5 0.5 0.5
+assert.ui_map_markers demo_map 0
+wait 3
+snapshot hud_boxes_hidden
+quit

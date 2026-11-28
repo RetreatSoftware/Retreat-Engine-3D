@@ -5,7 +5,7 @@ use retreat_engine::net::harness::{HarnessConfig, NetHarness};
 use retreat_engine::net::link::LinkConditions;
 use retreat_engine_api::{
     AppNetStateExt, NetInterestRadius, NetInterestZone, NetServerDriven, NetState, NetViewer,
-    PhysicsBody, PhysicsVelocitySet, RetiredEntity,
+    NetZoneWide, PhysicsBody, PhysicsVelocitySet, RetiredEntity,
 };
 use serde::{Deserialize, Serialize};
 
@@ -118,6 +118,36 @@ fn clients_get_only_what_is_in_their_zone_and_near_them() {
     assert_eq!(mark(dungeon, "everyone"), Some(1));
     assert_eq!(mark(dungeon, "fountain"), None);
     assert_eq!(mark(dungeon, "monster"), Some(4));
+}
+
+#[test]
+fn a_zone_wide_thing_reaches_every_viewer_of_its_zone_however_far() {
+    let mut harness = harness();
+    harness
+        .server_app
+        .world_mut()
+        .insert_resource(NetInterestRadius(Some(50.0)));
+    spawn_viewer(&mut harness, 0, "dungeon", 500.0);
+    spawn_viewer(&mut harness, 1, "city", 0.0);
+    spawn_thing(&mut harness, "portal", Some("dungeon"), 700.0, 5);
+    spawn_thing(&mut harness, "far_rat", Some("dungeon"), 700.0, 6);
+    let world = harness.server_app.world_mut();
+    let portal = find(world, "portal").expect("spawned");
+    world.entity_mut(portal).insert(NetZoneWide);
+    harness.run_idle(80);
+    let dungeon = harness.client_apps[0].world_mut();
+    assert_eq!(
+        mark(dungeon, "portal"),
+        Some(5),
+        "zone-wide: the radius does not apply"
+    );
+    assert_eq!(
+        mark(dungeon, "far_rat"),
+        None,
+        "the same place without it is too far"
+    );
+    let city = harness.client_apps[1].world_mut();
+    assert_eq!(mark(city, "portal"), None, "another zone never gets it");
 }
 
 #[test]

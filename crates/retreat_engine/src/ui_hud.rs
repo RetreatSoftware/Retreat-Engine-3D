@@ -56,6 +56,7 @@ impl Plugin for UiHudPlugin {
                 "assert.ui_panel <widget> <r> <g> <b> <a>",
                 assert_panel_command,
             );
+        crate::ui_hud_boxes::register_box_commands(app);
     }
 }
 
@@ -177,6 +178,23 @@ fn spawn_block(commands: &mut Commands, hud: &UiHud, block: &HudBlock) {
                                 TextColor(state.style.color),
                                 TextLayout::no_wrap(),
                             ));
+                    }
+                    HudKind::Bar { width, height } => {
+                        crate::ui_hud_boxes::spawn_bar(
+                            background,
+                            name,
+                            state,
+                            width.min(rect.width),
+                            height,
+                        );
+                    }
+                    HudKind::Map { size } => {
+                        crate::ui_hud_boxes::spawn_map(
+                            background,
+                            name,
+                            state,
+                            size.min(rect.width),
+                        );
                     }
                     HudKind::Crosshair { size } => {
                         let color = state.style.color;

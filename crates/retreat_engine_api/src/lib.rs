@@ -125,7 +125,7 @@ pub use net::{
 };
 pub use net_interest::{
     INTEREST_HYSTERESIS, NetInterestRadius, NetInterestZone, NetServerDriven, NetViewer,
-    is_interesting,
+    NetZoneWide, is_interesting,
 };
 pub use net_pose::NetPose;
 pub use net_state::{
@@ -166,8 +166,8 @@ pub use ui_grid::{
 };
 pub use ui_hud::{
     AppHudExt, HUD_LINE_HEIGHT, HUD_PANEL_PADDING, HUD_TEXT_WIDTH, HudAnchor, HudBlock, HudKind,
-    HudOccupied, HudState, HudStyle, HudWidget, UiHud, bottom_area_height, compute_hud_layout,
-    hud_occupied_by_panels, top_area_bottom,
+    HudMap, HudMapMarker, HudMapRect, HudOccupied, HudState, HudStyle, HudWidget, UiHud,
+    bottom_area_height, compute_hud_layout, hud_occupied_by_panels, top_area_bottom,
 };
 pub use ui_panel::{
     AppUiExt, BUTTON_HEIGHT, ButtonRect, COLUMN_BUTTON_WIDTH, FieldRect, MIN_BUTTON_HEIGHT,

@@ -9,6 +9,8 @@
 //! - [`NetViewer`] on a client's own character: where that client looks from (its zone and its
 //!   `Transform`). A client without a viewer (a login screen) gets no zoned entity.
 //! - [`NetInterestRadius`]: how far a viewer sees inside its zone (`None`: the whole zone).
+//! - [`NetZoneWide`] on a zoned entity: every viewer of the zone gets it, the radius does not apply
+//!   (crawler phase 4: the announced entrance portal and the kill reveal on the minimap).
 //!
 //! The rule is the pure [`is_interesting`]; the server applies it per client, together with
 //! [`crate::NetPrivateTo`], to bodies and module states alike (an entity's module states follow
@@ -30,6 +32,12 @@ pub struct NetInterestZone(pub String);
 pub struct NetViewer {
     pub client_id: u32,
 }
+
+/// On a zoned entity, on the server: every viewer in its zone gets it, however far
+/// ([`NetInterestRadius`] is ignored for it). For the few things a whole place must know about (an
+/// announced portal, a kill reveal on the minimap); not replicated.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetZoneWide;
 
 /// How far (metres, horizontal and vertical together) a viewer sees zoned entities in its own zone;
 /// `None` (the default): the whole zone.

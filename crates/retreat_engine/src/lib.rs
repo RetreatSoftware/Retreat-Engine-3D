@@ -44,6 +44,7 @@ mod state_hash;
 mod storage;
 mod ui_grids;
 mod ui_hud;
+mod ui_hud_boxes;
 mod ui_panels;
 mod ui_text_fields;
 mod visual_effects;

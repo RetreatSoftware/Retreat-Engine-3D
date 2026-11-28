@@ -7,6 +7,7 @@
 
 mod drop_box;
 mod greeting;
+mod hud_boxes;
 mod item_grids;
 mod pickup;
 mod scene;
@@ -37,6 +38,8 @@ fn add_sandbox_plugins(app: &mut App) {
     app.add_plugins(pickup::PickupPlugin);
     // A demo text field (`greeting` panel, `sandbox.greet`).
     app.add_plugins(greeting::GreetingPlugin);
+    // A demo of HUD bars and a map (`demo_bar_a`, `demo_bar_b`, `demo_map`).
+    app.add_plugins(hud_boxes::HudBoxesPlugin);
     // A demo of item grid windows (`sandbox.grids_show`, `sandbox.grid_put`).
     app.add_plugins(item_grids::ItemGridsPlugin);
     app.add_plugins((

@@ -38,7 +38,7 @@ use retreat_engine_api::{
     MAX_REWIND_TICKS, NetAllowedCommands, NetClientJoined, NetClientLeft, NetClientRejoined,
     NetCommandSender, NetIdentity, NetIdentityDecision, NetIdentityRequest, NetInputTick,
     NetInterestRadius, NetInterestZone, NetPlayerIds, NetPrivateTo, NetStateRegistry, NetViewer,
-    RetiredEntity, is_interesting, run_command_line,
+    NetZoneWide, RetiredEntity, is_interesting, run_command_line,
 };
 
 use super::body_state::{BodyState, read_replicated_body_states};
@@ -648,8 +648,8 @@ fn server_after_tick(world: &mut World) {
 struct InterestPicture {
     /// Entities sent to one client only, and that client.
     private: BTreeMap<String, ConnectionId>,
-    /// Zoned entities: zone and position.
-    zoned: BTreeMap<String, (String, Vec3)>,
+    /// Zoned entities: zone, position and whether the whole zone sees it (`NetZoneWide`).
+    zoned: BTreeMap<String, (String, Vec3, bool)>,
     /// Each client's viewer: zone and position.
     viewers: BTreeMap<ConnectionId, (String, Vec3)>,
     radius: Option<f32>,
@@ -659,13 +659,13 @@ impl InterestPicture {
     fn read(world: &mut World) -> Self {
         let private = private_entities(world);
         let mut zoned_query =
-            world.query_filtered::<(&Name, &NetInterestZone, &Transform), Without<RetiredEntity>>();
+            world.query_filtered::<(&Name, &NetInterestZone, &Transform, Has<NetZoneWide>), Without<RetiredEntity>>();
         let zoned = zoned_query
             .iter(world)
-            .map(|(name, zone, transform)| {
+            .map(|(name, zone, transform, zone_wide)| {
                 (
                     name.as_str().to_string(),
-                    (zone.0.clone(), transform.translation),
+                    (zone.0.clone(), transform.translation, zone_wide),
                 )
             })
             .collect();
@@ -695,15 +695,19 @@ impl InterestPicture {
         if self.private.get(name).is_some_and(|owner| *owner != id) {
             return false;
         }
-        let entity = self
-            .zoned
-            .get(name)
-            .map(|(zone, position)| (zone.as_str(), *position));
+        let zoned = self.zoned.get(name);
+        let entity = zoned.map(|(zone, position, _)| (zone.as_str(), *position));
+        // A zone-wide entity (an announced portal) reaches every viewer of its zone.
+        let radius = if zoned.is_some_and(|(_, _, zone_wide)| *zone_wide) {
+            None
+        } else {
+            self.radius
+        };
         let viewer = self
             .viewers
             .get(&id)
             .map(|(zone, position)| (zone.as_str(), *position));
-        is_interesting(entity, viewer, self.radius, seen)
+        is_interesting(entity, viewer, radius, seen)
     }
 }
 
