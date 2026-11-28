@@ -270,3 +270,59 @@ fn server_driven_characters_cost_clients_no_corrections() {
         );
     }
 }
+
+#[test]
+fn an_unchanged_thing_comes_back_to_a_viewer_that_returns() {
+    let mut harness = harness();
+    harness
+        .server_app
+        .world_mut()
+        .insert_resource(NetInterestRadius(Some(50.0)));
+    let viewer = spawn_viewer(&mut harness, 0, "city", 0.0);
+    spawn_viewer(&mut harness, 1, "city", 0.0);
+    spawn_thing(&mut harness, "fountain", Some("city"), 10.0, 2);
+    harness.run_idle(60);
+    assert_eq!(
+        mark(harness.client_apps[0].world_mut(), "fountain"),
+        Some(2)
+    );
+    harness.server_app.world_mut().entity_mut(viewer).insert((
+        Transform::from_xyz(500.0, 0.0, 0.0),
+        NetInterestZone("dungeon".to_string()),
+    ));
+    harness.run_idle(60);
+    assert_eq!(mark(harness.client_apps[0].world_mut(), "fountain"), None);
+    // Back, and nothing about the fountain changed meanwhile.
+    harness.server_app.world_mut().entity_mut(viewer).insert((
+        Transform::from_xyz(0.0, 0.0, 0.0),
+        NetInterestZone("city".to_string()),
+    ));
+    harness.run_idle(60);
+    assert_eq!(
+        mark(harness.client_apps[0].world_mut(), "fountain"),
+        Some(2)
+    );
+}
+
+#[test]
+fn a_thing_already_there_reaches_a_viewer_that_appears_later() {
+    let mut harness = harness();
+    harness
+        .server_app
+        .world_mut()
+        .insert_resource(NetInterestRadius(Some(50.0)));
+    spawn_thing(&mut harness, "fountain", Some("city"), 10.0, 2);
+    spawn_viewer(&mut harness, 1, "city", 0.0);
+    harness.run_idle(60);
+    assert_eq!(
+        mark(harness.client_apps[0].world_mut(), "fountain"),
+        None,
+        "no viewer yet"
+    );
+    spawn_viewer(&mut harness, 0, "city", 0.0);
+    harness.run_idle(60);
+    assert_eq!(
+        mark(harness.client_apps[0].world_mut(), "fountain"),
+        Some(2)
+    );
+}
