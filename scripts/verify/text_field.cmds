@@ -1,5 +1,5 @@
 # A UI text field (crawler plan CE2): focus, typing, no input action while typing, the length
-# limit, submitting, and the placeholder.
+# limit, submitting (which releases the focus), and the placeholder.
 # Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/text_field.cmds
 # Expected pictures:
 #   text_field_empty.png:     top right a "Greeting" panel: a dark field with the grey hint
@@ -37,7 +37,13 @@ snapshot text_field_typed
 ui.press greeting greet
 wait 2
 assert.ui_text greeting_text Hello, Ada Lovelace!
-ui.unfocus_field
+# The press submitted the field, which released its focus (no click elsewhere needed).
+assert.ui_not_focused
+# Enter on the focused field (`ui.submit_field`) also releases it.
+ui.focus_field greeting name
+wait 1
+assert.ui_focused greeting name
+ui.submit_field greeting name
 wait 2
 assert.ui_not_focused
 # Without the focus, W is an input action again.

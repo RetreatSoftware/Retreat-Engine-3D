@@ -14,7 +14,9 @@
 //!
 //! Submitting (Enter on the focused field, or `ui.submit_field`) runs
 //! `<submit_command> <text>` through `dispatch_command_line` on the next `Update`, never inside
-//! another command. An empty field submits nothing.
+//! another command, and releases the field's keyboard focus (decided 2026-11-28, crawler phase 5:
+//! after Enter in a chat field the keys move the character again). An empty field submits nothing
+//! (and is released too).
 //!
 //! Commands: `ui.focus_field <panel> <field>`, `ui.unfocus_field`, `ui.type_text <text...>` (types
 //! into the focused field, as a keyboard would), `ui.set_field <panel> <field> [text...]`,
@@ -243,6 +245,11 @@ fn submit_pending_fields(world: &mut World) {
         let text = widget_text(&editable);
         if field.field.clear_on_submit {
             replace_widget_text(&field.field, &mut editable, "");
+        }
+        // Submitting releases the field's focus, so the keys are input actions again (Enter sends
+        // a chat line, then the player walks on).
+        if world.resource::<InputFocus>().get() == Some(entity) {
+            world.resource_mut::<InputFocus>().clear();
         }
         let Some(line) = text_field_submit_line(&field.field, &text) else {
             continue;
