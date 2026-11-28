@@ -19,7 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned to the toolchain this PC builds with (`rustc --version`), so CI and the local gates
+      # see the same lints. Change it together with the local default toolchain, never alone.
+      - uses: dtolnay/rust-toolchain@1.98.1
         with:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
