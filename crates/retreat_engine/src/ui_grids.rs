@@ -21,9 +21,9 @@ use bevy::window::PrimaryWindow;
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandOutcome, CommandResult, GRID_FOOTER_TEXT_SIZE,
     GRID_TITLE_TEXT_SIZE, GridLayout, GridWindowRect, HudState, PanelRect, UiGridDrag, UiGridItem,
-    UiGridShape, UiGridView, UiGrids, UiHud, UiPanels, UiTextFields, cell_at, cells_rect,
-    compute_grid_layout, drop_command_line, drop_origin, fits_at, item_at, item_rect, tooltip_rect,
-    top_area_bottom,
+    UiGridShape, UiGridView, UiGrids, UiHud, UiPanels, UiTextFields, bottom_area_height, cell_at,
+    cells_rect, compute_grid_layout_between, drop_command_line, drop_origin, fits_at, item_at,
+    item_rect, tooltip_rect, top_area_bottom,
 };
 
 use crate::asset_paths::{load_asset, resolve_asset_location};
@@ -188,17 +188,28 @@ fn viewport(cameras: &Query<&Camera, With<Camera3d>>) -> Option<Vec2> {
     cameras.iter().find_map(Camera::logical_viewport_size)
 }
 
-/// How far down the top of the view is taken (button panels and HUD text at the top): the windows
-/// stay below it (the contract's `top_area_bottom`).
-fn reserved_top(panels: Option<&UiPanels>, hud: Option<&UiHud>, viewport: Vec2) -> f32 {
-    let no_panels = UiPanels::default();
-    let widgets: Vec<&HudState> = hud.map(|hud| hud.widgets().collect()).unwrap_or_default();
-    top_area_bottom(panels.unwrap_or(&no_panels), &widgets, viewport)
+/// What the windows must leave free: the top of the view down to the button panels and HUD text
+/// there (the contract's `top_area_bottom`), and the bottom HUD text (`bottom_area_height`, added
+/// in crawler phase 3 for the readouts at the bottom left).
+#[derive(PartialEq, Clone, Copy, Default, Debug)]
+struct ReservedRoom {
+    top: f32,
+    bottom: f32,
 }
 
-fn current_layout(grids: &UiGrids, viewport: Vec2, reserved_top: f32) -> GridLayout {
+fn reserved_room(panels: Option<&UiPanels>, hud: Option<&UiHud>, viewport: Vec2) -> ReservedRoom {
+    let no_panels = UiPanels::default();
+    let widgets: Vec<&HudState> = hud.map(|hud| hud.widgets().collect()).unwrap_or_default();
+    let panels = panels.unwrap_or(&no_panels);
+    ReservedRoom {
+        top: top_area_bottom(panels, &widgets, viewport),
+        bottom: bottom_area_height(panels, &widgets, viewport),
+    }
+}
+
+fn current_layout(grids: &UiGrids, viewport: Vec2, reserved: ReservedRoom) -> GridLayout {
     let views: Vec<(&str, &UiGridView)> = grids.views().collect();
-    compute_grid_layout(&views, viewport, reserved_top)
+    compute_grid_layout_between(&views, viewport, reserved.top, reserved.bottom)
 }
 
 fn node_at(rect: PanelRect) -> Node {
@@ -338,7 +349,7 @@ struct WindowsShown {
     scroll: Vec<u32>,
     dragged: Option<(String, String)>,
     viewport: Vec2,
-    reserved_top: f32,
+    reserved: ReservedRoom,
 }
 
 /// What the overlay layer shows.
@@ -349,7 +360,7 @@ struct OverlayShown {
     windows: Option<WindowsShown>,
 }
 
-fn windows_shown(grids: &UiGrids, viewport: Vec2, reserved_top: f32) -> WindowsShown {
+fn windows_shown(grids: &UiGrids, viewport: Vec2, reserved: ReservedRoom) -> WindowsShown {
     WindowsShown {
         views: grids
             .views()
@@ -360,7 +371,7 @@ fn windows_shown(grids: &UiGrids, viewport: Vec2, reserved_top: f32) -> WindowsS
             .drag()
             .map(|drag| (drag.grid.clone(), drag.item.clone())),
         viewport,
-        reserved_top,
+        reserved,
     }
 }
 
@@ -391,8 +402,8 @@ fn rebuild_windows_when_needed(
     {
         return;
     }
-    let reserved_top = reserved_top(panels.as_deref(), hud.as_deref(), viewport);
-    let shown = windows_shown(&grids, viewport, reserved_top);
+    let reserved = reserved_room(panels.as_deref(), hud.as_deref(), viewport);
+    let shown = windows_shown(&grids, viewport, reserved);
     if last.as_ref() == Some(&shown) {
         return;
     }
@@ -400,7 +411,7 @@ fn rebuild_windows_when_needed(
     for root in &roots {
         commands.entity(root).despawn();
     }
-    let layout = current_layout(&grids, viewport, reserved_top);
+    let layout = current_layout(&grids, viewport, reserved);
     if layout.windows.is_empty() {
         return;
     }
@@ -580,11 +591,11 @@ fn rebuild_overlay_when_needed(
     if !grids.is_changed() && !panels_changed && last.is_some() {
         return;
     }
-    let reserved_top = reserved_top(panels.as_deref(), hud.as_deref(), viewport);
+    let reserved = reserved_room(panels.as_deref(), hud.as_deref(), viewport);
     let shown = OverlayShown {
         hovered: grids.hovered().map(|(g, i)| (g.to_string(), i.to_string())),
         drag: grids.drag().cloned(),
-        windows: Some(windows_shown(&grids, viewport, reserved_top)),
+        windows: Some(windows_shown(&grids, viewport, reserved)),
     };
     if last.as_ref() == Some(&shown) {
         return;
@@ -593,7 +604,7 @@ fn rebuild_overlay_when_needed(
     for root in &roots {
         commands.entity(root).despawn();
     }
-    let layout = current_layout(&grids, viewport, reserved_top);
+    let layout = current_layout(&grids, viewport, reserved);
     let mut root = commands.spawn((
         Name::new("ui/grids_overlay"),
         GridOverlayRoot,
@@ -873,7 +884,7 @@ fn handle_pointer(
     let layout = current_layout(
         &grids,
         viewport,
-        reserved_top(panels.as_deref(), hud.as_deref(), viewport),
+        reserved_room(panels.as_deref(), hud.as_deref(), viewport),
     );
     let hit = hit_at(&grids, &layout, cursor);
     if scrolled != 0.0

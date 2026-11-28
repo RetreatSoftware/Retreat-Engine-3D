@@ -334,8 +334,19 @@ pub fn compute_grid_layout(
     viewport: Vec2,
     reserved_top: f32,
 ) -> GridLayout {
+    compute_grid_layout_between(views, viewport, reserved_top, 0.0)
+}
+
+/// [`compute_grid_layout`] in the room between `reserved_top` and `reserved_bottom` pixels taken
+/// at the bottom (HUD text anchored at the bottom: the windows never cover it). Pure.
+pub fn compute_grid_layout_between(
+    views: &[(&str, &UiGridView)],
+    viewport: Vec2,
+    reserved_top: f32,
+    reserved_bottom: f32,
+) -> GridLayout {
     let room_top = reserved_top.clamp(0.0, viewport.y);
-    let room_height = viewport.y - room_top;
+    let room_height = (viewport.y - room_top - reserved_bottom.max(0.0)).max(0.0);
     let mut ordered: Vec<&(&str, &UiGridView)> = views.iter().collect();
     ordered.sort_by(|a, b| a.1.order.cmp(&b.1.order).then(a.0.cmp(b.0)));
     if ordered.is_empty() {
@@ -1040,5 +1051,32 @@ mod tests {
         // The cells are the largest that fit: more room, bigger cells.
         let taller = compute_grid_layout(&views, Vec2::new(1264.0, 825.0), 290.0);
         assert!(taller.cell > layout.cell);
+    }
+}
+
+#[cfg(test)]
+mod bottom_tests {
+    use super::*;
+
+    #[test]
+    fn windows_stay_above_the_bottom_room_and_shrink_to_fit() {
+        let view = UiGridView {
+            title: "Bag".to_string(),
+            columns: 6,
+            rows: 6,
+            visible_rows: 0,
+            shape: UiGridShape::Cells,
+            items: Vec::new(),
+            drop_command: "bag.put".to_string(),
+            order: 0,
+            footer: String::new(),
+        };
+        let viewport = Vec2::new(1280.0, 720.0);
+        let free = compute_grid_layout_between(&[("bag", &view)], viewport, 100.0, 0.0);
+        let squeezed = compute_grid_layout_between(&[("bag", &view)], viewport, 100.0, 300.0);
+        assert!(squeezed.cell < free.cell);
+        let window = &squeezed.windows[0].rect;
+        assert!(window.top >= 100.0);
+        assert!(window.top + window.height <= 720.0 - 300.0, "{window:?}");
     }
 }

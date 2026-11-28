@@ -328,3 +328,69 @@ pub fn apply_module_states(world: &mut World, server: &[ModuleState], keep: &BTr
         }
     }
 }
+
+/// The names of the entities `states` marks server-driven (`NetServerDriven`): clients take their
+/// values as they come and never correct for them.
+pub fn server_driven_names(states: &[ModuleState]) -> BTreeSet<String> {
+    use retreat_engine_api::NetState;
+    states
+        .iter()
+        .filter(|state| state.id == retreat_engine_api::NetServerDriven::ID)
+        .map(|state| state.entity.clone())
+        .collect()
+}
+
+/// Writes the server's newest module states of the server-driven entities `driven` (`server` is the
+/// whole sorted list): values are set, values the server no longer lists are removed, an entity the
+/// client lacks is created and a bodyless driven entity the server no longer lists is despawned. No
+/// other entity is touched.
+pub fn apply_driven_module_states(
+    world: &mut World,
+    server: &[ModuleState],
+    driven: &BTreeSet<String>,
+) {
+    let Some(registry) = world.get_resource::<NetStateRegistry>().cloned() else {
+        return;
+    };
+    let mut by_name: BTreeMap<String, Entity> = BTreeMap::new();
+    let mut named = world
+        .query_filtered::<(Entity, &Name), (Without<PhysicsProxyOf>, Without<RetiredEntity>)>();
+    for (entity, name) in named.iter(world) {
+        if driven.contains(name.as_str()) {
+            by_name.insert(name.as_str().to_string(), entity);
+        }
+    }
+    let wanted: BTreeSet<(&str, &str)> = server
+        .iter()
+        .filter(|state| driven.contains(&state.entity))
+        .map(|state| (state.entity.as_str(), state.id.as_str()))
+        .collect();
+    let listed: BTreeSet<&str> = wanted.iter().map(|(entity, _)| *entity).collect();
+    for (name, entity) in by_name.clone() {
+        if !listed.contains(name.as_str()) {
+            if world.get::<PhysicsBody>(entity).is_none() {
+                world.despawn(entity);
+                by_name.remove(&name);
+            }
+            continue;
+        }
+        for kind in registry.types() {
+            if !wanted.contains(&(name.as_str(), kind.id)) {
+                (kind.remove)(world, entity);
+            }
+        }
+    }
+    for state in server.iter().filter(|state| driven.contains(&state.entity)) {
+        let Some(kind) = registry.get(&state.id) else {
+            continue;
+        };
+        let entity = *by_name.entry(state.entity.clone()).or_insert_with(|| {
+            world
+                .spawn((Name::new(state.entity.clone()), MadeFromState))
+                .id()
+        });
+        if let Err(message) = (kind.write)(world, entity, &state.data) {
+            error!("applying `{}`: {message}", state.entity);
+        }
+    }
+}

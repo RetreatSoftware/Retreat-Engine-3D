@@ -12,8 +12,8 @@
 //! [`split_into_chunks`] cuts a state into datagram-sized messages. The client keeps the last listed
 //! value of everything ([`StateAssembler`]) and fills omitted ones in from it, so
 //! `process_client_states` still compares and corrects whole, sorted lists. A delta that arrives before
-//! the client has seen any full state is discarded. The rule is the same for every client, so the
-//! server encodes once per broadcast.
+//! the client has seen any full state is discarded. The server encodes per client (each has its own
+//! encoder), because each client may see a different part of the world (`NetPrivateTo`, interest).
 
 use std::collections::BTreeMap;
 
@@ -36,6 +36,26 @@ pub const MAX_STATE_PAYLOAD_BYTES: usize = 1100;
 pub struct ReplicatedState {
     pub bodies: Vec<BodyState>,
     pub states: Vec<ModuleState>,
+}
+
+impl ReplicatedState {
+    /// Every entity name it lists (bodies and module states).
+    pub fn names(&self) -> std::collections::BTreeSet<String> {
+        self.bodies
+            .iter()
+            .map(|body| body.name.clone())
+            .chain(self.states.iter().map(|state| state.entity.clone()))
+            .collect()
+    }
+
+    /// Every entity name it lists, borrowed.
+    pub fn names_ref(&self) -> std::collections::BTreeSet<&str> {
+        self.bodies
+            .iter()
+            .map(|body| body.name.as_str())
+            .chain(self.states.iter().map(|state| state.entity.as_str()))
+            .collect()
+    }
 }
 
 /// Cuts a state into message-sized pieces, in order: bodies in groups of

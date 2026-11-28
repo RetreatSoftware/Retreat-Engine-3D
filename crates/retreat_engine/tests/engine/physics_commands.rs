@@ -322,3 +322,38 @@ quit
         "{failure}"
     );
 }
+
+#[test]
+fn nav_path_goes_around_a_wall_and_finds_none_into_one() {
+    let (_, failure) = run_script(
+        "physics.spawn_wall divider 0 1.5 -2 1 3 16\n\
+         wait 1\n\
+         nav.path 0 0.5 0.4 -5 -5 5 -5\n\
+         assert.nav_no_path 0 0.5 0.4 -5 -5 0 -5\n\
+         quit\n",
+    );
+    assert_eq!(failure, None);
+    let (_, failure) = run_script(
+        "physics.spawn_wall divider 0 1.5 0 1 3 20\n\
+         wait 1\n\
+         nav.path 0 0.5 0.4 -5 -5 5 -5\n",
+    );
+    assert!(failure.unwrap().contains("no path"));
+}
+
+#[test]
+fn a_swing_touches_what_its_arc_reaches_and_a_wall_stops_it() {
+    let (_, failure) = run_script(
+        "physics.spawn_character target -3.5 0.9 5 0.5 0.4\n\
+         physics.spawn_character side -5 0.9 3.5 0.5 0.4\n\
+         physics.spawn_wall screen 4 1.5 5 0.2 3 3\n\
+         physics.spawn_character hidden 5 0.9 5 0.5 0.4\n\
+         wait 1\n\
+         assert.arc_hits target -5 1 5 1 0 0 0 2 0.2 1\n\
+         assert.arc_hits side,target -5 1 5 1 0 0 180 2 0.2 9\n\
+         assert.arc_hits none -5 1 5 1 0 0 0 0.5 0.2 1\n\
+         assert.arc_hits screen 2 1 5 1 0 0 0 4 0.2 1\n\
+         quit\n",
+    );
+    assert_eq!(failure, None);
+}

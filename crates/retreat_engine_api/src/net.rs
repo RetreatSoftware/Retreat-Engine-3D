@@ -285,7 +285,9 @@ pub fn add_net_contract(app: &mut App) {
         .add_message::<NetClientLeft>()
         .add_message::<NetClientRejoined>()
         .register_net_state::<crate::NetPose>()
-        .register_net_state::<crate::Intangible>();
+        .register_net_state::<crate::Intangible>()
+        .register_net_state::<crate::NetServerDriven>()
+        .init_resource::<crate::NetInterestRadius>();
 }
 
 #[cfg(test)]

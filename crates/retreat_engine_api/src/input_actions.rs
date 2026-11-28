@@ -49,6 +49,26 @@ pub enum InputKey {
     X,
     Y,
     Z,
+    /// The number key 0 above the letters.
+    Digit0,
+    /// The number key 1 above the letters.
+    Digit1,
+    /// The number key 2 above the letters.
+    Digit2,
+    /// The number key 3 above the letters.
+    Digit3,
+    /// The number key 4 above the letters.
+    Digit4,
+    /// The number key 5 above the letters.
+    Digit5,
+    /// The number key 6 above the letters.
+    Digit6,
+    /// The number key 7 above the letters.
+    Digit7,
+    /// The number key 8 above the letters.
+    Digit8,
+    /// The number key 9 above the letters.
+    Digit9,
     Space,
     Enter,
     Escape,
@@ -94,6 +114,16 @@ pub const INPUT_KEY_NAMES: &[(&str, InputKey)] = &[
     ("X", InputKey::X),
     ("Y", InputKey::Y),
     ("Z", InputKey::Z),
+    ("Digit0", InputKey::Digit0),
+    ("Digit1", InputKey::Digit1),
+    ("Digit2", InputKey::Digit2),
+    ("Digit3", InputKey::Digit3),
+    ("Digit4", InputKey::Digit4),
+    ("Digit5", InputKey::Digit5),
+    ("Digit6", InputKey::Digit6),
+    ("Digit7", InputKey::Digit7),
+    ("Digit8", InputKey::Digit8),
+    ("Digit9", InputKey::Digit9),
     ("Space", InputKey::Space),
     ("Enter", InputKey::Enter),
     ("Escape", InputKey::Escape),

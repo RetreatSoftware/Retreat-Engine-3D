@@ -18,6 +18,10 @@
 //! Lag compensation: [`NetViewTick`] and [`cast_ray_at`] judge a shot against what the shooter
 //! saw.
 //!
+//! Swings: [`cast_arc_at`] sweeps balls across an arc at a lag-compensated tick.
+//!
+//! Navigation: [`NavGrid`] finds paths on a grid made from the fixed boxes ([`nav_boxes_from_world`]).
+//!
 //! Readouts: [`UiHud`] text lines and a crosshair that a module changes while the game runs.
 //!
 //! Looks (render only): [`EntityColor`], [`CharacterVisual`], [`SphereVisual`],
@@ -37,6 +41,9 @@
 //!
 //! Networking (what a module sees): [`NetCommandSender`], [`NetClientJoined`], [`NetClientLeft`],
 //! [`NetAllowedCommands`], [`NetInputQueue`].
+//!
+//! Interest: [`NetInterestZone`], [`NetViewer`] and [`NetInterestRadius`] decide which entities
+//! the server sends to which client; [`NetServerDriven`] entities are never predicted.
 //!
 //! Module state: a component that implements [`NetState`] and is registered with
 //! [`AppNetStateExt::register_net_state`] is rolled back and replicated.
@@ -69,7 +76,9 @@ mod game_camera;
 mod input_actions;
 mod intangible;
 mod lag_compensation;
+mod navigation;
 mod net;
+mod net_interest;
 mod net_pose;
 mod net_state;
 mod physics_body;
@@ -103,12 +112,20 @@ pub use input_actions::{
     InputKey,
 };
 pub use intangible::Intangible;
-pub use lag_compensation::{LagCaster, MAX_REWIND_TICKS, NetViewTick, cast_ray_at, cast_shape_at};
+pub use lag_compensation::{
+    ArcCast, LagCaster, MAX_REWIND_TICKS, NetViewTick, arc_directions, cast_arc_at, cast_ray_at,
+    cast_shape_at,
+};
+pub use navigation::{MAX_NAV_CELLS, NavGrid, NavGridSettings, nav_boxes_from_world, path_length};
 pub use net::{
     AcceptEveryone, AppNetExt, MAX_IDENTITY_TOKEN_BYTES, NetAllowedCommands, NetClientIdentity,
     NetClientJoined, NetClientLeft, NetClientRejoined, NetCommandSender, NetIdentity,
     NetIdentityCheck, NetIdentityDecision, NetIdentityRequest, NetInputQueue, NetLocalClient,
     NetPlayerIds, NetReplaying, Replicated, SyncedKind, add_net_contract,
+};
+pub use net_interest::{
+    INTEREST_HYSTERESIS, NetInterestRadius, NetInterestZone, NetServerDriven, NetViewer,
+    is_interesting,
 };
 pub use net_pose::NetPose;
 pub use net_state::{
@@ -144,13 +161,13 @@ pub use ui_grid::{
     GRID_TITLE_HEIGHT, GRID_TITLE_TEXT_SIZE, GRID_WINDOW_GAP, GridLayout, GridWindowRect,
     MIN_GRID_CELL, TOOLTIP_LINE_HEIGHT, TOOLTIP_WIDTH, UI_FONT_ADVANCE, UiGridDrag, UiGridItem,
     UiGridShape, UiGridSlot, UiGridView, UiGrids, UiTooltipLine, cell_at, cells_rect,
-    compute_grid_layout, drawn_size, drop_command_line, drop_origin, fits_at, item_at, item_rect,
-    slot_at, tooltip_rect, ui_text_width,
+    compute_grid_layout, compute_grid_layout_between, drawn_size, drop_command_line, drop_origin,
+    fits_at, item_at, item_rect, slot_at, tooltip_rect, ui_text_width,
 };
 pub use ui_hud::{
     AppHudExt, HUD_LINE_HEIGHT, HUD_PANEL_PADDING, HUD_TEXT_WIDTH, HudAnchor, HudBlock, HudKind,
-    HudOccupied, HudState, HudStyle, HudWidget, UiHud, compute_hud_layout, hud_occupied_by_panels,
-    top_area_bottom,
+    HudOccupied, HudState, HudStyle, HudWidget, UiHud, bottom_area_height, compute_hud_layout,
+    hud_occupied_by_panels, top_area_bottom,
 };
 pub use ui_panel::{
     AppUiExt, BUTTON_HEIGHT, ButtonRect, COLUMN_BUTTON_WIDTH, FieldRect, MIN_BUTTON_HEIGHT,

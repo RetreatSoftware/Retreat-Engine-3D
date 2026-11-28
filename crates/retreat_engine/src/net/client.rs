@@ -31,8 +31,8 @@ use super::lag_compensation::{
     CLIENT_HISTORY_TICKS, PoseHistory, ViewClock, advance_view, net_poses_in,
 };
 use super::module_state::{
-    ModuleState, apply_module_states, module_state_lists_match, read_module_states,
-    replace_stand_in,
+    ModuleState, apply_driven_module_states, apply_module_states, module_state_lists_match,
+    read_module_states, replace_stand_in, server_driven_names,
 };
 use super::state_delta::{ReplicatedState, StateAssembler};
 use super::tick_pacing::{ClientPacing, TimingReport};
@@ -607,23 +607,71 @@ fn receive_state(
         client.stats.states_without_history += 1;
         return;
     };
+    // Server-driven entities (`NetServerDriven`) are never a difference: their values are taken
+    // as they come (`apply_server_driven`), whether the client still has them or not.
+    let mut driven = server_driven_names(&server.states);
+    driven.extend(server_driven_names(&entry.state.states));
     // What the server has not been able to make yet is not a difference.
     let predicted: Vec<ModuleState> = entry
         .state
         .states
         .iter()
-        .filter(|state| !awaited.contains(&state.entity))
+        .filter(|state| !awaited.contains(&state.entity) && !driven.contains(&state.entity))
         .cloned()
         .collect();
-    if state_lists_match(&entry.state.bodies, &server.bodies)
-        && module_state_lists_match(&registry, &predicted, &server.states)
+    let server_states: Vec<ModuleState> = server
+        .states
+        .iter()
+        .filter(|state| !driven.contains(&state.entity))
+        .cloned()
+        .collect();
+    let undriven = |bodies: &[BodyState]| -> Vec<BodyState> {
+        bodies
+            .iter()
+            .filter(|body| !driven.contains(&body.name))
+            .cloned()
+            .collect()
+    };
+    if state_lists_match(&undriven(&entry.state.bodies), &undriven(&server.bodies))
+        && module_state_lists_match(&registry, &predicted, &server_states)
     {
         client.stats.states_matching += 1;
         // Ticks before the confirmed one can never need a rollback again.
         client.history = client.history.split_off(&server_tick);
+        apply_server_driven(world, &server, &driven);
         return;
     }
     correct(world, server_tick, &server, &awaited);
+    apply_server_driven(world, &server, &driven);
+}
+
+/// Puts the server's newest values of the server-driven entities `driven` into the present: their
+/// bodies (created or removed as needed) and module states. Nothing else changes, so no rewind.
+fn apply_server_driven(world: &mut World, server: &ReplicatedState, driven: &BTreeSet<String>) {
+    if driven.is_empty() {
+        return;
+    }
+    let bodies: Vec<BodyState> = server
+        .bodies
+        .iter()
+        .filter(|body| driven.contains(&body.name))
+        .cloned()
+        .collect();
+    let report = apply_body_states(world, &bodies);
+    for name in &report.unknown_to_world {
+        if let Some(state) = bodies.iter().find(|state| &state.name == name) {
+            create_body_from_state(world, state);
+        }
+    }
+    let server_names: BTreeSet<&str> = server.names_ref();
+    for name in &report.missing_from_states {
+        if driven.contains(name) && !server_names.contains(name.as_str()) {
+            despawn_body_named(world, name);
+        }
+    }
+    apply_driven_module_states(world, &server.states, driven);
+    sync_net_poses(world);
+    sync_body_readouts(world);
 }
 
 /// Marks the predicted spawns the server lists as confirmed, and returns the names of those it

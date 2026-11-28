@@ -24,6 +24,7 @@ mod launch_options;
 mod material;
 mod model;
 mod motion_record;
+mod navigation_commands;
 pub mod net;
 mod net_pose;
 mod once_queue;

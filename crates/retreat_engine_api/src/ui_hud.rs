@@ -218,6 +218,21 @@ pub fn top_area_bottom(panels: &crate::UiPanels, hud: &[&HudState], viewport: Ve
     panels_bottom.max(hud_bottom)
 }
 
+/// How much of the bottom of the view HUD text anchored at the bottom takes (0 when none): the
+/// item windows stay above it. Pure.
+pub fn bottom_area_height(panels: &crate::UiPanels, hud: &[&HudState], viewport: Vec2) -> f32 {
+    compute_hud_layout(hud, viewport, hud_occupied_by_panels(panels, viewport))
+        .iter()
+        .filter(|block| {
+            matches!(
+                block.anchor,
+                HudAnchor::BottomLeft | HudAnchor::BottomCenter | HudAnchor::BottomRight
+            )
+        })
+        .map(|block| viewport.y - block.rect.top)
+        .fold(0.0, f32::max)
+}
+
 /// How much height the button panels take at the top corners, margin excluded.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HudOccupied {

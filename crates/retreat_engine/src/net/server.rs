@@ -8,6 +8,12 @@
 //! - `server_after_tick` (`FixedLast`): counts the tick and, every `state_interval_ticks`, broadcasts the
 //!   state of the physics bodies to every known client (full or delta, see `state_delta.rs`).
 //!
+//! **What each client gets** (`client_view`): private entities only to their owner
+//! (`NetPrivateTo`) and zoned entities only to clients whose viewer is in the same zone and near
+//! enough (`NetInterestZone`, `NetViewer`, `NetInterestRadius`; rule `is_interesting`, crawler plan
+//! CE3). So every client has its own `DeltaEncoder`: what one client stopped seeing is a removal for
+//! that client only, and an entity coming into view is new to it.
+//!
 //! **Hardening** (limits in `limits.rs`, counters in [`ServerStats`]): every datagram passes its
 //! connection's `ConnectionGuard` (size, rate, mute for repeat offenders) before it is decoded; inputs
 //! are checked for line count, line length and a sane tick; connections are capped and a connection that
@@ -31,7 +37,8 @@ use bevy::prelude::*;
 use retreat_engine_api::{
     MAX_REWIND_TICKS, NetAllowedCommands, NetClientJoined, NetClientLeft, NetClientRejoined,
     NetCommandSender, NetIdentity, NetIdentityDecision, NetIdentityRequest, NetInputTick,
-    NetPlayerIds, NetPrivateTo, NetStateRegistry, RetiredEntity, run_command_line,
+    NetInterestRadius, NetInterestZone, NetPlayerIds, NetPrivateTo, NetStateRegistry, NetViewer,
+    RetiredEntity, is_interesting, run_command_line,
 };
 
 use super::body_state::{BodyState, read_replicated_body_states};
@@ -185,8 +192,11 @@ pub struct NetServer {
     limits: ServerLimits,
     /// Every open connection, joined or not.
     connections: BTreeMap<ConnectionId, ConnectionState>,
-    /// Decides which bodies each broadcast lists (see `state_delta.rs`).
-    delta: DeltaEncoder,
+    /// Per joined client: decides which bodies and values each broadcast lists (see
+    /// `state_delta.rs`), from what that client may see.
+    deltas: BTreeMap<ConnectionId, DeltaEncoder>,
+    /// Per joined client: the entity names its last state listed or kept (interest hysteresis).
+    seen: BTreeMap<ConnectionId, BTreeSet<String>>,
     /// Each player id's latest client id in this server's life (see the module docs).
     player_clients: BTreeMap<String, u32>,
 }
@@ -236,7 +246,8 @@ pub fn install_server(
         stats: ServerStats::default(),
         limits: config.limits,
         connections: BTreeMap::new(),
-        delta: DeltaEncoder::default(),
+        deltas: BTreeMap::new(),
+        seen: BTreeMap::new(),
         player_clients: BTreeMap::new(),
     })
     .insert_non_send(ServerTransportBox(Box::new(transport)))
@@ -307,6 +318,8 @@ fn server_before_tick(world: &mut World) {
 /// Forgets a connection: tells modules the client left when it had joined.
 fn forget_connection(world: &mut World, server: &mut NetServer, id: ConnectionId) {
     server.connections.remove(&id);
+    server.deltas.remove(&id);
+    server.seen.remove(&id);
     if server.known.remove(&id) {
         world.write_message(NetClientLeft { client_id: id });
         world.resource_mut::<NetPlayerIds>().0.remove(&id);
@@ -434,7 +447,9 @@ fn handle_packet(
                         }
                         server.player_clients.insert(player_id.clone(), from);
                         server.known.insert(from);
-                        server.delta.request_full_state();
+                        // A new encoder: its first broadcast is full.
+                        server.deltas.insert(from, DeltaEncoder::default());
+                        server.seen.insert(from, BTreeSet::new());
                         world
                             .resource_mut::<NetPlayerIds>()
                             .0
@@ -588,33 +603,35 @@ fn server_after_tick(world: &mut World) {
             bodies,
             states: sendable_module_states(world),
         };
-        let (full, listed) = world.resource_mut::<NetServer>().delta.encode(&state);
-        // At least one message even when there is nothing to list, so the client hears the tick.
-        let pieces = split_into_chunks(listed);
-        let chunks = pieces.len() as u16;
-        let private = private_entities(world);
-        for (index, piece) in pieces.into_iter().enumerate() {
-            // Encoded per client: each hears how far its own inputs were run.
-            for id in &known {
-                let states: Vec<ModuleState> = piece
-                    .states
-                    .iter()
-                    .filter(|state| private.get(&state.entity).is_none_or(|owner| owner == id))
-                    .cloned()
-                    .collect();
-                let mut server = world.resource_mut::<NetServer>();
-                let input_tick = server
-                    .connections
-                    .get(id)
-                    .map_or(0, |state| state.ran_input);
+        let interest = InterestPicture::read(world);
+        for id in &known {
+            let seen = world
+                .resource::<NetServer>()
+                .seen
+                .get(id)
+                .cloned()
+                .unwrap_or_default();
+            let view = client_view(&state, &interest, *id, &seen);
+            let mut server = world.resource_mut::<NetServer>();
+            server.seen.insert(*id, view.names());
+            let (full, listed) = server.deltas.entry(*id).or_default().encode(&view);
+            // At least one message even when there is nothing to list, so the client hears the tick.
+            let pieces = split_into_chunks(listed);
+            let chunks = pieces.len() as u16;
+            let input_tick = server
+                .connections
+                .get(id)
+                .map_or(0, |state| state.ran_input);
+            for (index, piece) in pieces.into_iter().enumerate() {
+                // Encoded per client: each hears how far its own inputs were run.
                 let bytes = wire::encode_server_message(&ServerMessage::State {
                     tick,
                     input_tick,
                     full,
                     chunk: index as u16,
                     chunks,
-                    bodies: piece.bodies.clone(),
-                    states,
+                    bodies: piece.bodies,
+                    states: piece.states,
                 });
                 server.stats.bytes_sent += bytes.len() as u64;
                 transport.0.send(*id, bytes);
@@ -625,6 +642,93 @@ fn server_after_tick(world: &mut World) {
         server.last_broadcast = Some((tick, state.bodies));
     }
     world.insert_non_send(transport);
+}
+
+/// What decides who sees what, read once per broadcast.
+struct InterestPicture {
+    /// Entities sent to one client only, and that client.
+    private: BTreeMap<String, ConnectionId>,
+    /// Zoned entities: zone and position.
+    zoned: BTreeMap<String, (String, Vec3)>,
+    /// Each client's viewer: zone and position.
+    viewers: BTreeMap<ConnectionId, (String, Vec3)>,
+    radius: Option<f32>,
+}
+
+impl InterestPicture {
+    fn read(world: &mut World) -> Self {
+        let private = private_entities(world);
+        let mut zoned_query =
+            world.query_filtered::<(&Name, &NetInterestZone, &Transform), Without<RetiredEntity>>();
+        let zoned = zoned_query
+            .iter(world)
+            .map(|(name, zone, transform)| {
+                (
+                    name.as_str().to_string(),
+                    (zone.0.clone(), transform.translation),
+                )
+            })
+            .collect();
+        let mut viewer_query = world
+            .query_filtered::<(&NetViewer, &NetInterestZone, &Transform), Without<RetiredEntity>>();
+        let viewers = viewer_query
+            .iter(world)
+            .map(|(viewer, zone, transform)| {
+                (viewer.client_id, (zone.0.clone(), transform.translation))
+            })
+            .collect();
+        let radius = world
+            .get_resource::<NetInterestRadius>()
+            .copied()
+            .unwrap_or_default()
+            .0;
+        Self {
+            private,
+            zoned,
+            viewers,
+            radius,
+        }
+    }
+
+    /// Whether client `id` gets entity `name` (`seen`: it got it last time).
+    fn shows(&self, id: ConnectionId, name: &str, seen: bool) -> bool {
+        if self.private.get(name).is_some_and(|owner| *owner != id) {
+            return false;
+        }
+        let entity = self
+            .zoned
+            .get(name)
+            .map(|(zone, position)| (zone.as_str(), *position));
+        let viewer = self
+            .viewers
+            .get(&id)
+            .map(|(zone, position)| (zone.as_str(), *position));
+        is_interesting(entity, viewer, self.radius, seen)
+    }
+}
+
+/// The part of `state` client `id` may see (see the module docs). `seen`: what it saw last time.
+fn client_view(
+    state: &ReplicatedState,
+    interest: &InterestPicture,
+    id: ConnectionId,
+    seen: &BTreeSet<String>,
+) -> ReplicatedState {
+    let shows = |name: &str| interest.shows(id, name, seen.contains(name));
+    ReplicatedState {
+        bodies: state
+            .bodies
+            .iter()
+            .filter(|body| shows(&body.name))
+            .cloned()
+            .collect(),
+        states: state
+            .states
+            .iter()
+            .filter(|value| shows(&value.entity))
+            .cloned()
+            .collect(),
+    }
 }
 
 /// Names of the entities whose module states go to one client only (`NetPrivateTo`), and that
