@@ -18,6 +18,7 @@ const GREETING_FIELDS: &[UiTextField] = &[UiTextField {
     max_chars: 12,
     submit_command: "sandbox.greet",
     clear_on_submit: false,
+    empty_submit_line: None,
 }];
 
 const GREETING_ENTRIES: &[UiButtonEntry] = &[UiButtonEntry {

@@ -34,6 +34,7 @@ mod physics;
 mod physics_queries;
 mod physics_snapshot;
 mod platform;
+mod pointer_input;
 mod records;
 mod render_smoothing;
 mod retired_bodies;

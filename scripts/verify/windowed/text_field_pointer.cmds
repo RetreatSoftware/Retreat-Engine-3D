@@ -1,0 +1,37 @@
+# Real mouse and keyboard on a text field and a button (2026-11-29: a real click on the crawler's
+# login field did not focus it while every command-driven script passed). Unlike text_field.cmds
+# this drives Bevy's picking and click-to-focus through the window messages winit writes
+# (`input.pointer_*`, `input.type_keys`), so it needs a window: it is in this subfolder because it
+# fails headless. Keep the real mouse off the window while it runs (its moves would also count).
+# Run: cargo run -p retreat_sandbox -- --commands scripts/verify/windowed/text_field_pointer.cmds
+# Expected pictures:
+#   pointer_focused.png: top right the "Greeting" panel; the field is lighter (it has the focus)
+#                        and still shows the grey hint "Your name".
+#   pointer_greeted.png: the field holds "Ada" and is dark again; "Hello, Ada!" at the bottom
+#                        centre.
+
+ui.show_panel greeting
+wait 2
+assert.ui_not_focused
+input.pointer_move_to ui/greeting/name
+wait 1
+input.pointer_press
+wait 1
+input.pointer_release
+wait 2
+assert.ui_focused greeting name
+snapshot pointer_focused
+input.type_keys Ada
+wait 2
+assert.ui_field greeting name Ada
+# The button's centre is on its label; the click still belongs to the button.
+input.pointer_move_to ui/greeting/greet
+wait 1
+input.pointer_press
+wait 1
+input.pointer_release
+wait 2
+assert.ui_text greeting_text Hello, Ada!
+assert.ui_not_focused
+snapshot pointer_greeted
+quit

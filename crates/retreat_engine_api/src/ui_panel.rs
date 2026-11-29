@@ -78,6 +78,11 @@ pub struct UiTextField {
     pub submit_command: &'static str,
     /// Empty the field after it was submitted (a chat line); keep it otherwise (a login name).
     pub clear_on_submit: bool,
+    /// The command line an empty (or only blank) field runs when it is submitted (Enter or a
+    /// button that runs `ui.submit_field`), so the player learns why nothing happened (a login
+    /// screen: "type a name first"). `None`: an empty field submits nothing (a chat line).
+    /// Decided 2026-11-29: "Log in" on an empty name did nothing visible.
+    pub empty_submit_line: Option<&'static str>,
 }
 
 /// What a module declares for one panel.
@@ -535,6 +540,17 @@ impl UiPanels {
                         field.submit_command.to_string(),
                     ));
                 }
+                let empty_command = field
+                    .empty_submit_line
+                    .and_then(|line| line.split_whitespace().next());
+                if let Some(command_id) = empty_command
+                    && !is_registered(command_id)
+                {
+                    unknown.push((
+                        format!("{}/{} (empty submit)", state.panel.id, field.id),
+                        command_id.to_string(),
+                    ));
+                }
             }
         }
         unknown
@@ -614,11 +630,14 @@ impl UiTextFields {
     }
 }
 
-/// The command line a submitted field runs: `<submit_command> <text>`, or `None` for an empty
-/// (or only blank) text, which submits nothing.
+/// The command line a submitted field runs: `<submit_command> <text>`; for an empty (or only
+/// blank) text the field's `empty_submit_line`, or `None` (nothing runs).
 pub fn text_field_submit_line(field: &UiTextField, text: &str) -> Option<String> {
     let text = text.trim();
-    (!text.is_empty()).then(|| format!("{} {text}", field.submit_command))
+    if text.is_empty() {
+        return field.empty_submit_line.map(str::to_string);
+    }
+    Some(format!("{} {text}", field.submit_command))
 }
 
 /// `text` cut to the field's `max_chars` characters and to one line (what a field can hold).
@@ -822,6 +841,7 @@ mod tests {
         max_chars: 5,
         submit_command: "x.login",
         clear_on_submit: false,
+        empty_submit_line: None,
     };
 
     #[test]
@@ -868,6 +888,18 @@ mod tests {
             Some("x.login alice".to_string())
         );
         assert_eq!(text_field_submit_line(&NAME_FIELD, "   "), None);
+        let hinted = UiTextField {
+            empty_submit_line: Some("x.hint type a name"),
+            ..NAME_FIELD
+        };
+        assert_eq!(
+            text_field_submit_line(&hinted, " "),
+            Some("x.hint type a name".to_string())
+        );
+        assert_eq!(
+            text_field_submit_line(&hinted, "bo"),
+            Some("x.login bo".to_string())
+        );
         assert_eq!(fit_text_field(&NAME_FIELD, "abcdefgh"), "abcde");
         assert_eq!(fit_text_field(&NAME_FIELD, "a\nb"), "ab");
         let mut fields = UiTextFields::default();

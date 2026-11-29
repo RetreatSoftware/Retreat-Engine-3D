@@ -176,6 +176,7 @@ impl Plugin for InputActionsPlugin {
                 (dispatch_pressed_actions, release_tapped_keys).chain(),
             );
         add_analog_input(app);
+        crate::pointer_input::add_pointer_input(app);
     }
 
     /// Runs after every plugin's `build`, so an action may name a command that a plugin added
@@ -252,7 +253,9 @@ fn dispatch_pressed_actions(world: &mut World) {
     }
 }
 
-/// True when the mouse pointer is over a UI element that takes clicks (`UiClickTarget`).
+/// True when the mouse pointer is over a UI element that takes clicks (`UiClickTarget`) or over
+/// anything inside one: picking reports the topmost node, which on a button is its label
+/// (fixed 2026-11-29: a real click on the "Log in" label also captured the cursor).
 fn mouse_is_over_ui(world: &World) -> bool {
     let Some(hits) = world
         .get_resource::<HoverMap>()
@@ -261,7 +264,19 @@ fn mouse_is_over_ui(world: &World) -> bool {
         return false;
     };
     hits.keys()
-        .any(|entity| world.get::<UiClickTarget>(*entity).is_some())
+        .any(|entity| is_inside_click_target(world, *entity))
+}
+
+/// Whether `entity` or one of its ancestors is a `UiClickTarget`.
+fn is_inside_click_target(world: &World, entity: Entity) -> bool {
+    let mut current = Some(entity);
+    while let Some(node) = current {
+        if world.get::<UiClickTarget>(node).is_some() {
+            return true;
+        }
+        current = world.get::<ChildOf>(node).map(ChildOf::parent);
+    }
+    false
 }
 
 /// Releases the keys `input.tap` pressed, after `dispatch_pressed_actions` saw them go down.

@@ -12,11 +12,20 @@
 //! contract's `UiTextFields` (and which field has the focus) after Bevy applied the frame's edits,
 //! so modules and assertions read it there. Focus is Bevy's `InputFocus`.
 //!
+//! **A click focuses a field through Bevy's own click-to-focus** (fixed 2026-11-29, the user's
+//! first hand play: clicking the login name field did not focus it). Bevy's `PointerFocusPlugin`
+//! answers every press with an `AcquireFocus` that bubbles from the clicked node to the window and
+//! clears the focus there unless a node on the way has a `TabIndex`. The engine used to set the
+//! focus in its own press observer, and Bevy cleared it right after. Now every field has a
+//! `TabIndex`, so Bevy focuses it and stops there; there is no second focus path. A click anywhere
+//! else (a button, the scene) still clears the focus.
+//!
 //! Submitting (Enter on the focused field, or `ui.submit_field`) runs
 //! `<submit_command> <text>` through `dispatch_command_line` on the next `Update`, never inside
 //! another command, and releases the field's keyboard focus (decided 2026-11-28, crawler phase 5:
-//! after Enter in a chat field the keys move the character again). An empty field submits nothing
-//! (and is released too).
+//! after Enter in a chat field the keys move the character again). An empty field runs its
+//! `empty_submit_line` if it has one (the login screen's "type a name first"), else nothing (and
+//! is released too).
 //!
 //! Commands: `ui.focus_field <panel> <field>`, `ui.unfocus_field`, `ui.type_text <text...>` (types
 //! into the focused field, as a keyboard would), `ui.set_field <panel> <field> [text...]`,
@@ -24,8 +33,8 @@
 //! `assert.ui_focused <panel> <field>`, `assert.ui_not_focused`.
 
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{FocusCause, FocusedInput, InputFocus};
-use bevy::picking::events::PointerPress;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextSystems, TextEdit, TextReadWriteMode};
 use bevy::ui_widgets::TextInput;
@@ -84,8 +93,7 @@ impl Plugin for UiTextFieldsPlugin {
                 "assert.ui_not_focused",
                 assert_not_focused_command,
             )
-            // App-wide observers (fields are rebuilt with their panels; see `ui_panels.rs`).
-            .add_observer(focus_field_on_press)
+            // App-wide observer (fields are rebuilt with their panels; see `ui_panels.rs`).
             .add_observer(submit_field_on_enter)
             .add_systems(
                 Update,
@@ -156,6 +164,8 @@ pub(crate) fn spawn_text_field(
             PanelTextField { panel, field },
             crate::UiClickTarget,
             TextInput,
+            // Bevy's click-to-focus focuses only nodes with a tab index (see the file docs).
+            TabIndex(0),
             editable,
             mode,
             TextFont::from_font_size(FIELD_TEXT_SIZE),
@@ -185,17 +195,6 @@ pub(crate) fn spawn_text_field(
         Pickable::IGNORE,
     ));
     entity
-}
-
-/// A click (or tap) on a field gives it the keyboard focus.
-fn focus_field_on_press(
-    press: On<PointerPress>,
-    fields: Query<(), With<PanelTextField>>,
-    mut focus: ResMut<InputFocus>,
-) {
-    if fields.contains(press.entity) {
-        focus.set(press.entity, FocusCause::Pressed);
-    }
 }
 
 /// Enter on the focused field submits it.
@@ -393,7 +392,8 @@ fn set_command(world: &mut World, args: &CommandArgs) -> CommandResult {
 }
 
 /// `ui.submit_field <panel> <field>`: submits the field as Enter would; its command runs on this
-/// frame's `Update`. An empty field is an error here (it would submit nothing).
+/// frame's `Update`. An empty field runs its `empty_submit_line`; without one it is an error here
+/// (it would submit nothing).
 fn submit_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     args.expect_count(2)?;
     let (entity, field) = field_entity(world, args)?;

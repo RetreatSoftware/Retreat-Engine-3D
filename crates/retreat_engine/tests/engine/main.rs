@@ -37,4 +37,5 @@ mod shader_material_commands;
 mod storage_commands;
 mod ui_commands;
 mod ui_grid_commands;
+mod ui_pointer;
 mod visuals_commands;
