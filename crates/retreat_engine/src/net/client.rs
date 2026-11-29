@@ -27,6 +27,7 @@ use retreat_engine_api::{
 };
 
 use super::body_state::{BodyState, apply_body_states, read_replicated_body_states};
+use super::input_resend::UnacknowledgedInputs;
 use super::lag_compensation::{
     CLIENT_HISTORY_TICKS, PoseHistory, ViewClock, advance_view, net_poses_in,
 };
@@ -50,6 +51,10 @@ const PARTIAL_STATE_TICKS: u64 = 64;
 
 /// The longest frame a client simulates in full.
 pub const CLIENT_MAX_FRAME_TIME: Duration = Duration::from_secs(1);
+
+/// Most received states a client keeps waiting for its clock to reach them (see
+/// `process_client_states`).
+pub const MAX_WAITING_STATES: usize = 64;
 
 /// A client repeats its `Hello` this often while it waits for a `Welcome`.
 pub const HELLO_RESEND_TICKS: u64 = 16;
@@ -126,6 +131,15 @@ pub struct NetClient {
     pub stats: ClientStats,
     /// Lines that failed on this client (a prediction that the rules refuse).
     pub rejected_lines: Vec<String>,
+    /// Inputs sent but not yet acknowledged by the server, repeated in every message
+    /// (`input_resend.rs`).
+    pub unacknowledged: UnacknowledgedInputs,
+    /// Takes every value the server sends as it arrives, as for `NetServerDriven` entities, and
+    /// never compares, corrects or replays (crawler phase 6: bot clients, `--bots`). A predicting
+    /// client replays several ticks on every correction; 32 bots on one PC each replaying for 31
+    /// other walking players fell ten times behind real time. A bot still sends the same inputs a
+    /// player's client does; only its own picture of the world is the server's, a round trip late.
+    pub takes_server_values: bool,
     nonce: u32,
     token: Option<String>,
     margin_ticks: i64,
@@ -304,6 +318,8 @@ pub fn install_client(
         undecodable_packets: 0,
         pending_inputs: Vec::new(),
         current_inputs: Vec::new(),
+        unacknowledged: UnacknowledgedInputs::default(),
+        takes_server_values: false,
         replaying: false,
         catching_up: false,
         replay_lines: Vec::new(),
@@ -373,19 +389,23 @@ fn pump_transport(world: &mut World) {
             Ok(ServerMessage::State {
                 tick,
                 input_tick,
+                inputs_received,
                 full,
                 chunk,
                 chunks,
                 bodies,
                 states,
-            }) => client.add_state_chunk(
-                tick,
-                input_tick,
-                full,
-                chunk,
-                chunks,
-                ReplicatedState { bodies, states },
-            ),
+            }) => {
+                client.unacknowledged.acknowledge(inputs_received);
+                client.add_state_chunk(
+                    tick,
+                    input_tick,
+                    full,
+                    chunk,
+                    chunks,
+                    ReplicatedState { bodies, states },
+                );
+            }
             Ok(ServerMessage::Timing { slack, oldest_tick }) => {
                 if client.phase == ClientPhase::Running {
                     client.stats.input_wait_ticks = Some(slack);
@@ -508,10 +528,11 @@ fn client_after_tick(world: &mut World) {
         client.history.pop_first();
     }
     if !replaying {
-        let message = wire::encode_client_message(&ClientMessage::Input {
-            tick,
-            lines: inputs,
-        });
+        // Kept and repeated until the server acknowledges it (`input_resend.rs`).
+        if let Err(problem) = client.unacknowledged.push(tick, inputs) {
+            error!("net client: {problem}");
+        }
+        let message = wire::encode_client_message(&client.unacknowledged.message(tick));
         if let Some(mut transport) = world.remove_non_send::<ClientTransportBox>() {
             world.resource_mut::<NetClient>().stats.bytes_sent += message.len() as u64;
             transport.0.send(message);
@@ -539,6 +560,16 @@ pub fn process_client_states(world: &mut World) {
             .into_iter()
             .partition(|(tick, ..)| *tick <= present)
     };
+    // A client far behind the server (a starved process) would pile up whole states it cannot use
+    // yet; it jumps ahead soon (`tick_pacing.rs`), so only the newest few are kept (found by the
+    // 32-bot load run: bot processes grew by gigabytes a minute).
+    let mut waiting = waiting;
+    if waiting.len() > MAX_WAITING_STATES {
+        waiting.sort_by_key(|(tick, ..)| *tick);
+        let dropped = waiting.len() - MAX_WAITING_STATES;
+        waiting.drain(..dropped);
+        world.resource_mut::<NetClient>().states_discarded += dropped as u64;
+    }
     world.resource_mut::<NetClient>().pending_states = waiting;
     ready.sort_by_key(|(tick, ..)| *tick);
     for (tick, input_tick, state) in ready {
@@ -600,6 +631,7 @@ fn receive_state(
         );
     }
     let awaited = awaited_spawns(world, input_tick, &server.states);
+    let takes_server_values = world.resource::<NetClient>().takes_server_values;
     let mut client = world.resource_mut::<NetClient>();
     client.stats.states_received += 1;
     client.stats.unusable_module_states += unusable;
@@ -611,6 +643,10 @@ fn receive_state(
     // as they come (`apply_server_driven`), whether the client still has them or not.
     let mut driven = server_driven_names(&server.states);
     driven.extend(server_driven_names(&entry.state.states));
+    if takes_server_values {
+        driven.extend(server.names());
+        driven.extend(entry.state.names());
+    }
     // What the server has not been able to make yet is not a difference.
     let predicted: Vec<ModuleState> = entry
         .state
@@ -651,6 +687,21 @@ fn apply_server_driven(world: &mut World, server: &ReplicatedState, driven: &BTr
     if driven.is_empty() {
         return;
     }
+    // A client that takes the server's values never rolls back, so an entity retired for a
+    // rollback is only in the way when the server lists its name again (it came back into view):
+    // without this the client had two entities of one name.
+    if world.resource::<NetClient>().takes_server_values {
+        let names = server.names_ref();
+        let retired: Vec<Entity> = world
+            .query_filtered::<(Entity, &Name), (With<RetiredEntity>, Without<crate::PhysicsProxyOf>)>()
+            .iter(world)
+            .filter(|(_, name)| names.contains(name.as_str()))
+            .map(|(entity, _)| entity)
+            .collect();
+        for entity in retired {
+            world.despawn(entity);
+        }
+    }
     let bodies: Vec<BodyState> = server
         .bodies
         .iter()
@@ -660,7 +711,7 @@ fn apply_server_driven(world: &mut World, server: &ReplicatedState, driven: &BTr
     let report = apply_body_states(world, &bodies);
     for name in &report.unknown_to_world {
         if let Some(state) = bodies.iter().find(|state| &state.name == name) {
-            create_body_from_state(world, state);
+            create_or_place_body(world, state);
         }
     }
     let server_names: BTreeSet<&str> = server.names_ref();
@@ -797,6 +848,28 @@ fn create_body_from_state(world: &mut World, state: &BodyState) {
             scale: Vec3::ONE,
         },
     );
+}
+
+/// Creates a body the server lists, or, when one of that name was created but has no physics body
+/// yet (its proxy comes with the next tick), moves that one: several states can be applied in one
+/// frame, and each found the new body "unknown" and made another of the same name (seen with
+/// `takes_server_values`, the 32-bot load run).
+fn create_or_place_body(world: &mut World, state: &BodyState) {
+    let waiting = world
+        .query_filtered::<(Entity, &Name), (With<PhysicsBody>, Without<RetiredEntity>)>()
+        .iter(world)
+        .find(|(_, name)| name.as_str() == state.name)
+        .map(|(entity, _)| entity);
+    match waiting {
+        Some(entity) => {
+            world.entity_mut(entity).insert(Transform {
+                translation: state.translation,
+                rotation: state.rotation,
+                scale: Vec3::ONE,
+            });
+        }
+        None => create_body_from_state(world, state),
+    }
 }
 
 /// Despawns the body with this name that the server no longer has (not a retired one: it is not

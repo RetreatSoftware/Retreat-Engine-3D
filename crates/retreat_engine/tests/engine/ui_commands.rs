@@ -166,3 +166,53 @@ fn a_panels_state_is_asserted_without_rendering() {
     let failure = failure_of("assert.ui_panel_state nothing shown\n");
     assert!(failure.contains("there is no panel `nothing`"), "{failure}");
 }
+
+/// Crawler phase 6: without drawing (a bot, `NothingDrawn`) `ui.press` runs a shown entry's
+/// command line, and refuses a hidden one, as a click on the drawn button would.
+#[test]
+fn without_drawing_a_press_runs_a_shown_entry_and_refuses_a_hidden_one() {
+    use std::sync::{Arc, Mutex};
+    let pressed = Arc::new(Mutex::new(0));
+    let count = pressed.clone();
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins(RetreatCommandsPlugin {
+            seed: 0,
+            command_script: Some(CommandScript::from_text(
+                "test.cmds",
+                "ui.show_panel menu\nui.press menu one\nwait 2\nui.hide_entry menu one\nui.press menu one\n",
+            )),
+        })
+        .add_plugins(UiPanelsPlugin)
+        .init_resource::<retreat_engine::NothingDrawn>()
+        .register_command("test.count", "test.count", move |_world, _args| {
+            *count.lock().unwrap() += 1;
+            Ok(CommandOutcome::Continue)
+        })
+        .register_panel(UiPanel {
+            entries: &[UiButtonEntry {
+                id: "one",
+                label: "One",
+                command_line: "test.count",
+            }],
+            ..panel()
+        });
+    app.finish();
+    app.cleanup();
+    let mut failures = Vec::new();
+    for _ in 0..MAX_UPDATES {
+        app.update();
+        if let Some(failure) = app.world().resource::<CommandScript>().failure() {
+            failures.push(failure.to_string());
+            break;
+        }
+    }
+    // The shown entry ran once; the press after hiding it fails (line 5).
+    assert_eq!(*pressed.lock().unwrap(), 1);
+    assert_eq!(failures.len(), 1);
+    assert!(
+        failures[0].contains("test.cmds:5") && failures[0].contains("not shown"),
+        "{:?}",
+        failures
+    );
+}

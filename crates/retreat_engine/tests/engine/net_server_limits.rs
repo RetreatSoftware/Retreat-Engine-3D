@@ -2,12 +2,12 @@
 //! identity hook. Misbehaving clients are raw loopback connections that send hand-made datagrams; honest
 //! clients are the harness's real ones. The server must count every refusal and never panic.
 
-use retreat_engine::net::ClientMessage;
 use retreat_engine::net::harness::{HarnessConfig, NetHarness};
 use retreat_engine::net::limits::ServerLimits;
 use retreat_engine::net::link::LinkConditions;
 use retreat_engine::net::transport::{ClientTransport, LoopbackClient};
 use retreat_engine::net::wire::encode_client_message;
+use retreat_engine::net::{ClientMessage, InputEntry};
 use retreat_engine_api::{
     NetIdentity, NetIdentityCheck, NetIdentityDecision, NetIdentityRequest, NetPlayerIds,
 };
@@ -65,7 +65,10 @@ fn hello_bytes(token: Option<&str>) -> Vec<u8> {
 fn input_bytes(tick: u64, lines: &[&str]) -> Vec<u8> {
     encode_client_message(&ClientMessage::Input {
         tick,
-        lines: lines.iter().map(|line| line.to_string()).collect(),
+        entries: vec![InputEntry {
+            tick,
+            lines: lines.iter().map(|line| line.to_string()).collect(),
+        }],
     })
 }
 
@@ -164,6 +167,51 @@ fn inputs_with_too_many_lines_a_long_line_or_a_wild_tick_are_refused_and_counted
     raw.send(input_bytes(harness.server().tick, &[spawn]));
     harness.run_idle(3);
     assert_eq!(harness.server().late_inputs, 1);
+}
+
+/// Crawler phase 6 (`input_resend.rs`): repeated inputs must be in ascending tick order and none
+/// later than the message's own tick; otherwise the whole message is refused (a far-future entry
+/// would hold back the acknowledgement of every later input).
+#[test]
+fn repeated_inputs_ahead_of_their_message_or_out_of_order_are_refused() {
+    let limits = small_limits();
+    let mut harness = harness_with(limits, 0);
+    let mut raw = joined_raw(&mut harness);
+    let now = harness.server().tick + 2;
+    let entry = |tick, line: &str| InputEntry {
+        tick,
+        lines: vec![line.to_string()],
+    };
+    raw.send(encode_client_message(&ClientMessage::Input {
+        tick: now,
+        entries: vec![entry(now + 50, "physics.spawn_box ahead 0 3 0 1")],
+    }));
+    raw.send(encode_client_message(&ClientMessage::Input {
+        tick: now,
+        entries: vec![
+            entry(now, "physics.spawn_box second 0 3 0 1"),
+            entry(now - 1, "physics.spawn_box first 0 3 0 1"),
+        ],
+    }));
+    harness.run_idle(80);
+    assert_eq!(harness.server().stats.inputs_bad_tick, 2);
+    assert!(harness.server().rejected_lines.is_empty(), "nothing ran");
+    // An honest message afterwards still runs: the refused ones acknowledged nothing.
+    let later = harness.server().tick + 2;
+    raw.send(encode_client_message(&ClientMessage::Input {
+        tick: later,
+        entries: vec![entry(later, "physics.spawn_box fine 0 3 0 1")],
+    }));
+    harness.run_idle(4);
+    let names: Vec<String> = harness
+        .server_app
+        .world_mut()
+        .query::<&bevy::prelude::Name>()
+        .iter(harness.server_app.world())
+        .map(|name| name.as_str().to_string())
+        .collect();
+    assert!(names.contains(&"fine".to_string()), "{names:?}");
+    assert!(!names.contains(&"ahead".to_string()) && !names.contains(&"first".to_string()));
 }
 
 #[test]

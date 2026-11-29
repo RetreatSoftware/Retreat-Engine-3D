@@ -21,9 +21,9 @@ use bevy::window::PrimaryWindow;
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandOutcome, CommandResult, GRID_FOOTER_TEXT_SIZE,
     GRID_TITLE_TEXT_SIZE, GridLayout, GridWindowRect, HudState, PanelRect, UiGridDrag, UiGridItem,
-    UiGridShape, UiGridView, UiGrids, UiHud, UiPanels, UiTextFields, bottom_area_height, cell_at,
-    cells_rect, compute_grid_layout_between, drop_command_line, drop_origin, fits_at, item_at,
-    item_rect, tooltip_rect, top_area_bottom,
+    UiGridShape, UiGridSystems, UiGridView, UiGrids, UiHud, UiPanels, UiTextFields,
+    bottom_area_height, cell_at, cells_rect, compute_grid_layout_between, drop_command_line,
+    drop_origin, fits_at, item_at, item_rect, tooltip_rect, top_area_bottom,
 };
 
 use crate::asset_paths::{load_asset, resolve_asset_location};
@@ -78,6 +78,7 @@ impl Plugin for UiGridsPlugin {
                 "ui.drag_start <grid> <item>",
                 drag_start_command,
             )
+            .register_command("ui.drag_first", "ui.drag_first <grid>", drag_first_command)
             .register_command("ui.drag_rotate", "ui.drag_rotate", drag_rotate_command)
             .register_command(
                 "ui.drag_over",
@@ -155,8 +156,10 @@ impl Plugin for UiGridsPlugin {
                     rebuild_overlay_when_needed,
                     follow_cursor_with_ghost,
                 )
-                    .chain(),
+                    .chain()
+                    .after(UiGridSystems::ReadViews),
             );
+        configure_ui_grid_sets(app);
     }
 }
 
@@ -1010,6 +1013,32 @@ fn drag_start_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     Ok(CommandOutcome::Continue)
 }
 
+/// `ui.drag_first <grid>` (crawler phase 6): starts dragging the window's first item, reading
+/// order (top row first, then left to right), for scripts that cannot know an item's id (a rolled
+/// monster drop).
+fn drag_first_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(1)?;
+    let grid: String = args.parse(0, "grid")?;
+    let first = {
+        let grids = world.resource::<UiGrids>();
+        let view = view_or_error(grids, args, &grid)?;
+        first_item_id(view).ok_or_else(|| args.failure(format!("window `{grid}` has no items")))?
+    };
+    world
+        .resource_mut::<UiGrids>()
+        .start_drag(&grid, &first, UVec2::ZERO)
+        .map_err(|problem| args.failure(problem))?;
+    Ok(CommandOutcome::Continue)
+}
+
+/// The id of `view`'s first item in reading order (row, then column, then id), if any.
+pub(crate) fn first_item_id(view: &UiGridView) -> Option<String> {
+    view.items
+        .iter()
+        .min_by(|a, b| (a.y, a.x, &a.id).cmp(&(b.y, b.x, &b.id)))
+        .map(|item| item.id.clone())
+}
+
 fn no_drag(args: &CommandArgs) -> retreat_engine_api::CommandError {
     args.failure("nothing is being dragged; start with `ui.drag_start <grid> <item>`")
 }
@@ -1288,6 +1317,14 @@ fn assert_images_loaded_command(world: &mut World, args: &CommandArgs) -> Comman
     } else {
         Err(args.failure(format!("icons still loading: {waiting:?}")))
     }
+}
+
+/// Orders the item-window sets in `Update` (`UiGridSystems`: views written, then read, then drawn).
+pub(crate) fn configure_ui_grid_sets(app: &mut App) {
+    app.configure_sets(
+        Update,
+        (UiGridSystems::WriteViews, UiGridSystems::ReadViews).chain(),
+    );
 }
 
 #[cfg(test)]

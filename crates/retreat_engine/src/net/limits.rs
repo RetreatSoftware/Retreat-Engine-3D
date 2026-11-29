@@ -237,6 +237,31 @@ impl ConnectionGuard {
     }
 }
 
+/// `Some(InputShape)` when one tick's lines are too many or too long.
+pub fn check_input_shape(limits: &ServerLimits, lines: &[String]) -> Option<Refusal> {
+    if lines.len() > limits.max_lines_per_input
+        || lines.iter().any(|line| line.len() > limits.max_line_bytes)
+    {
+        return Some(Refusal::InputShape);
+    }
+    None
+}
+
+/// `Some(InputTick)` when the repeated inputs of a message are not in ascending tick order or one
+/// is later than the message's own tick (`input_resend.rs`): an honest client never sends that, and
+/// a far-future entry would hold back the acknowledgement of every later input.
+pub fn check_entry_ticks(message_tick: u64, entries: &[super::InputEntry]) -> Option<Refusal> {
+    let ascending = entries.windows(2).all(|pair| pair[0].tick < pair[1].tick);
+    let not_ahead = entries
+        .last()
+        .is_none_or(|entry| entry.tick <= message_tick);
+    if ascending && not_ahead {
+        None
+    } else {
+        Some(Refusal::InputTick)
+    }
+}
+
 /// Why an input's content is refused, or `None` when it is fine: the shape (line count and length) and
 /// the tick (not further than the limits from `next_tick`, the tick the server simulates next).
 pub fn check_input_content(
@@ -245,10 +270,8 @@ pub fn check_input_content(
     tick: u64,
     lines: &[String],
 ) -> Option<Refusal> {
-    if lines.len() > limits.max_lines_per_input
-        || lines.iter().any(|line| line.len() > limits.max_line_bytes)
-    {
-        return Some(Refusal::InputShape);
+    if let Some(refusal) = check_input_shape(limits, lines) {
+        return Some(refusal);
     }
     if tick > next_tick.saturating_add(limits.max_ticks_ahead) {
         return Some(Refusal::InputTick);

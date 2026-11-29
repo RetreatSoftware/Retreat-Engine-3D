@@ -9,7 +9,8 @@
 //! ahead.
 //!
 //! Commands: `audio.event <id> <path> <volume> <x> <y> <z> <reach>`,
-//! `assert.audio_events <count>`, `assert.audio_mix <name> <gain> <pan>` (within 0.02).
+//! `assert.audio_events <count>`, `assert.audio_played <path> [count]`, `assert.audio_mix <name>
+//! <gain> <pan>` (within 0.02).
 
 use bevy::app::FixedLast;
 use bevy::audio::SpatialListener;
@@ -35,6 +36,8 @@ pub struct SoundEventLog {
     queue: OnceQueue<SoundEvent>,
     /// Events heard so far.
     pub played: u64,
+    /// Events heard so far per sound file (`assert.audio_played`).
+    pub played_by_path: std::collections::BTreeMap<String, u64>,
 }
 
 pub struct SoundEventsPlugin;
@@ -58,6 +61,11 @@ impl Plugin for SoundEventsPlugin {
                 "assert.audio_events",
                 "assert.audio_events <count>",
                 assert_events_command,
+            )
+            .register_command(
+                "assert.audio_played",
+                "assert.audio_played <path> [count]",
+                assert_played_command,
             )
             .register_command(
                 "assert.audio_mix",
@@ -93,6 +101,7 @@ fn start_due_sounds(
     }
     for event in log.queue.take_due(view.0) {
         log.played += 1;
+        *log.played_by_path.entry(event.path.clone()).or_default() += 1;
         let mut sound = commands.spawn((
             Name::new(format!("{SOUND_EVENT_NAME_PREFIX}{}", event.id)),
             SoundPlayback {
@@ -208,6 +217,45 @@ fn assert_events_command(world: &mut World, args: &CommandArgs) -> CommandResult
     } else {
         Err(args.failure(format!(
             "{played} sound events were played, expected {expected}"
+        )))
+    }
+}
+
+/// `assert.audio_played <path> [count]`: sound events of that file were heard on this machine, at
+/// least once, or exactly `count` times (crawler phase 6: each module's sounds proven by script).
+fn assert_played_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    let count = args.rest(0).len();
+    if !(1..=2).contains(&count) {
+        return Err(args.failure("expected a sound file and an optional count"));
+    }
+    let path: String = args.parse(0, "path")?;
+    let expected: Option<u64> = if count == 2 {
+        Some(args.parse(1, "count")?)
+    } else {
+        None
+    };
+    let log = world.resource::<SoundEventLog>();
+    let played = log.played_by_path.get(&path).copied().unwrap_or(0);
+    let heard: Vec<String> = log
+        .played_by_path
+        .iter()
+        .map(|(path, times)| format!("{path} x{times}"))
+        .collect();
+    let fine = match expected {
+        Some(expected) => played == expected,
+        None => played > 0,
+    };
+    if fine {
+        Ok(CommandOutcome::Continue)
+    } else {
+        Err(args.failure(format!(
+            "`{path}` was heard {played} times, expected {}; heard so far: {}",
+            expected.map_or_else(|| "at least once".to_string(), |n| n.to_string()),
+            if heard.is_empty() {
+                "nothing".to_string()
+            } else {
+                heard.join(", ")
+            }
         )))
     }
 }

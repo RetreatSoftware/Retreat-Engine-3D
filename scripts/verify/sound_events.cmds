@@ -16,6 +16,8 @@ audio.event boom_left sounds/tone.wav 0.2 -3 2 10 50
 audio.event boom_far sounds/tone.wav 0.2 0 2 -60 50
 wait 2
 assert.audio_events 3
+assert.audio_played sounds/tone.wav 3
+assert.audio_played sounds/tone.wav
 assert.audio_mix sound/boom_left 1 -1
 assert.audio_mix sound/boom_far 0 0
 # The listener moves: the mix of a playing sound follows.

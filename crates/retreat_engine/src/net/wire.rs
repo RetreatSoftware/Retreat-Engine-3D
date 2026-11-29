@@ -8,7 +8,7 @@
 use super::{ClientMessage, ServerMessage};
 
 /// The version of the wire format this build speaks. Bump it whenever a message type changes.
-pub const WIRE_VERSION: u8 = 10;
+pub const WIRE_VERSION: u8 = 11;
 
 /// Why bytes could not be turned into a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,10 +103,13 @@ mod tests {
     fn input() -> ClientMessage {
         ClientMessage::Input {
             tick: 123_456,
-            lines: vec![
-                "physics.spawn_box a 0 3 0 1".to_string(),
-                "physics.push a 1 0 0".to_string(),
-            ],
+            entries: vec![crate::net::InputEntry {
+                tick: 123_455,
+                lines: vec![
+                    "physics.spawn_box a 0 3 0 1".to_string(),
+                    "physics.push a 1 0 0".to_string(),
+                ],
+            }],
         }
     }
 
@@ -123,6 +126,7 @@ mod tests {
     fn a_state_message_round_trips_exactly() {
         let message = ServerMessage::State {
             input_tick: 97,
+            inputs_received: 4,
             chunk: 1,
             chunks: 3,
             full: true,
@@ -170,6 +174,7 @@ mod tests {
     fn a_body_costs_a_small_fixed_number_of_bytes() {
         let one = encode_server_message(&ServerMessage::State {
             input_tick: 5,
+            inputs_received: 4,
             chunk: 0,
             full: true,
             chunks: 1,
@@ -179,6 +184,7 @@ mod tests {
         });
         let two = encode_server_message(&ServerMessage::State {
             input_tick: 5,
+            inputs_received: 4,
             chunk: 0,
             full: true,
             chunks: 1,
@@ -215,6 +221,7 @@ mod tests {
     fn every_truncation_and_some_garbage_is_refused_without_panicking() {
         let bytes = encode_server_message(&ServerMessage::State {
             input_tick: 5,
+            inputs_received: 4,
             chunk: 0,
             full: true,
             chunks: 1,
@@ -246,6 +253,7 @@ mod tests {
             .collect();
         let bytes = encode_server_message(&ServerMessage::State {
             input_tick: 5,
+            inputs_received: 4,
             chunk: 0,
             full: true,
             chunks: 1,

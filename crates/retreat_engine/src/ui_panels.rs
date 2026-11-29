@@ -77,10 +77,13 @@ impl Plugin for UiPanelsPlugin {
                 (
                     rebuild_panels_when_needed,
                     activate_pending_presses,
+                    run_undrawn_presses,
                     color_buttons,
                 )
-                    .chain(),
+                    .chain()
+                    .after(retreat_engine_api::UiGridSystems::ReadViews),
             );
+        crate::ui_grids::configure_ui_grid_sets(app);
     }
 
     /// Runs after every plugin's `build`, so an entry may run a command registered later.
@@ -341,6 +344,21 @@ fn show_entry_command(world: &mut World, args: &CommandArgs) -> CommandResult {
 
 /// `ui.press <panel> <entry>`: activates a shown button as a click would. The button's command
 /// runs on this frame's `Update`, so later lines see its effect.
+/// Presses of undrawn buttons waiting to run their line (next `Update`; a command handler cannot
+/// run another command line): `(source, command line)`.
+#[derive(Resource, Default)]
+struct PendingUndrawnPresses(Vec<(String, &'static str)>);
+
+fn run_undrawn_presses(world: &mut World) {
+    let Some(mut pending) = world.get_resource_mut::<PendingUndrawnPresses>() else {
+        return;
+    };
+    let presses = std::mem::take(&mut pending.0);
+    for (source, line) in presses {
+        dispatch_command_line(world, &source, line);
+    }
+}
+
 fn press_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     args.expect_count(2)?;
     let panel: String = args.parse(0, "panel")?;
@@ -349,6 +367,37 @@ fn press_command(world: &mut World, args: &CommandArgs) -> CommandResult {
         .resource::<UiPanels>()
         .entry(&panel, &entry)
         .map_err(|message| args.failure(message))?;
+    // Without drawing (`--no-render`: a server, a bot client) no button is ever built, so a press
+    // runs the entry's command line when the panel shows it (crawler phase 6: bots press the same
+    // buttons players do).
+    if world.contains_resource::<crate::NothingDrawn>() {
+        let shown = {
+            let panels = world.resource::<UiPanels>();
+            panels.is_visible(&panel)
+                && panels
+                    .visible_entries(&panel)
+                    .iter()
+                    .any(|visible| visible.id == entry)
+        };
+        if !shown {
+            return Err(args.failure(format!(
+                "button `{entry}` of panel `{panel}` is not shown (the panel or the entry is hidden)"
+            )));
+        }
+        let line = world
+            .resource::<UiPanels>()
+            .entry(&panel, &entry)
+            .map_err(|message| args.failure(message))?
+            .command_line;
+        world
+            .get_resource_or_insert_with(PendingUndrawnPresses::default)
+            .0
+            .push((
+                format!("button `{entry}` of panel `{panel}` (not drawn)"),
+                line,
+            ));
+        return Ok(CommandOutcome::Continue);
+    }
     let button_name = panel_button_name(&panel, &entry);
     let mut buttons = world.query_filtered::<&Name, With<PanelButton>>();
     let shown = buttons.iter(world).any(|name| name.as_str() == button_name);

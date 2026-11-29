@@ -72,7 +72,9 @@ impl Plugin for VisualsPlugin {
                 apply_entity_colors,
                 apply_hidden_visuals,
             )
-                .chain(),
+                .chain()
+                // An app that never draws builds no looks (`NothingDrawn`).
+                .run_if(not(resource_exists::<crate::NothingDrawn>)),
         )
         .register_command(
             "visual.set_color",

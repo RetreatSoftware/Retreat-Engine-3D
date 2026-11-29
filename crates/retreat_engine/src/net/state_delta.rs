@@ -86,37 +86,63 @@ pub fn split_into_chunks(state: ReplicatedState) -> Vec<ReplicatedState> {
     chunks
 }
 
-/// Per key: the value broadcast last and how many broadcasts it has been unchanged.
-type Previous<K, V> = BTreeMap<K, (V, u32)>;
+/// What one client may see of a broadcast, borrowed from the server's one picture of the world
+/// (crawler phase 6: the server no longer copies the whole picture per client; with 32 clients and
+/// about 1100 module values the copies and the per-client maps took 12 to 18 ms of a 15.6 ms tick).
+/// Bodies sorted by name, module states by (entity name, id), like [`ReplicatedState`].
+#[derive(Clone, Debug, Default)]
+pub struct StateView<'a> {
+    pub bodies: Vec<&'a BodyState>,
+    pub states: Vec<&'a ModuleState>,
+}
 
-/// Lists the values that are not resting (all of them when `full`) and updates `previous`. The
-/// second result is true when a key broadcast before is gone.
-fn encode_list<K: Ord, V: Clone + PartialEq>(
-    previous: &mut Previous<K, V>,
-    values: &[V],
-    key: impl Fn(&V) -> K,
-    full: bool,
-) -> (Vec<V>, bool) {
-    let mut listed = Vec::new();
-    let mut next = BTreeMap::new();
-    let mut kept = 0;
-    for value in values {
-        let id = key(value);
-        let old = previous.get(&id);
-        kept += usize::from(old.is_some());
-        let unchanged = match old {
-            Some((old, count)) if old == value => count + 1,
-            _ => 0,
-        };
-        if full || unchanged <= LISTED_UNCHANGED_BROADCASTS {
-            listed.push(value.clone());
+impl<'a> StateView<'a> {
+    /// All of `state`.
+    pub fn of(state: &'a ReplicatedState) -> Self {
+        Self {
+            bodies: state.bodies.iter().collect(),
+            states: state.states.iter().collect(),
         }
-        next.insert(id, (value.clone(), unchanged));
     }
-    let removed = kept < previous.len();
-    // Values that are gone are forgotten here; a client forgets them at the next full state.
-    *previous = next;
-    (listed, removed)
+
+    /// An owned copy (what a full broadcast lists).
+    pub fn to_owned_state(&self) -> ReplicatedState {
+        ReplicatedState {
+            bodies: self.bodies.iter().map(|body| (*body).clone()).collect(),
+            states: self.states.iter().map(|state| (*state).clone()).collect(),
+        }
+    }
+}
+
+/// The value broadcast last, how many broadcasts it has been unchanged, and the broadcast that
+/// listed its key last (to find keys that are gone).
+type Remembered<V> = (V, u32, u64);
+
+/// One value of a broadcast against what was remembered of its key: lists it unless it is resting
+/// (always when `full`) and updates the memory in place (no copy of an unchanged value). Returns
+/// what to remember for a key seen for the first time.
+fn remember_value<V: Clone + PartialEq>(
+    remembered: Option<&mut Remembered<V>>,
+    value: &V,
+    broadcast: u64,
+    full: bool,
+    listed: &mut Vec<V>,
+) -> Option<Remembered<V>> {
+    let Some(remembered) = remembered else {
+        listed.push(value.clone());
+        return Some((value.clone(), 0, broadcast));
+    };
+    if remembered.0 == *value {
+        remembered.1 = remembered.1.saturating_add(1);
+    } else {
+        remembered.0 = value.clone();
+        remembered.1 = 0;
+    }
+    remembered.2 = broadcast;
+    if full || remembered.1 <= LISTED_UNCHANGED_BROADCASTS {
+        listed.push(value.clone());
+    }
+    None
 }
 
 fn state_key(state: &ModuleState) -> (String, String) {
@@ -126,8 +152,9 @@ fn state_key(state: &ModuleState) -> (String, String) {
 /// The server half: decides what a broadcast lists.
 #[derive(Debug, Default)]
 pub struct DeltaEncoder {
-    bodies: Previous<String, BodyState>,
-    states: Previous<(String, String), ModuleState>,
+    bodies: BTreeMap<String, Remembered<BodyState>>,
+    /// By entity name, then state id (looked up by `&str`, without building a key).
+    states: BTreeMap<String, BTreeMap<String, Remembered<ModuleState>>>,
     broadcasts: u64,
     force_full: bool,
 }
@@ -141,20 +168,54 @@ impl DeltaEncoder {
     /// Returns `(full, listed)` for the next broadcast of `state`. A broadcast in which something
     /// disappeared is full, so a removal reaches clients at once.
     pub fn encode(&mut self, state: &ReplicatedState) -> (bool, ReplicatedState) {
+        self.encode_view(&StateView::of(state))
+    }
+
+    /// [`DeltaEncoder::encode`] of a borrowed view (the server's per-client part of the world).
+    pub fn encode_view(&mut self, view: &StateView) -> (bool, ReplicatedState) {
         let full = self.force_full || self.broadcasts.is_multiple_of(FULL_STATE_EVERY_BROADCASTS);
         self.force_full = false;
+        let broadcast = self.broadcasts;
         self.broadcasts += 1;
-        let (bodies, body_removed) = encode_list(
-            &mut self.bodies,
-            &state.bodies,
-            |body| body.name.clone(),
-            full,
-        );
-        let (states, state_removed) = encode_list(&mut self.states, &state.states, state_key, full);
-        if body_removed || state_removed {
-            return (true, state.clone());
+        let mut listed = ReplicatedState::default();
+        for body in &view.bodies {
+            let remembered = self.bodies.get_mut(body.name.as_str());
+            if let Some(new) =
+                remember_value(remembered, *body, broadcast, full, &mut listed.bodies)
+            {
+                self.bodies.insert(body.name.clone(), new);
+            }
         }
-        (full, ReplicatedState { bodies, states })
+        for state in &view.states {
+            let remembered = self
+                .states
+                .get_mut(state.entity.as_str())
+                .and_then(|ids| ids.get_mut(state.id.as_str()));
+            if let Some(new) =
+                remember_value(remembered, *state, broadcast, full, &mut listed.states)
+            {
+                self.states
+                    .entry(state.entity.clone())
+                    .or_default()
+                    .insert(state.id.clone(), new);
+            }
+        }
+        // Keys not listed in this broadcast are gone: forgotten here; a client forgets them at the
+        // next full state, which is this one.
+        let bodies_before = self.bodies.len();
+        self.bodies
+            .retain(|_, remembered| remembered.2 == broadcast);
+        let mut removed = self.bodies.len() < bodies_before;
+        for ids in self.states.values_mut() {
+            let before = ids.len();
+            ids.retain(|_, remembered| remembered.2 == broadcast);
+            removed |= ids.len() < before;
+        }
+        self.states.retain(|_, ids| !ids.is_empty());
+        if removed {
+            return (true, view.to_owned_state());
+        }
+        (full, listed)
     }
 }
 

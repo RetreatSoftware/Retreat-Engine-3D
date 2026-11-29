@@ -208,3 +208,30 @@ fn a_non_sound_entity_cannot_be_stopped() {
         "{failure}"
     );
 }
+
+/// `assert.audio_played` counts the sound events heard per file and lists them when it fails.
+#[test]
+fn audio_played_counts_heard_events_per_file() {
+    let mut app = test_app(
+        "audio.event a sounds/tone.wav 0.2 0 0 0 50\naudio.event b sounds/tone.wav 0.2 0 0 0 50\nwait 3\nassert.audio_played sounds/tone.wav 2\nassert.audio_played sounds/tone.wav\nassert.audio_played sounds/beep.wav\n",
+    );
+    app.add_plugins(retreat_engine::SoundEventsPlugin);
+    let mut failure = None;
+    for _ in 0..MAX_UPDATES {
+        app.update();
+        failure = app
+            .world()
+            .resource::<CommandScript>()
+            .failure()
+            .map(String::from);
+        if failure.is_some() {
+            break;
+        }
+    }
+    let failure = failure.expect("beep was never heard");
+    assert!(failure.contains("test.cmds:6"), "{failure}");
+    assert!(
+        failure.contains("heard 0 times") && failure.contains("sounds/tone.wav x2"),
+        "{failure}"
+    );
+}

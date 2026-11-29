@@ -8,7 +8,7 @@
 //! - `server_after_tick` (`FixedLast`): counts the tick and, every `state_interval_ticks`, broadcasts the
 //!   state of the physics bodies to every known client (full or delta, see `state_delta.rs`).
 //!
-//! **What each client gets** (`client_view`): private entities only to their owner
+//! **What each client gets** (`Audiences::view`): private entities only to their owner
 //! (`NetPrivateTo`) and zoned entities only to clients whose viewer is in the same zone and near
 //! enough (`NetInterestZone`, `NetViewer`, `NetInterestRadius`; rule `is_interesting`, crawler plan
 //! CE3). So every client has its own `DeltaEncoder`: what one client stopped seeing is a removal for
@@ -42,14 +42,19 @@ use retreat_engine_api::{
 };
 
 use super::body_state::{BodyState, read_replicated_body_states};
+use super::input_resend::ReceivedInputs;
 use super::lag_compensation::{PoseHistory, read_net_poses};
-use super::limits::{ConnectionGuard, Refusal, ServerLimits, Verdict, check_input_content};
+use super::limits::{
+    ConnectionGuard, Refusal, ServerLimits, Verdict, check_entry_ticks, check_input_content,
+    check_input_shape,
+};
 use super::module_state::{MAX_MODULE_STATE_BYTES, ModuleState, encoded_size, read_module_states};
-use super::state_delta::{DeltaEncoder, ReplicatedState, split_into_chunks};
+use super::state_delta::{DeltaEncoder, ReplicatedState, StateView, split_into_chunks};
 use super::tick_pacing::{InputWindow, TIMING_INTERVAL_TICKS, schedule_input};
+use super::tick_time::TickTimes;
 use super::transport::{ConnectionId, ServerEvent, ServerTransport};
 use super::wire;
-use super::{ClientMessage, ServerMessage};
+use super::{ClientMessage, InputEntry, ServerMessage};
 use crate::command_script::fail_running_script;
 
 /// How the server behaves.
@@ -80,6 +85,9 @@ pub struct ServerStats {
     pub inputs_bad_tick: u64,
     /// Inputs whose tick was too far behind the server's (dropped; not a violation).
     pub inputs_too_old: u64,
+    /// Inputs that arrived only repeated in a later tick's message: their own datagram was lost
+    /// or late (`input_resend.rs`). Without the repeat their lines would never have run.
+    pub inputs_recovered: u64,
     /// Hellos whose token was too long.
     pub tokens_too_long: u64,
     /// Times a connection was muted (see `limits.rs`).
@@ -160,6 +168,8 @@ struct ConnectionState {
     spread_end: u64,
     /// The highest input tick run so far (sent back with every state).
     ran_input: u64,
+    /// The inputs received so far (acknowledged with every state; `input_resend.rs`).
+    received: ReceivedInputs,
 }
 
 /// One input waiting to run: (client id, the client's tick of it, command lines).
@@ -189,6 +199,8 @@ pub struct NetServer {
     pub undecodable_packets: u64,
     /// Refusal counters.
     pub stats: ServerStats,
+    /// How long each tick takes to simulate (`tick_time.rs`).
+    pub tick_times: TickTimes,
     limits: ServerLimits,
     /// Every open connection, joined or not.
     connections: BTreeMap<ConnectionId, ConnectionState>,
@@ -244,6 +256,7 @@ pub fn install_server(
         oversized_states: 0,
         undecodable_packets: 0,
         stats: ServerStats::default(),
+        tick_times: TickTimes::default(),
         limits: config.limits,
         connections: BTreeMap::new(),
         deltas: BTreeMap::new(),
@@ -259,6 +272,7 @@ fn server_before_tick(world: &mut World) {
     let Some(mut transport) = world.remove_non_send::<ServerTransportBox>() else {
         return;
     };
+    world.resource_mut::<NetServer>().tick_times.start();
     world.resource_scope(|world, mut server: Mut<NetServer>| {
         let next = server.tick + 1;
         for event in transport.0.poll() {
@@ -281,6 +295,7 @@ fn server_before_tick(world: &mut World) {
                                 timing: InputWindow::default(),
                                 spread_end: 0,
                                 ran_input: 0,
+                                received: ReceivedInputs::default(),
                             },
                         );
                     }
@@ -313,6 +328,7 @@ fn server_before_tick(world: &mut World) {
         }
     });
     world.insert_non_send(transport);
+    world.resource_mut::<NetServer>().tick_times.next_part();
 }
 
 /// Forgets a connection: tells modules the client left when it had joined.
@@ -481,7 +497,7 @@ fn handle_packet(
             server.stats.bytes_sent += welcome_bytes.len() as u64;
             transport.send(from, welcome_bytes);
         }
-        Ok(ClientMessage::Input { tick, lines }) => {
+        Ok(ClientMessage::Input { tick, entries }) => {
             // Input from a connection that never said hello is ignored.
             if !server.known.contains(&from) {
                 return;
@@ -493,7 +509,14 @@ fn handle_packet(
             if !apply_verdict(world, server, transport, from, verdict) {
                 return;
             }
-            let refusal = check_input_content(&limits, next, tick, &lines);
+            // The message's own tick reports the client's timing (also without lines).
+            let refusal = check_input_content(&limits, next, tick, &[])
+                .or_else(|| {
+                    entries
+                        .iter()
+                        .find_map(|entry| check_input_shape(&limits, &entry.lines))
+                })
+                .or_else(|| check_entry_ticks(tick, &entries));
             // Refused for its tick or not, the client needs to hear how far off it is.
             if matches!(
                 refusal,
@@ -510,20 +533,42 @@ fn handle_packet(
                 refuse_content(world, server, transport, next, from, refusal);
                 return;
             }
-            // An input for a tick that is already running or past runs late: in the next ticks,
-            // one per tick, so a burst does not collapse into one tick.
+            // The input of a tick that is already running or past is late (counted per message:
+            // each message is its tick's input, with lines or not).
             if tick < next {
                 server.late_inputs += 1;
             }
             let Some(state) = server.connections.get_mut(&from) else {
                 return;
             };
-            let target = schedule_input(next, tick, &mut state.spread_end);
-            server
-                .buffered
-                .entry(target)
-                .or_default()
-                .push((from, tick, lines));
+            // Each tick's input once, however many messages repeat it (`input_resend.rs`).
+            let (mut fresh, recovered) = state.received.take_new(tick, entries);
+            server.stats.inputs_recovered += recovered;
+            // A tick without lines still runs (empty), so `ran_input` follows the client's
+            // ticks: a predicted spawn the server refused is given up once later ticks ran.
+            if !fresh.iter().any(|entry| entry.tick == tick) {
+                fresh.push(InputEntry {
+                    tick,
+                    lines: Vec::new(),
+                });
+            }
+            for InputEntry { tick, lines } in fresh {
+                if check_input_content(&limits, next, tick, &lines) == Some(Refusal::InputTooOld) {
+                    server.stats.inputs_too_old += 1;
+                    continue;
+                }
+                // An input for a tick that is already running or past runs late: in the next
+                // ticks, one per tick, so a burst does not collapse into one tick.
+                let Some(state) = server.connections.get_mut(&from) else {
+                    return;
+                };
+                let target = schedule_input(next, tick, &mut state.spread_end);
+                server
+                    .buffered
+                    .entry(target)
+                    .or_default()
+                    .push((from, tick, lines));
+            }
         }
         Err(_) => {
             server.undecodable_packets += 1;
@@ -580,6 +625,7 @@ fn server_after_tick(world: &mut World) {
     let Some(mut transport) = world.remove_non_send::<ServerTransportBox>() else {
         return;
     };
+    world.resource_mut::<NetServer>().tick_times.next_part();
     let (due, tick, known) = {
         let mut server = world.resource_mut::<NetServer>();
         server.tick += 1;
@@ -604,17 +650,13 @@ fn server_after_tick(world: &mut World) {
             states: sendable_module_states(world),
         };
         let interest = InterestPicture::read(world);
+        let audiences = Audiences::of(&state, &interest);
         for id in &known {
-            let seen = world
-                .resource::<NetServer>()
-                .seen
-                .get(id)
-                .cloned()
-                .unwrap_or_default();
-            let view = client_view(&state, &interest, *id, &seen);
             let mut server = world.resource_mut::<NetServer>();
-            server.seen.insert(*id, view.names());
-            let (full, listed) = server.deltas.entry(*id).or_default().encode(&view);
+            let seen = server.seen.remove(id).unwrap_or_default();
+            let (view, now_seen) = audiences.view(&state, &interest, *id, &seen);
+            server.seen.insert(*id, now_seen);
+            let (full, listed) = server.deltas.entry(*id).or_default().encode_view(&view);
             // At least one message even when there is nothing to list, so the client hears the tick.
             let pieces = split_into_chunks(listed);
             let chunks = pieces.len() as u16;
@@ -622,11 +664,16 @@ fn server_after_tick(world: &mut World) {
                 .connections
                 .get(id)
                 .map_or(0, |state| state.ran_input);
+            let inputs_received = server
+                .connections
+                .get(id)
+                .map_or(0, |state| state.received.through);
             for (index, piece) in pieces.into_iter().enumerate() {
                 // Encoded per client: each hears how far its own inputs were run.
                 let bytes = wire::encode_server_message(&ServerMessage::State {
                     tick,
                     input_tick,
+                    inputs_received,
                     full,
                     chunk: index as u16,
                     chunks,
@@ -642,6 +689,7 @@ fn server_after_tick(world: &mut World) {
         server.last_broadcast = Some((tick, state.bodies));
     }
     world.insert_non_send(transport);
+    world.resource_mut::<NetServer>().tick_times.finish();
 }
 
 /// What decides who sees what, read once per broadcast.
@@ -689,49 +737,116 @@ impl InterestPicture {
             radius,
         }
     }
+}
 
-    /// Whether client `id` gets entity `name` (`seen`: it got it last time).
-    fn shows(&self, id: ConnectionId, name: &str, seen: bool) -> bool {
-        if self.private.get(name).is_some_and(|owner| *owner != id) {
-            return false;
-        }
-        let zoned = self.zoned.get(name);
-        let entity = zoned.map(|(zone, position, _)| (zone.as_str(), *position));
-        // A zone-wide entity (an announced portal) reaches every viewer of its zone.
-        let radius = if zoned.is_some_and(|(_, _, zone_wide)| *zone_wide) {
-            None
-        } else {
-            self.radius
+/// Who may get an entity of a broadcast (decided once per broadcast, not per client): only its
+/// owner when private (`NetPrivateTo`), and only viewers in its zone near it (or anywhere in it when
+/// zone-wide) when zoned; both rules apply to an entity that is both.
+struct Audience<'a> {
+    private: Option<ConnectionId>,
+    /// Zone, position, zone-wide.
+    zoned: Option<(&'a str, Vec3, bool)>,
+}
+
+/// Each entity of one broadcast with its audience, and which entity every body and module state
+/// belongs to (crawler phase 6: with 32 clients the per-client name lookups took about 8 ms a
+/// broadcast).
+struct Audiences<'a> {
+    names: Vec<&'a str>,
+    audiences: Vec<Audience<'a>>,
+    body_entity: Vec<usize>,
+    state_entity: Vec<usize>,
+}
+
+impl<'a> Audiences<'a> {
+    fn of(state: &'a ReplicatedState, interest: &'a InterestPicture) -> Self {
+        let mut index: BTreeMap<&'a str, usize> = BTreeMap::new();
+        let mut names = Vec::new();
+        let mut entity_of = |name: &'a str| {
+            *index.entry(name).or_insert_with(|| {
+                names.push(name);
+                names.len() - 1
+            })
         };
-        let viewer = self
+        let body_entity = state
+            .bodies
+            .iter()
+            .map(|body| entity_of(&body.name))
+            .collect();
+        let state_entity = state
+            .states
+            .iter()
+            .map(|value| entity_of(&value.entity))
+            .collect();
+        let audiences = names
+            .iter()
+            .map(|name| Audience {
+                private: interest.private.get(*name).copied(),
+                zoned: interest
+                    .zoned
+                    .get(*name)
+                    .map(|(zone, position, zone_wide)| (zone.as_str(), *position, *zone_wide)),
+            })
+            .collect();
+        Self {
+            names,
+            audiences,
+            body_entity,
+            state_entity,
+        }
+    }
+
+    /// The part of `state` client `id` may see (module docs), and the zoned entities in it (`seen`
+    /// next time: an entity a client already sees stays a little beyond the radius).
+    fn view(
+        &self,
+        state: &'a ReplicatedState,
+        interest: &InterestPicture,
+        id: ConnectionId,
+        seen: &BTreeSet<String>,
+    ) -> (StateView<'a>, BTreeSet<String>) {
+        let viewer = interest
             .viewers
             .get(&id)
             .map(|(zone, position)| (zone.as_str(), *position));
-        is_interesting(entity, viewer, radius, seen)
-    }
-}
-
-/// The part of `state` client `id` may see (see the module docs). `seen`: what it saw last time.
-fn client_view(
-    state: &ReplicatedState,
-    interest: &InterestPicture,
-    id: ConnectionId,
-    seen: &BTreeSet<String>,
-) -> ReplicatedState {
-    let shows = |name: &str| interest.shows(id, name, seen.contains(name));
-    ReplicatedState {
-        bodies: state
-            .bodies
+        let mut now_seen = BTreeSet::new();
+        let visible: Vec<bool> = self
+            .audiences
             .iter()
-            .filter(|body| shows(&body.name))
-            .cloned()
-            .collect(),
-        states: state
-            .states
-            .iter()
-            .filter(|value| shows(&value.entity))
-            .cloned()
-            .collect(),
+            .zip(&self.names)
+            .map(|(audience, name)| {
+                if audience.private.is_some_and(|owner| owner != id) {
+                    return false;
+                }
+                let Some((zone, position, zone_wide)) = audience.zoned else {
+                    return true;
+                };
+                let radius = if zone_wide { None } else { interest.radius };
+                let shown =
+                    is_interesting(Some((zone, position)), viewer, radius, seen.contains(*name));
+                if shown {
+                    now_seen.insert((*name).to_string());
+                }
+                shown
+            })
+            .collect();
+        let view = StateView {
+            bodies: state
+                .bodies
+                .iter()
+                .zip(&self.body_entity)
+                .filter(|(_, entity)| visible[**entity])
+                .map(|(body, _)| body)
+                .collect(),
+            states: state
+                .states
+                .iter()
+                .zip(&self.state_entity)
+                .filter(|(_, entity)| visible[**entity])
+                .map(|(value, _)| value)
+                .collect(),
+        };
+        (view, now_seen)
     }
 }
 

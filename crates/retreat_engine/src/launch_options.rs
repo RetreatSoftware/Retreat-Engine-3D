@@ -14,7 +14,7 @@ pub const DEFAULT_SEED: u64 = 0;
 /// waits at most half a tick for its frame.
 const HEADLESS_FRAMES_PER_SECOND: f64 = 128.0;
 
-const LAUNCH_USAGE: &str = "usage: <app> [--commands <script.cmds>] [--seed <whole number>] [--headless [--no-render]] [--software-renderer] [--real-time] [--sound] [--records-dir <folder>] [--server <port> [--serve-web <web build directory> [--web-port <port>] [--lan-address <ip>]] | --connect <https://host:port> [--cert-hash <64 hex digits>]]";
+const LAUNCH_USAGE: &str = "usage: <app> [--commands <script.cmds>] [--seed <whole number>] [--headless [--no-render]] [--software-renderer] [--real-time] [--sound] [--records-dir <folder>] [--server <port> [--serve-web <web build directory> [--web-port <port>] [--lan-address <ip>]] | --connect <https://host:port> [--cert-hash <64 hex digits>] [--bots <count> [--bot-first <number>]]]";
 
 /// Whether and how the app takes part in a network game.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -30,6 +30,19 @@ pub enum NetLaunch {
         url: String,
         cert_hash: Option<String>,
     },
+}
+
+/// Most bot clients one process runs (`--bots`); more bots run in several processes
+/// (`--bot-first`). The server's default `max_connections` is 64.
+pub const MAX_BOTS_PER_PROCESS: u32 = 64;
+
+/// `--bots <count> [--bot-first <number>]` (native only, crawler plan CE6): this process runs
+/// `count` bot clients of `--connect`, each a real connection running the `--commands` script with
+/// `{bot}` replaced by its number (`first`, `first + 1`, ...). See `platform/native_bots.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotsLaunch {
+    pub count: u32,
+    pub first: u32,
 }
 
 /// The TCP port of the page served by `--serve-web` unless `--web-port` says otherwise.
@@ -104,6 +117,8 @@ pub struct LaunchOptions {
     pub web: Option<WebServeLaunch>,
     /// `--records-dir <folder>`: where a server keeps its records (also under a script).
     pub records_dir: Option<PathBuf>,
+    /// `--bots`: bot clients instead of one app (implies `--headless --no-render --real-time`).
+    pub bots: Option<BotsLaunch>,
 }
 
 impl Default for LaunchOptions {
@@ -119,6 +134,7 @@ impl Default for LaunchOptions {
             net: NetLaunch::Off,
             web: None,
             records_dir: None,
+            bots: None,
         }
     }
 }
@@ -169,6 +185,8 @@ impl LaunchOptions {
         let mut web_directory: Option<PathBuf> = None;
         let mut web_port: Option<u16> = None;
         let mut lan_address: Option<IpAddr> = None;
+        let mut bot_count: Option<u32> = None;
+        let mut bot_first: Option<u32> = None;
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
             match flag.as_str() {
@@ -206,6 +224,18 @@ impl LaunchOptions {
                     };
                 }
                 "--cert-hash" => cert_hash = Some(next_value(&mut args, "--cert-hash")?),
+                "--bots" => {
+                    let value = next_value(&mut args, "--bots")?;
+                    bot_count = Some(value.parse::<u32>().ok().filter(|count| (1..=MAX_BOTS_PER_PROCESS).contains(count)).ok_or_else(|| {
+                        format!("--bots `{value}` is not a count from 1 to {MAX_BOTS_PER_PROCESS}; {LAUNCH_USAGE}")
+                    })?);
+                }
+                "--bot-first" => {
+                    let value = next_value(&mut args, "--bot-first")?;
+                    bot_first = Some(value.parse::<u32>().ok().filter(|first| *first >= 1).ok_or_else(|| {
+                        format!("--bot-first `{value}` is not a bot number of 1 or more; {LAUNCH_USAGE}")
+                    })?);
+                }
                 "--serve-web" => {
                     web_directory = Some(PathBuf::from(next_value(&mut args, "--serve-web")?));
                 }
@@ -268,6 +298,31 @@ impl LaunchOptions {
                 ));
             }
             None => {}
+        }
+        match (bot_count, bot_first) {
+            (Some(count), first) => {
+                if !matches!(options.net, NetLaunch::Client { .. })
+                    || options.commands_file.is_none()
+                {
+                    return Err(format!(
+                        "--bots needs --connect (the server the bots join) and --commands (the script every bot runs, `{{bot}}` replaced by its number); {LAUNCH_USAGE}"
+                    ));
+                }
+                // A bot never draws, and its script keeps pace with the other machines.
+                options.headless = true;
+                options.no_render = true;
+                options.real_time = true;
+                options.bots = Some(BotsLaunch {
+                    count,
+                    first: first.unwrap_or(1),
+                });
+            }
+            (None, Some(_)) => {
+                return Err(format!(
+                    "--bot-first only makes sense with --bots; {LAUNCH_USAGE}"
+                ));
+            }
+            (None, None) => {}
         }
         Ok(options)
     }
@@ -633,5 +688,62 @@ mod tests {
             let wait = LaunchOptions::headless_frame_wait(script, real_time);
             assert!(wait > Duration::from_millis(5) && wait < Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn bots_need_a_server_and_a_script_and_never_draw() {
+        let options = parse(&[
+            "--connect",
+            "https://127.0.0.1:9",
+            "--commands",
+            "bot.cmds",
+            "--bots",
+            "32",
+            "--bot-first",
+            "33",
+        ])
+        .expect("valid arguments");
+        assert_eq!(
+            options.bots,
+            Some(BotsLaunch {
+                count: 32,
+                first: 33
+            })
+        );
+        assert!(options.headless && options.no_render && options.real_time);
+        let one = parse(&[
+            "--connect",
+            "https://127.0.0.1:9",
+            "--commands",
+            "b.cmds",
+            "--bots",
+            "1",
+        ])
+        .unwrap();
+        assert_eq!(one.bots, Some(BotsLaunch { count: 1, first: 1 }));
+        let error = parse(&["--commands", "b.cmds", "--bots", "2"]).unwrap_err();
+        assert!(error.contains("--bots needs --connect"), "{error}");
+        let error = parse(&["--connect", "https://127.0.0.1:9", "--bots", "2"]).unwrap_err();
+        assert!(error.contains("--commands"), "{error}");
+        let error = parse(&[
+            "--connect",
+            "https://127.0.0.1:9",
+            "--commands",
+            "b.cmds",
+            "--bots",
+            "0",
+        ])
+        .unwrap_err();
+        assert!(error.contains("from 1 to 64"), "{error}");
+        let error = parse(&[
+            "--connect",
+            "https://127.0.0.1:9",
+            "--commands",
+            "b.cmds",
+            "--bot-first",
+            "3",
+        ])
+        .unwrap_err();
+        assert!(error.contains("only makes sense with --bots"), "{error}");
     }
 }

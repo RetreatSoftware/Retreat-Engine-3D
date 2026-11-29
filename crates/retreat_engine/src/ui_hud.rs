@@ -18,7 +18,10 @@ impl Plugin for UiHudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UiHud>()
             .init_resource::<UiPanels>()
-            .add_systems(Update, rebuild_hud_when_needed)
+            .add_systems(
+                Update,
+                rebuild_hud_when_needed.after(retreat_engine_api::UiGridSystems::ReadViews),
+            )
             .register_command(
                 "ui.set_text",
                 "ui.set_text <widget> <text...>",
@@ -56,6 +59,7 @@ impl Plugin for UiHudPlugin {
                 "assert.ui_panel <widget> <r> <g> <b> <a>",
                 assert_panel_command,
             );
+        crate::ui_grids::configure_ui_grid_sets(app);
         crate::ui_hud_boxes::register_box_commands(app);
     }
 }

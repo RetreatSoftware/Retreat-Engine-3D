@@ -27,6 +27,10 @@ use crate::platform::SCRIPT_END_EXITS_APP;
 /// stuck script gives up, so it does not affect what a passing script does.
 pub const PENDING_WORK_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// A `wait_until` line that keeps failing logs where it stands every this many ticks (30 s at
+/// 64 Hz): `<file>:<line>: still waiting after <n> of <max> ticks: <error>`.
+pub const WAIT_UNTIL_REPORT_TICKS: u32 = 1920;
+
 /// The script-level `wait_until` keyword (see `run_wait_until_line`).
 const WAIT_UNTIL: &str = "wait_until";
 
@@ -268,10 +272,19 @@ fn run_wait_until_line(
                 CommandOutcome::WaitFrames(frames) => script.frames_to_wait = frames,
             }
         }
-        Err(_) if budget > 0 => {
+        Err(error) if budget > 0 => {
             // Run this same line again on the next tick.
             script.wait_until_budget = Some(budget - 1);
             script.next_line_index -= 1;
+            // A long wait says now and then where it stands, so a check that is killed while
+            // waiting (a stuck network run) shows which line held it and why.
+            let waited = max_ticks - budget + 1;
+            if waited.is_multiple_of(WAIT_UNTIL_REPORT_TICKS) {
+                info!(
+                    "{}:{line_number}: still waiting after {waited} of {max_ticks} ticks: {error}",
+                    script.source_name
+                );
+            }
         }
         Err(error) => {
             script.wait_until_budget = None;

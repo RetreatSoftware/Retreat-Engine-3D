@@ -598,6 +598,24 @@ impl UiGridDrag {
     }
 }
 
+/// The order of one frame's UI work in `Update` (decided 2026-11-28, crawler phase 6), so item
+/// windows and everything that makes room for them change in the **same frame**:
+/// 1. [`UiGridSystems::WriteViews`]: modules that show item windows write their views into
+///    [`UiGrids`];
+/// 2. [`UiGridSystems::ReadViews`]: modules whose HUD or panels step aside while windows are open
+///    read [`UiGrids`] (and write the HUD and panels);
+/// 3. the engine draws windows, HUD and panels after both.
+///
+/// Before this the three were unordered: in the browser (one thread, a fixed system order) the
+/// bottom bars stayed one or two frames after a window opened and showed in a picture taken then.
+/// A module that reads `UiGrids` to decide its HUD puts that system in `ReadViews`; one that
+/// writes views puts it in `WriteViews`. Without the engine's UI plugins the sets do nothing.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiGridSystems {
+    WriteViews,
+    ReadViews,
+}
+
 /// Every grid window a module shows, and what the pointer does with them (a resource). Modules
 /// write views; the engine writes scroll, drag and hover.
 #[derive(Resource, Default, Debug)]

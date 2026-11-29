@@ -3,6 +3,8 @@
 use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
 
+#[path = "native_bots.rs"]
+pub mod native_bots;
 #[path = "native_records.rs"]
 mod native_records;
 #[path = "native_transport.rs"]
@@ -45,6 +47,9 @@ pub fn launch(window_title: &str, add_game_plugins: fn(&mut App)) -> AppExit {
             return AppExit::error();
         }
     };
+    if let Some(bots) = options.bots {
+        return native_bots::run_bots(window_title, add_game_plugins, &options, bots);
+    }
     let mut app = App::new();
     app.add_plugins(engine);
     add_game_plugins(&mut app);

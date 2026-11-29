@@ -75,7 +75,10 @@ pub use command_script::{
 };
 pub use headless::HEADLESS_RESOLUTION;
 pub use input_actions::InputActionsPlugin;
-pub use launch_options::{DEFAULT_SEED, LaunchOptions, NetLaunch, ServerOffer, WebServeLaunch};
+pub use launch_options::{
+    BotsLaunch, DEFAULT_SEED, LaunchOptions, MAX_BOTS_PER_PROCESS, NetLaunch, ServerOffer,
+    WebServeLaunch,
+};
 pub use material::{MaterialCommandsPlugin, TEXTURE_FILE_EXTENSIONS};
 pub use model::{
     MODEL_FILE_EXTENSIONS, MODEL_NODE_NAME_SEPARATOR, ModelCommandsPlugin, namespaced_node_name,
@@ -116,6 +119,13 @@ pub use visual_effects::{EFFECT_NAME_PREFIX, EffectLog, VisualEffectsPlugin};
 pub use visuals::{VISUAL_NAME_SUFFIX, VisualsPlugin};
 
 /// Sets up the Bevy foundation every Retreat game runs on.
+/// Present in an app that never draws (`--no-render`: a server, a bot, a check's simulating
+/// client; crawler phase 6). Looks are not built there (`visuals.rs`: no models load, so 32 bots
+/// do not each load and hold the character model), and `ui.press` runs a shown button's command
+/// line itself, since no button is ever built (`ui_panels.rs`).
+#[derive(Resource, Default)]
+pub struct NothingDrawn;
+
 pub struct RetreatEnginePlugin {
     /// Title of the native window (ignored in the browser, where the page title is used).
     pub window_title: String,
@@ -132,6 +142,10 @@ pub struct RetreatEnginePlugin {
     /// Where the server records are (`LaunchOptions::record_location`).
     pub records: RecordLocation,
     pub commands: RetreatCommandsPlugin,
+    /// One of several bot clients in this process (`--bots`, `platform/native_bots.rs`): no log
+    /// setup of its own (the process sets it up once) and no sound device (a bot is never heard;
+    /// sounds still load and play logically).
+    pub bot: bool,
 }
 
 impl RetreatEnginePlugin {
@@ -146,6 +160,7 @@ impl RetreatEnginePlugin {
             sound_muted: false,
             records: RecordLocation::Memory,
             commands: RetreatCommandsPlugin::default(),
+            bot: false,
         }
     }
 
@@ -169,6 +184,7 @@ impl RetreatEnginePlugin {
                 seed: options.seed,
                 command_script,
             },
+            bot: false,
         }
     }
 
@@ -237,16 +253,20 @@ impl Plugin for RetreatEnginePlugin {
                 exit_condition: ExitCondition::DontExit,
                 ..default()
             };
-            app.add_plugins(
-                DefaultPlugins
-                    .set(window_plugin)
-                    .set(self.asset_plugin())
-                    .set(self.render_plugin())
-                    .set(self.audio_plugin())
-                    .set(self.log_plugin())
-                    // Winit runs the window event loop; there is no window.
-                    .disable::<WinitPlugin>(),
-            );
+            let plugins = DefaultPlugins
+                .set(window_plugin)
+                .set(self.asset_plugin())
+                .set(self.render_plugin())
+                .set(self.audio_plugin())
+                .set(self.log_plugin())
+                // Winit runs the window event loop; there is no window.
+                .disable::<WinitPlugin>();
+            if self.bot {
+                app.add_plugins(plugins.disable::<LogPlugin>().disable::<AudioPlugin>());
+                add_sound_assets_without_audio_device(app);
+            } else {
+                app.add_plugins(plugins);
+            }
             // Replaces winit's loop: frames run back to back under a deterministic script, and
             // about once per tick otherwise (see `headless_frame_wait`).
             // (`DefaultPlugins` only contains this plugin when built without winit.)
@@ -311,6 +331,9 @@ impl Plugin for RetreatEnginePlugin {
                 location: self.records.clone(),
             },
         ));
+        if self.no_render {
+            app.init_resource::<NothingDrawn>();
+        }
         // Scans the render world for failed pipelines, so it needs one.
         if !self.no_render {
             app.add_plugins(gpu_pipeline_errors::GpuPipelineErrorsPlugin);

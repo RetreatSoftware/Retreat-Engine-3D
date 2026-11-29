@@ -18,6 +18,8 @@
 //! - `assert.net_bytes_below <sent|received> <n>`: fails unless this process sent (or received)
 //!   fewer than `n` bytes so far. Works on a server and on a client.
 //! - `assert.net_corrections_at_most <n>`: client only; fails if prediction was corrected more than `n` times.
+//! - `net.tick_time` / `assert.net_tick_time_below <ms>`: server only; how long its ticks take
+//!   (`tick_time.rs`).
 //! - `assert.net_late_inputs_at_most <n>`: server only; fails if more than `n` inputs arrived after their tick.
 //! - `assert.net_input_wait_at_most <ticks>`: client only; fails unless the server's last report says
 //!   this client's inputs wait at most that many ticks there (the delay others see; see
@@ -92,6 +94,12 @@ impl Plugin for NetCommandsPlugin {
                 "assert.net_input_wait_at_most",
                 "assert.net_input_wait_at_most <ticks>",
                 assert_input_wait_command,
+            )
+            .register_command("net.tick_time", "net.tick_time", tick_time_command)
+            .register_command(
+                "assert.net_tick_time_below",
+                "assert.net_tick_time_below <ms>",
+                assert_tick_time_command,
             );
     }
 }
@@ -410,6 +418,49 @@ fn assert_late_inputs_command(world: &mut World, args: &CommandArgs) -> CommandR
         role,
         "server",
     )
+}
+
+/// `net.tick_time` (server): how long its ticks take (`tick_time.rs`).
+fn tick_time_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(0)?;
+    let Some(server) = world.get_resource::<NetServer>() else {
+        return Err(args.failure("only a network server measures its tick time"));
+    };
+    let summary = server.tick_times.summary();
+    info!(
+        "net-tick-time ticks={} avg_ms={:.3} max_ms={:.3} recent_avg_ms={:.3} recent_max_ms={:.3} over_budget={} recent_inputs_ms={:.3} recent_simulation_ms={:.3} recent_send_ms={:.3}",
+        summary.ticks,
+        summary.avg_ms,
+        summary.max_ms,
+        summary.recent_avg_ms,
+        summary.recent_max_ms,
+        summary.over_budget,
+        summary.recent_parts_ms[0],
+        summary.recent_parts_ms[1],
+        summary.recent_parts_ms[2],
+    );
+    Ok(CommandOutcome::Continue)
+}
+
+/// `assert.net_tick_time_below <ms>` (server): the average of the recent ticks.
+fn assert_tick_time_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(1)?;
+    let limit: f64 = args.parse(0, "ms")?;
+    let Some(server) = world.get_resource::<NetServer>() else {
+        return Err(args.failure("only a network server measures its tick time"));
+    };
+    let summary = server.tick_times.summary();
+    if summary.ticks == 0 {
+        return Err(args.failure("the server has not simulated a tick yet"));
+    }
+    if summary.recent_avg_ms < limit {
+        Ok(CommandOutcome::Continue)
+    } else {
+        Err(args.failure(format!(
+            "the recent ticks take {:.3} ms on average (max {:.3}), not below {limit} ms",
+            summary.recent_avg_ms, summary.recent_max_ms
+        )))
+    }
 }
 
 /// `assert.net_input_wait_at_most <ticks>`.

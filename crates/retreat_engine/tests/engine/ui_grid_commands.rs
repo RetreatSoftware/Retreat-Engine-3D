@@ -113,3 +113,65 @@ fn errors_name_the_window_the_item_and_what_to_do() {
     let failure = run_script("assert.ui_grid_item bag sword 2 0\n").1.unwrap();
     assert!(failure.contains("is at (0, 0) upright"), "{failure}");
 }
+
+/// What the systems of `the_views_are_written_before_the_modules_that_step_aside_read_them` saw.
+#[derive(Resource, Default)]
+struct FrameLog(Vec<&'static str>);
+
+/// Crawler phase 6: a module that reads `UiGrids` to make room (`UiGridSystems::ReadViews`) runs
+/// after the modules that write the views (`WriteViews`) in the same frame, whatever order they were
+/// added in and on one thread (the browser), so the bars step aside in the frame the window opens.
+#[test]
+fn the_views_are_written_before_the_modules_that_step_aside_read_them() {
+    use bevy::ecs::schedule::SingleThreadedExecutor;
+    use retreat_engine_api::UiGridSystems;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins(RetreatCommandsPlugin::default())
+        .add_plugins((UiPanelsPlugin, UiGridsPlugin))
+        .init_resource::<FrameLog>()
+        .edit_schedule(Update, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        })
+        // The writer is added first and the reader last: the single-threaded executor would run
+        // them the other way round without the sets (checked when this test was written).
+        .add_systems(
+            Update,
+            (|mut grids: ResMut<UiGrids>, mut log: ResMut<FrameLog>| {
+                grids.set_view("bag", bag());
+                log.0.push("write");
+            })
+            .in_set(UiGridSystems::WriteViews),
+        )
+        .add_systems(
+            Update,
+            (|grids: Res<UiGrids>, mut log: ResMut<FrameLog>| {
+                log.0.push(if grids.views().next().is_some() {
+                    "read: open"
+                } else {
+                    "read: none"
+                });
+            })
+            .in_set(UiGridSystems::ReadViews),
+        );
+    app.finish();
+    app.cleanup();
+    app.update();
+    assert_eq!(
+        app.world().resource::<FrameLog>().0,
+        vec!["write", "read: open"]
+    );
+}
+
+/// `ui.drag_first` drags the window's first item (a script cannot know a rolled drop's id).
+#[test]
+fn drag_first_takes_the_top_left_item_and_says_when_a_window_is_empty() {
+    let (lines, failure) = run_script(
+        "ui.drag_first bag\nassert.ui_dragging sword\nui.drag_drop bag 2 0\nwait 2\nquit\n",
+    );
+    assert_eq!(failure, None);
+    assert_eq!(lines, vec!["bag sword 2 0 0".to_string()]);
+    let (_, failure) = run_script("ui.drag_first chest\n");
+    let failure = failure.expect("no such window");
+    assert!(failure.contains("chest"), "{failure}");
+}

@@ -210,6 +210,86 @@ fn a_lost_input_is_undone_on_the_client_because_the_server_never_saw_it() {
     assert_clients_converged(&mut harness, 1e-3);
 }
 
+/// Regression (crawler phase 6): a line sent once reaches the server however many datagrams are
+/// lost, because every message repeats the inputs the server has not acknowledged, and it runs
+/// there exactly once (a second `physics.spawn_box a` would be refused: the name is taken).
+#[test]
+fn a_line_sent_once_runs_once_on_the_server_despite_heavy_loss() {
+    let mut harness = harness(config(8, link(2, 1, 0.5), link(2, 1, 0.5)), 1);
+    let plan: Plan = vec![
+        (5, 0, "physics.spawn_box a 0 3 0 1"),
+        (6, 0, "physics.spawn_box b 2 3 0 1"),
+        (40, 0, "physics.spawn_box c 4 3 0 1"),
+    ];
+    run_plan(&mut harness, &plan, 300);
+    let names: Vec<String> = read_body_states(harness.server_app.world_mut())
+        .into_iter()
+        .map(|state| state.name)
+        .collect();
+    for wanted in ["a", "b", "c"] {
+        assert!(
+            names.contains(&wanted.to_string()),
+            "`{wanted}` is missing on the server: {names:?}"
+        );
+    }
+    let server = harness.server();
+    assert!(
+        server.rejected_lines.is_empty(),
+        "a line ran twice: {:?}",
+        server.rejected_lines
+    );
+    assert!(
+        server.stats.inputs_recovered > 0,
+        "half the datagrams were lost, none was recovered"
+    );
+    assert!(
+        harness.client(0).unacknowledged.is_empty(),
+        "everything is acknowledged in the end"
+    );
+}
+
+/// A line sent while every datagram to the server is lost arrives once the link is back.
+#[test]
+fn a_line_sent_during_an_outage_arrives_when_the_link_comes_back() {
+    let mut harness = harness(config(8, link(2, 0, 0.0), link(2, 0, 0.0)), 1);
+    harness.set_links(link(2, 0, 1.0), link(2, 0, 0.0));
+    run_plan(
+        &mut harness,
+        &vec![(3, 0, "physics.spawn_box a 0 3 0 1")],
+        60,
+    );
+    assert_eq!(
+        read_body_states(harness.server_app.world_mut()).len(),
+        1,
+        "only the ground yet"
+    );
+    harness.set_links(link(2, 0, 0.0), link(2, 0, 0.0));
+    harness.run_idle(60);
+    let names: Vec<String> = read_body_states(harness.server_app.world_mut())
+        .into_iter()
+        .map(|state| state.name)
+        .collect();
+    assert!(names.contains(&"a".to_string()), "{names:?}");
+    assert_eq!(harness.server().stats.inputs_recovered, 1);
+}
+
+/// Crawler phase 6 (bots): a client that takes the server's values never corrects or replays, and
+/// still ends with exactly the server's bodies.
+#[test]
+fn a_client_that_takes_server_values_never_replays_and_follows_the_server() {
+    let mut harness = harness(config(6, link(3, 2, 0.1), link(3, 2, 0.1)), 1);
+    harness.client_apps[0]
+        .world_mut()
+        .resource_mut::<retreat_engine::net::client::NetClient>()
+        .takes_server_values = true;
+    run_plan(&mut harness, &two_box_plan(), 200);
+    harness.set_links(LinkConditions::PERFECT, LinkConditions::PERFECT);
+    harness.run_idle(400);
+    assert_eq!(harness.client(0).stats.corrections, 0);
+    assert_eq!(harness.client(0).stats.replayed_ticks, 0);
+    assert_clients_converged(&mut harness, 0.05);
+}
+
 #[test]
 fn loss_and_jitter_on_both_directions_still_converge_after_things_settle() {
     let mut harness = harness(config(6, link(3, 4, 0.2), link(3, 4, 0.2)), 1);

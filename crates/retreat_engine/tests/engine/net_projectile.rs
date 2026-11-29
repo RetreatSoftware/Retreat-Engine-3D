@@ -247,19 +247,40 @@ fn a_shot_the_server_refuses_vanishes_and_stays_gone() {
     assert_eq!(harness.client(0).stats.refused_rollbacks, 0);
 }
 
+/// One lost datagram no longer loses a shot (crawler phase 6, `input_resend.rs`): the next message
+/// repeats the input and the server fires it, a tick late.
 #[test]
-fn a_shot_whose_input_is_lost_vanishes() {
+fn a_shot_whose_datagram_is_lost_still_happens_once() {
     let clean = link(6, 0, 0.0);
     let mut harness = harness(4, clean, clean);
     harness.set_links(link(6, 0, 1.0), clean);
     harness.step(&[(0, vec!["test.fire 0".to_string()])]);
     harness.set_links(clean, clean);
+    let mut server_saw_it = false;
+    for _ in 0..60 {
+        harness.run_idle(1);
+        assert_eq!(
+            shots(harness.client_apps[0].world_mut()).len(),
+            1,
+            "kept, never duplicated"
+        );
+        server_saw_it |= !shots(harness.server_app.world_mut()).is_empty();
+    }
+    assert!(server_saw_it);
+    assert_eq!(harness.server().stats.inputs_recovered, 1);
+}
+
+/// While nothing reaches the server, the server never fires the shot (the client still shows its
+/// prediction: it waits until the server has run later ticks of it).
+#[test]
+fn a_shot_whose_input_never_arrives_never_fires_on_the_server() {
+    let clean = link(6, 0, 0.0);
+    let mut harness = harness(4, clean, clean);
+    harness.set_links(link(6, 0, 1.0), clean);
+    harness.step(&[(0, vec!["test.fire 0".to_string()])]);
     assert_eq!(shots(harness.client_apps[0].world_mut()).len(), 1);
-    harness.run_idle(60);
-    assert!(shots(harness.client_apps[0].world_mut()).is_empty());
+    harness.run_idle(200);
     assert!(shots(harness.server_app.world_mut()).is_empty());
-    // The next one is unaffected.
-    assert_one_shot_from_start_to_end(&mut harness, 0);
 }
 
 #[test]

@@ -29,6 +29,7 @@ pub mod body_state;
 pub mod client;
 pub mod commands;
 pub mod harness;
+pub mod input_resend;
 pub mod lag_compensation;
 pub mod limits;
 pub mod link;
@@ -36,6 +37,7 @@ pub mod module_state;
 pub mod server;
 pub mod state_delta;
 pub mod tick_pacing;
+pub mod tick_time;
 pub mod transport;
 pub mod wire;
 
@@ -63,9 +65,20 @@ pub enum ClientMessage {
     /// Asks to join; the server answers with `Welcome` carrying the same `nonce`. `token` is whatever
     /// the platform gave the client to prove who it is; only the server's `NetIdentityCheck` reads it.
     Hello { nonce: u32, token: Option<String> },
-    /// Command lines to run at server tick `tick`. (Who sent it is the connection, never a field the
-    /// client could forge.)
-    Input { tick: u64, lines: Vec<String> },
+    /// The client's input of tick `tick` (one per simulated tick; the server measures timing from
+    /// it) and every input with command lines the server has not acknowledged yet, oldest first,
+    /// as many as fit one datagram (`entries`; see `input_resend.rs`). A datagram can be lost, so
+    /// an input is repeated in every message until a `State` says the server has it
+    /// (`inputs_received`); the server runs each tick's input once. (Who sent it is the
+    /// connection, never a field the client could forge.)
+    Input { tick: u64, entries: Vec<InputEntry> },
+}
+
+/// The command lines of one client tick (see `ClientMessage::Input`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InputEntry {
+    pub tick: u64,
+    pub lines: Vec<String>,
 }
 
 /// What the server sends.
@@ -94,6 +107,10 @@ pub enum ServerMessage {
         /// The highest tick of this client's inputs the server has run (0 before the first): a
         /// predicted spawn that is still missing after it was refused (`spawn_predicted`).
         input_tick: u64,
+        /// The highest tick of this client's inputs the server has received (0 before the
+        /// first): every input up to it is in the server's hands, so the client stops repeating it
+        /// (see `input_resend.rs`).
+        inputs_received: u64,
         full: bool,
         chunk: u16,
         chunks: u16,
