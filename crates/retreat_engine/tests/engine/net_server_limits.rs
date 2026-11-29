@@ -62,10 +62,14 @@ fn hello_bytes(token: Option<&str>) -> Vec<u8> {
     })
 }
 
+/// A message carrying one input, always number 1: these tests count messages, and a raw
+/// connection's first input is number 1.
 fn input_bytes(tick: u64, lines: &[&str]) -> Vec<u8> {
     encode_client_message(&ClientMessage::Input {
         tick,
+        newest: 1,
         entries: vec![InputEntry {
+            seq: 1,
             tick,
             lines: lines.iter().map(|line| line.to_string()).collect(),
         }],
@@ -169,39 +173,70 @@ fn inputs_with_too_many_lines_a_long_line_or_a_wild_tick_are_refused_and_counted
     assert_eq!(harness.server().late_inputs, 1);
 }
 
-/// Crawler phase 6 (`input_resend.rs`): repeated inputs must be in ascending tick order and none
-/// later than the message's own tick; otherwise the whole message is refused (a far-future entry
-/// would hold back the acknowledgement of every later input).
+/// Crawler phase 6 (`input_resend.rs`): the inputs of a message must be consecutive numbers from 1
+/// in ascending tick order, none later than the message's own tick or numbered above its newest;
+/// otherwise the whole message is refused.
 #[test]
-fn repeated_inputs_ahead_of_their_message_or_out_of_order_are_refused() {
+fn repeated_inputs_ahead_of_their_message_out_of_order_or_misnumbered_are_refused() {
     let limits = small_limits();
     let mut harness = harness_with(limits, 0);
     let mut raw = joined_raw(&mut harness);
     let now = harness.server().tick + 2;
-    let entry = |tick, line: &str| InputEntry {
+    let entry = |seq, tick, line: &str| InputEntry {
+        seq,
         tick,
         lines: vec![line.to_string()],
     };
-    raw.send(encode_client_message(&ClientMessage::Input {
-        tick: now,
-        entries: vec![entry(now + 50, "physics.spawn_box ahead 0 3 0 1")],
-    }));
-    raw.send(encode_client_message(&ClientMessage::Input {
-        tick: now,
-        entries: vec![
-            entry(now, "physics.spawn_box second 0 3 0 1"),
-            entry(now - 1, "physics.spawn_box first 0 3 0 1"),
+    let message = |tick, newest, entries| {
+        encode_client_message(&ClientMessage::Input {
+            tick,
+            newest,
+            entries,
+        })
+    };
+    raw.send(message(
+        now,
+        1,
+        vec![entry(1, now + 50, "physics.spawn_box ahead 0 3 0 1")],
+    ));
+    raw.send(message(
+        now,
+        2,
+        vec![
+            entry(1, now, "physics.spawn_box second 0 3 0 1"),
+            entry(2, now - 1, "physics.spawn_box first 0 3 0 1"),
         ],
-    }));
+    ));
+    raw.send(message(
+        now,
+        3,
+        vec![
+            entry(1, now - 2, "physics.spawn_box gap_a 0 3 0 1"),
+            entry(3, now - 1, "physics.spawn_box gap_b 0 3 0 1"),
+        ],
+    ));
+    // Four violations in one rate window mute the connection: wait for a new window.
+    harness.run_idle(limits.rate_window_ticks * 2);
+    raw.send(message(
+        now,
+        1,
+        vec![entry(2, now, "physics.spawn_box above 0 3 0 1")],
+    ));
+    raw.send(message(
+        now,
+        0,
+        vec![entry(0, now, "physics.spawn_box zero 0 3 0 1")],
+    ));
     harness.run_idle(80);
-    assert_eq!(harness.server().stats.inputs_bad_tick, 2);
+    assert_eq!(harness.server().stats.inputs_bad_tick, 5);
     assert!(harness.server().rejected_lines.is_empty(), "nothing ran");
     // An honest message afterwards still runs: the refused ones acknowledged nothing.
     let later = harness.server().tick + 2;
-    raw.send(encode_client_message(&ClientMessage::Input {
-        tick: later,
-        entries: vec![entry(later, "physics.spawn_box fine 0 3 0 1")],
-    }));
+    raw.send(message(
+        later,
+        1,
+        vec![entry(1, later, "physics.spawn_box fine 0 3 0 1")],
+    ));
     harness.run_idle(4);
     let names: Vec<String> = harness
         .server_app

@@ -121,6 +121,46 @@ fn a_hopeless_gap_jumps_instead_of_replaying_it() {
 }
 
 #[test]
+fn a_line_queued_just_before_a_jump_still_reaches_the_server() {
+    // A script's `net.send` line waits in the client for its next tick; a jump forward used to drop
+    // it (the browser hero's swings in the Dungeon-Crawler full loop jumped several times).
+    let mut harness = harness(2, link(2, 0, 0.0));
+    harness.set_client_frames(
+        0,
+        ClientFrames {
+            every_ticks: 1,
+            max_ticks_per_frame: 0,
+            speed: 1.0,
+        },
+    );
+    harness.run_idle(1280);
+    harness.set_client_frames(0, ClientFrames::default());
+    // A line before every step, so one waits whenever the jump comes. The server refuses each
+    // (not a number) and records it, so each can be told apart.
+    let markers: Vec<String> = (0..300)
+        .map(|n| format!("test.drive marker_{n} 0"))
+        .collect();
+    for marker in &markers {
+        harness.client_apps[0]
+            .world_mut()
+            .resource_mut::<retreat_engine::net::client::NetClient>()
+            .queue_input(marker.clone());
+        harness.step(&[]);
+    }
+    harness.run_idle(100);
+    assert!(harness.client(0).stats.resyncs > 0);
+    let rejected = &harness.server().rejected_lines;
+    let lost: Vec<&String> = markers
+        .iter()
+        .filter(|marker| !rejected.iter().any(|line| line.contains(marker.as_str())))
+        .collect();
+    assert!(
+        lost.is_empty(),
+        "lines that never reached the server: {lost:?}"
+    );
+}
+
+#[test]
 fn a_late_burst_is_spread_over_ticks_so_every_input_takes_effect() {
     // A negative margin makes the first inputs late; before they were run together and only the
     // last one counted.

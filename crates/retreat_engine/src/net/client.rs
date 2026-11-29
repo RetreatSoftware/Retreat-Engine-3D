@@ -82,8 +82,10 @@ pub enum ClientPhase {
 /// What a client did about server states.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClientStats {
-    /// Server states received.
+    /// Server states checked against the prediction (at most one a frame).
     pub states_received: u64,
+    /// Whole states not checked because a newer one was ready in the same frame.
+    pub states_superseded: u64,
     /// States that matched the prediction.
     pub states_matching: u64,
     /// Rollbacks and replays done.
@@ -262,10 +264,20 @@ impl NetClient {
             .retain(|old, _| newest.saturating_sub(*old) <= PARTIAL_STATE_TICKS);
     }
 
+    /// Starts counting at `tick` on joining: lines queued before the join are dropped (see
+    /// [`NetClient::queue_input`]).
     fn start_at(&mut self, tick: u64) {
         self.tick = tick;
         self.history.clear();
         self.pending_inputs.clear();
+    }
+
+    /// Jumps the tick number forward when hopelessly behind (`tick_pacing.rs`). The player's
+    /// queued lines are kept and run in the next tick: they were made after the join (before
+    /// 2026-11-29 a jump dropped them, e.g. a scripted swing sent just before it).
+    fn jump_to(&mut self, tick: u64) {
+        self.tick = tick;
+        self.history.clear();
     }
 }
 
@@ -571,8 +583,15 @@ pub fn process_client_states(world: &mut World) {
         world.resource_mut::<NetClient>().states_discarded += dropped as u64;
     }
     world.resource_mut::<NetClient>().pending_states = waiting;
+    // Only the newest ready state is checked: each is a whole state, so it supersedes the older
+    // ones. Checking every one corrected against each in turn, replaying the whole gap once per
+    // state: a client at about one frame a second gets about 30 a frame, and a browser in the
+    // Dungeon-Crawler full loop spent 8 s replaying 7569 ticks for 87 states in one frame, every
+    // frame slower than the last (`a_client_at_one_frame_a_second_corrects_once_a_frame...`).
     ready.sort_by_key(|(tick, ..)| *tick);
-    for (tick, input_tick, state) in ready {
+    let newest = ready.pop();
+    world.resource_mut::<NetClient>().stats.states_superseded += ready.len() as u64;
+    if let Some((tick, input_tick, state)) = newest {
         receive_state(world, tick, input_tick, state);
     }
     keep_pace(world);
@@ -597,7 +616,7 @@ fn keep_pace(world: &mut World) {
     if pacing.jump > 0 {
         let mut client = world.resource_mut::<NetClient>();
         let tick = client.tick + pacing.jump;
-        client.start_at(tick);
+        client.jump_to(tick);
         client.stats.resyncs += 1;
     }
     for _ in 0..pacing.catch_up {

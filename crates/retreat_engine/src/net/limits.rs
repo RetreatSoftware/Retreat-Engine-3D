@@ -247,15 +247,23 @@ pub fn check_input_shape(limits: &ServerLimits, lines: &[String]) -> Option<Refu
     None
 }
 
-/// `Some(InputTick)` when the repeated inputs of a message are not in ascending tick order or one
-/// is later than the message's own tick (`input_resend.rs`): an honest client never sends that, and
-/// a far-future entry would hold back the acknowledgement of every later input.
-pub fn check_entry_ticks(message_tick: u64, entries: &[super::InputEntry]) -> Option<Refusal> {
+/// `Some(InputTick)` when the inputs of a message are not a run of consecutive numbers from 1 up in
+/// ascending tick order, or one is later than the message's own tick or numbered above its
+/// `newest` (`input_resend.rs`): an honest client never sends that.
+pub fn check_entry_ticks(
+    message_tick: u64,
+    newest: u64,
+    entries: &[super::InputEntry],
+) -> Option<Refusal> {
     let ascending = entries.windows(2).all(|pair| pair[0].tick < pair[1].tick);
+    let consecutive = entries
+        .windows(2)
+        .all(|pair| pair[1].seq == pair[0].seq + 1);
+    let numbered = entries.first().is_none_or(|entry| entry.seq >= 1);
     let not_ahead = entries
         .last()
-        .is_none_or(|entry| entry.tick <= message_tick);
-    if ascending && not_ahead {
+        .is_none_or(|entry| entry.tick <= message_tick && entry.seq <= newest);
+    if ascending && consecutive && numbered && not_ahead {
         None
     } else {
         Some(Refusal::InputTick)

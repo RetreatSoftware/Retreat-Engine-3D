@@ -497,7 +497,11 @@ fn handle_packet(
             server.stats.bytes_sent += welcome_bytes.len() as u64;
             transport.send(from, welcome_bytes);
         }
-        Ok(ClientMessage::Input { tick, entries }) => {
+        Ok(ClientMessage::Input {
+            tick,
+            newest,
+            entries,
+        }) => {
             // Input from a connection that never said hello is ignored.
             if !server.known.contains(&from) {
                 return;
@@ -516,7 +520,7 @@ fn handle_packet(
                         .iter()
                         .find_map(|entry| check_input_shape(&limits, &entry.lines))
                 })
-                .or_else(|| check_entry_ticks(tick, &entries));
+                .or_else(|| check_entry_ticks(tick, newest, &entries));
             // Refused for its tick or not, the client needs to hear how far off it is.
             if matches!(
                 refusal,
@@ -541,18 +545,23 @@ fn handle_packet(
             let Some(state) = server.connections.get_mut(&from) else {
                 return;
             };
-            // Each tick's input once, however many messages repeat it (`input_resend.rs`).
-            let (mut fresh, recovered) = state.received.take_new(tick, entries);
+            // Each input once, in number order, however many messages repeat it
+            // (`input_resend.rs`).
+            let (fresh, recovered) = state.received.take_new(tick, entries);
+            let has_all = state.received.has_all(newest);
             server.stats.inputs_recovered += recovered;
+            let mut due: Vec<(u64, Vec<String>)> = fresh
+                .into_iter()
+                .map(|InputEntry { tick, lines, .. }| (tick, lines))
+                .collect();
             // A tick without lines still runs (empty), so `ran_input` follows the client's
-            // ticks: a predicted spawn the server refused is given up once later ticks ran.
-            if !fresh.iter().any(|entry| entry.tick == tick) {
-                fresh.push(InputEntry {
-                    tick,
-                    lines: Vec::new(),
-                });
+            // ticks: a predicted spawn the server refused is given up once later ticks ran. Only
+            // when the server has every input up to the client's newest: an older input still on
+            // its way must not count as run.
+            if has_all && !due.iter().any(|(entry_tick, _)| *entry_tick == tick) {
+                due.push((tick, Vec::new()));
             }
-            for InputEntry { tick, lines } in fresh {
+            for (tick, lines) in due {
                 if check_input_content(&limits, next, tick, &lines) == Some(Refusal::InputTooOld) {
                     server.stats.inputs_too_old += 1;
                     continue;

@@ -75,3 +75,34 @@ fn a_client_whose_datagrams_arrive_all_at_once_is_never_refused() {
     harness.run_frames(FRAME, 600, |_, _| {});
     assert_never_refused(&harness, "a held-back link");
 }
+
+#[test]
+fn a_client_at_one_frame_a_second_corrects_once_a_frame_not_once_a_state() {
+    // A software-rendered browser at about one frame a second receives about 30 states a frame,
+    // and its own inputs reach the server late, so while it walks every state differs from its
+    // prediction. Before, it restored and replayed the whole gap once per state (in the
+    // Dungeon-Crawler full loop: 87 states, 7569 replayed ticks and 8 s in one frame), so every
+    // frame was slower than the last.
+    let mut harness = session(link(3, 1, 0.0));
+    let mut worst = 0;
+    for frame in 0..15 {
+        let axis = if frame % 2 == 0 { 1 } else { -1 };
+        crate::net_character::run_on_client(
+            &mut harness,
+            0,
+            &format!("input.set_axis move_x {axis}"),
+        );
+        let before = harness.client(0).stats.replayed_ticks;
+        stall(&mut harness, 74, 1, 1);
+        worst = worst.max(harness.client(0).stats.replayed_ticks - before);
+    }
+    assert!(
+        harness.client(0).stats.corrections > 0,
+        "late inputs caused corrections"
+    );
+    assert!(
+        worst <= 2 * 64 + 32,
+        "one slow frame replayed {worst} ticks (one correction replays at most the frame and the lead)"
+    );
+    assert_never_refused(&harness, "a slow frame");
+}

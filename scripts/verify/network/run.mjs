@@ -18,7 +18,7 @@
 // joins by the page's own server offer (no `connect` in its URL), as a player on another device does.
 // Exit code 0 = every process exited cleanly and the three worlds agree (positions within 0.05).
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,6 +60,13 @@ const webScriptDir = `scripts/verify/network${scenarioFolder ? `/${scenarioFolde
 // GPU made them tick slower than the 64 Hz of the browser client, and processes whose tick numbers
 // drift apart get refused by the server (see CLAUDE.md, Networking). `--software-renderer` is still
 // passed, but unused without a renderer; it stays so that a changed flag set cannot reintroduce a GPU.
+/** Ends a started process and everything it started: on Windows killing a browser runner alone
+ * leaves its Chrome running (`run_in_browser.mjs`), so the whole tree goes. */
+function killTree(child) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  else child.kill("SIGKILL");
+}
+
 function start(name, args, command = exe, fixedArgs = ["--headless", "--no-render", "--real-time", ...extra]) {
   // The executable is started directly, so it is told where the sandbox's `assets` folder is.
   const env = { ...process.env, BEVY_ASSET_ROOT: join(root, "sandbox") };
@@ -241,7 +248,7 @@ try {
 } catch (error) {
   failure = String(error.message ?? error);
 } finally {
-  processes.forEach((p) => p.exited === null && p.child.kill());
+  processes.forEach((p) => p.exited === null && killTree(p.child));
 }
 if (failure) {
   // The tail of every process's output, so a failure on a machine without a terminal (CI) explains itself.

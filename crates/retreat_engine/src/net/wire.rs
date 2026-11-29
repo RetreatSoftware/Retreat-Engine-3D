@@ -8,7 +8,7 @@
 use super::{ClientMessage, ServerMessage};
 
 /// The version of the wire format this build speaks. Bump it whenever a message type changes.
-pub const WIRE_VERSION: u8 = 11;
+pub const WIRE_VERSION: u8 = 12;
 
 /// Why bytes could not be turned into a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +103,9 @@ mod tests {
     fn input() -> ClientMessage {
         ClientMessage::Input {
             tick: 123_456,
+            newest: 41,
             entries: vec![crate::net::InputEntry {
+                seq: 41,
                 tick: 123_455,
                 lines: vec![
                     "physics.spawn_box a 0 3 0 1".to_string(),

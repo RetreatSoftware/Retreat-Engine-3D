@@ -915,3 +915,64 @@ fn lines_queued_by_modules_during_a_replay_are_not_sent_as_one_oversized_input()
     assert_eq!(server_stats.inputs_bad_shape, 0, "{server_stats:?}");
     assert_eq!(server_stats.refusals(), 0, "{server_stats:?}");
 }
+
+/// Whether the server has a body named `name`.
+fn server_has(harness: &mut NetHarness, name: &str) -> bool {
+    let world = harness.server_app.world_mut();
+    world
+        .query::<&Name>()
+        .iter(world)
+        .any(|found| found.as_str() == name)
+}
+
+#[test]
+fn a_client_at_one_frame_a_second_gets_a_request_through_at_once() {
+    // A software-rendered browser at about one frame a second, with a module line every tick (the
+    // crawler's movement): each frame simulates about 64 ticks. Before, every message repeated the
+    // same oldest inputs until a state acknowledged them (once a frame), so the client's backlog
+    // grew by every tick beyond one datagram's worth per frame and its requests (swings, a travel
+    // button) reached the server tens of seconds late (Dungeon-Crawler full loop in the browser).
+    const FRAME: std::time::Duration = std::time::Duration::from_micros(13_333);
+    let mut harness = NetHarness::new(
+        config(2, link(3, 1, 0.05), link(3, 1, 0.05)),
+        ALLOWED,
+        1,
+        make_app_with_a_line_every_tick,
+    );
+    harness.run_frames(FRAME, 300, |_, _| {});
+    assert!(harness.all_joined());
+    let mut most_waiting = 0;
+    let slow_frame = |harness: &mut NetHarness, most_waiting: &mut usize| {
+        harness.set_client_frozen(0, true);
+        harness.run_frames(FRAME, 74, |_, _| {});
+        harness.set_client_frozen(0, false);
+        harness.run_frames(FRAME, 1, |_, _| {});
+        *most_waiting = (*most_waiting).max(harness.client(0).unacknowledged.len());
+    };
+    for _ in 0..20 {
+        slow_frame(&mut harness, &mut most_waiting);
+    }
+    harness.client_apps[0]
+        .world_mut()
+        .resource_mut::<retreat_engine_api::NetInputQueue>()
+        .push("physics.spawn_box marker 0 3 0 0.5");
+    let asked_at = harness.server().tick;
+    let mut arrived_at = None;
+    for _ in 0..30 {
+        slow_frame(&mut harness, &mut most_waiting);
+        if server_has(&mut harness, "marker") {
+            arrived_at = Some(harness.server().tick);
+            break;
+        }
+    }
+    let waited = arrived_at.map(|tick| tick - asked_at);
+    assert!(
+        waited.is_some_and(|ticks| ticks <= 192),
+        "the request reached the server after {waited:?} ticks (at most 3 s expected); the \
+         client held up to {most_waiting} unacknowledged inputs"
+    );
+    assert!(
+        most_waiting < 192,
+        "{most_waiting} unacknowledged inputs at once"
+    );
+}

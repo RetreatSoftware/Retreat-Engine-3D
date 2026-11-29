@@ -27,12 +27,49 @@
 //    Chrome DevTools Protocol until the script passed or failed.
 // 4. Saves every snapshot the script took to target/snapshots/web/<name>.png and prints the
 //    page's errors and `state.hash` lines.
+//
+// At most two browsers run at once on the PC (the user's rule): the run takes a slot of
+// `browser_slots.mjs` before starting its browser, waits (saying who holds the slots) while both are
+// taken, and ends its browser and frees the slot on every way out. A script that starts this
+// runner must end the runner's whole process tree (on Windows, killing the runner alone leaves its
+// browser running).
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
+
+import { acquireBrowserSlot } from "./browser_slots.mjs";
+
+// The browser this run started and its slot of the PC's browser limit (`browser_slots.mjs`). Both are
+// given back on every way out: pass, fail, timeout, an error or a signal (`endBrowser`).
+let runningBrowser = null;
+let browserSlot = null;
+
+/**
+ * Ends the browser and every process it started, then frees the slot. Synchronous, so it also runs
+ * in the `exit` handler. On Windows only a tree kill ends Chrome's own processes for sure.
+ */
+function endBrowser() {
+  if (runningBrowser && runningBrowser.exitCode === null && runningBrowser.signalCode === null) {
+    if (process.platform === "win32") {
+      spawnSync("taskkill", ["/PID", String(runningBrowser.pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      runningBrowser.kill("SIGKILL");
+    }
+  }
+  runningBrowser = null;
+  browserSlot?.release();
+  browserSlot = null;
+}
+process.on("exit", endBrowser);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+  process.on(signal, () => {
+    endBrowser();
+    process.exit(1);
+  });
+}
 
 const WEB_DIR = resolve("target/web");
 const SNAPSHOT_DIR = resolve("target/snapshots/web");
@@ -120,6 +157,8 @@ function launchBrowser(binary) {
     "--no-default-browser-check",
     "about:blank",
   ]);
+  runningBrowser = browser;
+  browserSlot?.setBrowser(browser.pid);
   return new Promise((resolveUrl, rejectUrl) => {
     let output = "";
     browser.stderr.on("data", (chunk) => {
@@ -205,6 +244,7 @@ async function main() {
   const options = parseArguments(process.argv.slice(2));
   const server = options.url ? null : await startStaticServer();
   const origin = options.url ? options.url.replace(/\/+$/, "") : `http://127.0.0.1:${server.address().port}`;
+  browserSlot = await acquireBrowserSlot({ script: options.script, timeoutMs: options.timeoutSeconds * 1000 });
   const { browser, devtoolsUrl } = await launchBrowser(findBrowser());
   const devtools = await connectDevtools(devtoolsUrl);
 
@@ -303,8 +343,17 @@ async function main() {
     );
   }
 
+  // A network client: what the page's datagram stream did (written, done, most waiting at once), so
+  // a check can require that sends never pile up (`web/index.html`, `DATAGRAM_QUEUE`).
+  const sending = await evaluate("window.__retreatNet?.sendStats?.() ?? null").catch(() => null);
+  if (sending && sending.written > 0) {
+    console.log(
+      `run_in_browser: net-send written=${sending.written} done=${sending.done} most_waiting=${sending.mostWaiting}`,
+    );
+  }
+
   devtools.close();
-  browser.kill();
+  endBrowser();
   server?.close();
 
   if (pointerLockFailure) {
