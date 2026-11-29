@@ -2,13 +2,17 @@
 // Builds a Retreat game for the browser. Run from the game's repository root:
 //
 //   node <engine checkout>/scripts/web/build_web.mjs --bin <binary name> --title "<page title>"
-//        [--assets <dir>] [--scripts <dir> | --no-scripts] [--out <dir>] [--release]
+//        [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--out <dir>] [--release]
 //
 // Writes into --out (default target/web, emptied first): <bin>.js and <bin>_bg.wasm (wasm-bindgen
 // output), index.html (the engine's web/index.html with the title, name and size filled in),
 // retreat-server.json (`null`; a server started with --serve-web answers with its own), and copies of
 // --assets (default assets) as assets/ and --scripts (default scripts/verify) as scripts/verify/, so
-// `?commands=` can fetch them (--no-scripts leaves them out). Serve it with the game's server
+// `?commands=` can fetch them (--no-scripts leaves them out). --licensed copies that folder as
+// assets_licensed/ (the engine's `licensed://` asset source) when it exists, and builds without it
+// (with a note) when it does not: licensed art is only on some machines and never in git, and the
+// game falls back to its placeholders (`prefab.replace`). A build with it holds licensed files: do
+// not publish it. Serve it with the game's server
 // (--serve-web <out>) or, on this computer only, any static file server.
 //
 // Two builds (decided 2026-11-27, package plan P1):
@@ -33,7 +37,7 @@ import { COMPRESSED_SUFFIX, measureWebFolder, megabytes } from "./web_sizes.mjs"
 
 const TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "index.html");
 const USAGE =
-  'usage: node build_web.mjs --bin <binary name> --title "<page title>" [--assets <dir>] [--scripts <dir> | --no-scripts] [--out <dir>] [--release]';
+  'usage: node build_web.mjs --bin <binary name> --title "<page title>" [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--out <dir>] [--release]';
 /** A compressed copy is kept only when it is at most this share of the file (PNG and OGG are not). */
 const COMPRESS_GAIN = 0.9;
 /** The server answers this file itself; its copy in the folder is only for static file servers. */
@@ -58,7 +62,9 @@ function fail(message) {
   process.exit(1);
 }
 
-const options = { bin: null, title: null, assets: "assets", scripts: "scripts/verify", out: "target/web" };
+const options = { bin: null, title: null, assets: "assets", licensed: null, scripts: "scripts/verify", out: "target/web" };
+/** Where `licensed://` reads from in the browser (engine `LICENSED_ASSET_FOLDER`). */
+const LICENSED_FOLDER = "assets_licensed";
 const flags = { release: false, "no-scripts": false };
 const argv = process.argv.slice(2);
 for (let index = 0; index < argv.length; index += 1) {
@@ -137,6 +143,14 @@ const page = readFileSync(TEMPLATE, "utf8")
 writeFileSync(join(out, "index.html"), page);
 writeFileSync(join(out, SERVER_OFFER_FILE), "null\n");
 cpSync(options.assets, join(out, "assets"), { recursive: true });
+if (options.licensed) {
+  if (existsSync(options.licensed)) {
+    cpSync(options.licensed, join(out, LICENSED_FOLDER), { recursive: true });
+    console.log(`build_web: copied licensed art from ${options.licensed} (local only: do not publish this build)`);
+  } else {
+    console.log(`build_web: no licensed art at ${options.licensed}; the build uses the placeholders`);
+  }
+}
 if (!flags["no-scripts"]) {
   mkdirSync(join(out, "scripts"), { recursive: true });
   cpSync(options.scripts, join(out, "scripts", "verify"), { recursive: true });

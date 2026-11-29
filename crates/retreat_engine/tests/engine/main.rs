@@ -33,6 +33,7 @@ mod net_webtransport;
 mod perf_commands;
 mod physics_commands;
 mod physics_rollback;
+mod prefab_commands;
 mod shader_material_commands;
 mod storage_commands;
 mod ui_commands;

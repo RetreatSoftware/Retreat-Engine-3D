@@ -1,3 +1,5 @@
 /target
 saves/
 /records/
+# Licensed art (the engine's licensed:// source) is local only, never committed.
+assets_licensed/

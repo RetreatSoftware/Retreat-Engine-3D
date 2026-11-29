@@ -1,0 +1,17 @@
+# Prefabs (prefab.rs): a placeholder replaced by a prefab of two foxes, and a replace whose file is
+# missing (art that is only on some machines) keeping its placeholder. Run:
+# cargo run -p retreat_sandbox -- --headless --commands scripts/verify/prefab.cmds
+# Expected pictures: prefab_placeholders.png two red boxes right and left of the cube;
+# prefab_replaced.png the right box gone and two foxes there (the right one turned 90 degrees), the
+# left box still there.
+physics.spawn_wall placeholder_right 3 0.8 0 2 1.6 1
+physics.spawn_wall placeholder_left -3 0.8 0 2 1.6 1
+snapshot prefab_placeholders
+prefab.replace placeholder_right foxes prefabs/fox_pair.prefab.json 3 0 0 0
+assert.prefab foxes shown
+prefab.replace placeholder_left absent licensed://nowhere/house.prefab.json -3 0 0 0
+assert.prefab absent missing
+# A prefab is only looks: the hidden placeholder keeps its collision.
+assert.entity_exists placeholder_right
+snapshot prefab_replaced
+quit

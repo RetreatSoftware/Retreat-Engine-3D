@@ -22,6 +22,7 @@ mod input_actions;
 mod intangibility;
 mod launch_options;
 mod material;
+mod mipmapped_image;
 mod model;
 mod motion_record;
 mod navigation_commands;
@@ -35,6 +36,7 @@ mod physics_queries;
 mod physics_snapshot;
 mod platform;
 mod pointer_input;
+mod prefab;
 mod records;
 mod render_smoothing;
 mod retired_bodies;
@@ -81,6 +83,9 @@ pub use launch_options::{
     WebServeLaunch,
 };
 pub use material::{MaterialCommandsPlugin, TEXTURE_FILE_EXTENSIONS};
+pub use mipmapped_image::{
+    MIPMAPPED_IMAGE_EXTENSION, MipmappedImagePlugin, mip_level_count, rgba8_mip_chain,
+};
 pub use model::{
     MODEL_FILE_EXTENSIONS, MODEL_NODE_NAME_SEPARATOR, ModelCommandsPlugin, namespaced_node_name,
 };
@@ -101,6 +106,10 @@ pub use physics_snapshot::{PhysicsSnapshot, RollbackError, capture_physics, rest
 pub use platform::launch;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::{WebTransportClient, WebTransportServer, parse_certificate_hash};
+pub use prefab::{
+    LICENSED_ASSET_FOLDER, LICENSED_ASSET_SOURCE, PREFAB_FILE_SUFFIX, PrefabCommandsPlugin,
+    PrefabFile, PrefabInstance, PrefabState, parse_prefab_file, register_licensed_asset_source,
+};
 pub use records::{DEFAULT_RECORDS_DIRECTORY, RecordLocation, RecordsPlugin};
 pub use render_smoothing::RenderSmoothingPlugin;
 pub use retired_bodies::ROLLBACK_WINDOW_TICKS;
@@ -247,6 +256,8 @@ impl RetreatEnginePlugin {
 
 impl Plugin for RetreatEnginePlugin {
     fn build(&self, app: &mut App) {
+        // Asset sources must exist before `AssetPlugin` (inside `DefaultPlugins`) is added.
+        register_licensed_asset_source(app);
         if self.headless {
             let window_plugin = WindowPlugin {
                 primary_window: None,
@@ -320,6 +331,8 @@ impl Plugin for RetreatEnginePlugin {
         // Bevy's plugin tuples hold at most 15 entries, so this one has its own call.
         app.add_plugins((
             PerfCommandsPlugin,
+            PrefabCommandsPlugin,
+            MipmappedImagePlugin,
             RenderSmoothingPlugin,
             VisualsPlugin,
             UiHudPlugin,

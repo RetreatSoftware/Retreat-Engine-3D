@@ -1,0 +1,9 @@
+{
+ "_doc": "Two foxes (models/Fox.glb, credited in CREDITS.md) as one prefab, for scripts/verify/prefab.cmds. Fox.glb is in centimetres, so scale 0.02.",
+ "bounds_min": [-1.5, 0, -0.5],
+ "bounds_max": [1.5, 1.6, 0.5],
+ "parts": [
+  {"model": "../models/Fox.glb", "translation": [-0.8, 0, 0], "rotation": [0, 0, 0, 1], "scale": [0.02, 0.02, 0.02]},
+  {"model": "../models/Fox.glb", "translation": [0.8, 0, 0], "rotation": [0, 0.7071068, 0, 0.7071068], "scale": [0.02, 0.02, 0.02]}
+ ]
+}
