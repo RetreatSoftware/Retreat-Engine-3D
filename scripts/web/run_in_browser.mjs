@@ -33,23 +33,29 @@
 // taken, and ends its browser and frees the slot on every way out. A script that starts this
 // runner must end the runner's whole process tree (on Windows, killing the runner alone leaves its
 // browser running).
+//
+// Each run's browser profile is a fresh temp folder that the run deletes when its browser has ended
+// (`browser_profiles.mjs`; before, every run left 0.1-0.6 GB behind).
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 
+import { createBrowserProfile, removeBrowserProfile, removeStaleBrowserProfiles } from "./browser_profiles.mjs";
 import { acquireBrowserSlot } from "./browser_slots.mjs";
 
-// The browser this run started and its slot of the PC's browser limit (`browser_slots.mjs`). Both are
-// given back on every way out: pass, fail, timeout, an error or a signal (`endBrowser`).
+// The browser this run started, its profile folder and its slot of the PC's browser limit
+// (`browser_slots.mjs`). All three are given back on every way out: pass, fail, timeout, an error or
+// a signal (`endBrowser`).
 let runningBrowser = null;
+let browserProfile = null;
 let browserSlot = null;
 
 /**
- * Ends the browser and every process it started, then frees the slot. Synchronous, so it also runs
- * in the `exit` handler. On Windows only a tree kill ends Chrome's own processes for sure.
+ * Ends the browser and every process it started, deletes its profile, then frees the slot.
+ * Synchronous, so it also runs in the `exit` handler. On Windows only a tree kill ends Chrome's own
+ * processes for sure, and the profile can be deleted only once they have ended.
  */
 function endBrowser() {
   if (runningBrowser && runningBrowser.exitCode === null && runningBrowser.signalCode === null) {
@@ -60,6 +66,8 @@ function endBrowser() {
     }
   }
   runningBrowser = null;
+  removeBrowserProfile(browserProfile);
+  browserProfile = null;
   browserSlot?.release();
   browserSlot = null;
 }
@@ -145,7 +153,9 @@ function findBrowser() {
 
 /** Starts the browser and resolves with its DevTools WebSocket URL. */
 function launchBrowser(binary) {
-  const profile = mkdtempSync(join(tmpdir(), "retreat-browser-"));
+  removeStaleBrowserProfiles();
+  const profile = createBrowserProfile();
+  browserProfile = profile;
   const browser = spawn(binary, [
     "--headless=new",
     "--remote-debugging-port=0",
