@@ -55,11 +55,15 @@
         // message every tick (up to 64 a frame): the queue grew by hundreds and a request waited
         // minutes in it (the Dungeon-Crawler browser network check with other browser gates
         // running). Measured with 256: the 64 writes of each 1 s frame were done by the next frame.
+        // When even that many wait (a browser held to one CPU core on a busy PC had 667), a new
+        // datagram is dropped instead of queued behind stale ones: the game repeats every input
+        // until the server has it (`input_resend.rs`), so waiting stays bounded and nothing is lost.
         const DATAGRAM_QUEUE = 256;
         const events = [];
         let writer = null;
-        // Datagrams written, written ones done, and the most that ever waited (`sendStats`).
-        const sending = { written: 0, done: 0, mostWaiting: 0 };
+        // Datagrams written, written ones done, the most that ever waited, and those dropped because
+        // DATAGRAM_QUEUE were waiting (`sendStats`).
+        const sending = { written: 0, done: 0, mostWaiting: 0, dropped: 0 };
         const encoder = new TextEncoder();
         const withKind = (kind, payload) => {
           const bytes = new Uint8Array(1 + payload.length);
@@ -100,6 +104,10 @@
           },
           send(bytes) {
             if (!writer) return;
+            if (sending.written - sending.done >= DATAGRAM_QUEUE) {
+              sending.dropped += 1;
+              return;
+            }
             sending.written += 1;
             sending.mostWaiting = Math.max(sending.mostWaiting, sending.written - sending.done);
             writer.write(bytes.slice()).then(() => { sending.done += 1; }, () => {});

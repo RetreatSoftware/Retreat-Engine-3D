@@ -343,12 +343,13 @@ async function main() {
     );
   }
 
-  // A network client: what the page's datagram stream did (written, done, most waiting at once), so
-  // a check can require that sends never pile up (`web/index.html`, `DATAGRAM_QUEUE`).
+  // A network client: what the page's datagram stream did (written, done, most waiting at once,
+  // dropped because the queue was full), so a check can require that sends never pile up
+  // (`web/index.html`, `DATAGRAM_QUEUE`).
   const sending = await evaluate("window.__retreatNet?.sendStats?.() ?? null").catch(() => null);
   if (sending && sending.written > 0) {
     console.log(
-      `run_in_browser: net-send written=${sending.written} done=${sending.done} most_waiting=${sending.mostWaiting}`,
+      `run_in_browser: net-send written=${sending.written} done=${sending.done} most_waiting=${sending.mostWaiting} dropped=${sending.dropped}`,
     );
   }
 
