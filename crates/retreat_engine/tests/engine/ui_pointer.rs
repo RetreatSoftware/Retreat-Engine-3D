@@ -204,6 +204,24 @@ fn log_in_with_an_empty_field_runs_the_fields_empty_line_and_with_a_name_logs_in
 }
 
 #[test]
+fn a_real_enter_on_the_field_submits_it_and_on_an_empty_field_runs_its_empty_line() {
+    let mut app = pointer_app();
+    click(&mut app, "ui/login/name");
+    step(&mut app, "input.press_key Enter");
+    let counts = app.world().resource::<Counts>();
+    assert_eq!(counts.asked_for_name, 1, "Enter on an empty field says why");
+    assert!(counts.logins.is_empty());
+    assert_eq!(focused(&app), None, "Enter releases the field");
+    click(&mut app, "ui/login/name");
+    step(&mut app, "input.type_keys Cy");
+    step(&mut app, "input.press_key Enter");
+    let counts = app.world().resource::<Counts>();
+    assert_eq!(counts.logins, vec!["Cy".to_string()]);
+    assert_eq!(counts.asked_for_name, 1);
+    assert_eq!(focused(&app), None);
+}
+
+#[test]
 fn a_real_click_on_empty_space_runs_the_mouse_action_and_leaves_the_field() {
     let mut app = pointer_app();
     click_at(&mut app, 5.0, 5.0);

@@ -20,7 +20,7 @@
 //! Commands: `input.pointer_move <x> <y>` (logical pixels from the window's top-left corner),
 //! `input.pointer_move_to <entity name>` (the center of a drawn UI node, e.g. `ui/account_login/name`),
 //! `input.pointer_press [left|right|middle]`, `input.pointer_release [left|right|middle]`,
-//! `input.type_keys <text...>`.
+//! `input.type_keys <text...>`, `input.press_key <Enter|Escape|Backspace|Tab>`.
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
@@ -59,6 +59,11 @@ pub(crate) fn add_pointer_input(app: &mut App) {
             "input.type_keys",
             "input.type_keys <text...>",
             type_keys_command,
+        )
+        .register_command(
+            "input.press_key",
+            "input.press_key <Enter|Escape|Backspace|Tab>",
+            press_key_command,
         );
 }
 
@@ -243,19 +248,66 @@ fn type_keys_command(world: &mut World, args: &CommandArgs) -> CommandResult {
         keys.push((character, key));
     }
     for (character, (key_code, logical_key)) in keys {
-        for state in [ButtonState::Pressed, ButtonState::Released] {
-            let input = KeyboardInput {
-                key_code,
-                logical_key: logical_key.clone(),
-                state,
-                text: state.is_pressed().then(|| character.to_string().into()),
-                repeat: false,
-                window,
-            };
-            world.write_message(WindowEvent::from(input.clone()));
-            world.write_message(input);
-        }
+        write_key_press(
+            world,
+            window,
+            key_code,
+            logical_key,
+            Some(character.to_string()),
+        );
     }
+    Ok(CommandOutcome::Continue)
+}
+
+/// Writes one key going down then up, as winit does (`text` only on the press).
+fn write_key_press(
+    world: &mut World,
+    window: Entity,
+    key_code: KeyCode,
+    logical_key: Key,
+    text: Option<String>,
+) {
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        let input = KeyboardInput {
+            key_code,
+            logical_key: logical_key.clone(),
+            state,
+            text: if state.is_pressed() {
+                text.as_deref().map(Into::into)
+            } else {
+                None
+            },
+            repeat: false,
+            window,
+        };
+        world.write_message(WindowEvent::from(input.clone()));
+        world.write_message(input);
+    }
+}
+
+/// The keys `input.press_key` knows: name, physical key, logical key, the text winit sends. Pure.
+pub(crate) fn named_key(name: &str) -> Option<(KeyCode, Key, Option<&'static str>)> {
+    match name {
+        "Enter" => Some((KeyCode::Enter, Key::Enter, Some("\r"))),
+        "Escape" => Some((KeyCode::Escape, Key::Escape, None)),
+        "Backspace" => Some((KeyCode::Backspace, Key::Backspace, None)),
+        "Tab" => Some((KeyCode::Tab, Key::Tab, Some("\t"))),
+        _ => None,
+    }
+}
+
+/// `input.press_key <Enter|Escape|Backspace|Tab>`: presses and releases one named key, as a
+/// keyboard does (Enter on a focused text field submits it).
+fn press_key_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(1)?;
+    let name: String = args.parse(0, "key")?;
+    let Some((key_code, logical_key, text)) = named_key(&name) else {
+        return Err(args.failure(format!(
+            "`{name}` is not a key input.press_key knows; use Enter, Escape, Backspace or Tab              (letters and digits: input.type_keys)"
+        )));
+    };
+    let window = primary_window(world, args)?;
+    write_key_press(world, window, key_code, logical_key, text.map(String::from));
     Ok(CommandOutcome::Continue)
 }
 
