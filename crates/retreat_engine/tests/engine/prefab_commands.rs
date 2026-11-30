@@ -117,3 +117,40 @@ fn bad_arguments_say_what_is_wrong() {
     let (_, failure, _) = run_script("assert.prefab placeholder shown\n", true);
     assert!(failure.unwrap().contains("`placeholder` is not a prefab"));
 }
+
+#[test]
+fn a_background_prefab_does_not_hold_the_next_line() {
+    // Line 2 runs on the next tick, before the load can have ended (`advance_prefab_loads` runs
+    // in `Update`, after the tick): with `prefab.replace` it would wait and see `missing`.
+    let (exit, failure, _) = run_script(
+        "prefab.replace_in_background placeholder house licensed://nowhere/house.prefab.json 1 0 2 90\nassert.prefab house missing\nquit\n",
+        true,
+    );
+    assert_eq!(exit, AppExit::error());
+    let failure = failure.unwrap();
+    assert!(
+        failure.contains("is loading, expected missing"),
+        "{failure}"
+    );
+}
+
+#[test]
+fn wait_loaded_holds_the_script_until_background_prefabs_are_done() {
+    let (exit, failure, mut app) = run_script(
+        "prefab.replace_in_background placeholder house licensed://nowhere/house.prefab.json 1 0 2 90\nprefab.wait_loaded\nassert.prefab house missing\nprefab.wait_loaded\nquit\n",
+        true,
+    );
+    assert_eq!(exit, AppExit::Success, "{failure:?}");
+    assert_eq!(placeholder_visibility(&mut app), Visibility::Inherited);
+}
+
+#[test]
+fn a_broken_background_prefab_still_fails_the_script() {
+    let (exit, failure, _) = run_script(
+        "prefab.spawn_in_background house prefabs/empty.prefab.json 0 0 0 0\nwait 100\nquit\n",
+        true,
+    );
+    assert_eq!(exit, AppExit::error());
+    let failure = failure.unwrap();
+    assert!(failure.contains("the prefab has no parts"), "{failure}");
+}

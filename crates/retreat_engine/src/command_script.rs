@@ -21,10 +21,13 @@ use crate::PendingCommandWork;
 use crate::builtin_commands::QuitRequested;
 use crate::platform::SCRIPT_END_EXITS_APP;
 
-/// How long a script waits for [`PendingCommandWork`] before it fails. Wall-clock time, not
-/// ticks: pending work (a GPU capture, a file read, a file watcher) runs in real time, and a
-/// tick takes 3 ms on a GPU but 250 ms on a software renderer. The timeout only decides when a
-/// stuck script gives up, so it does not affect what a passing script does.
+/// How long a script waits for [`PendingCommandWork`] without progress before it fails.
+/// Wall-clock time, not ticks: pending work (a GPU capture, a file read, a file watcher) runs in
+/// real time, and a tick takes 3 ms on a GPU but 250 ms on a software renderer. It counts from
+/// the start of the wait or the last progress (a piece finished, `note_progress`), so waiting for
+/// many loads at once (`prefab.wait_loaded` over a whole city's art) fails only when nothing moves
+/// for this long, not when the sum takes longer. The timeout only decides when a stuck script
+/// gives up, so it does not affect what a passing script does.
 pub const PENDING_WORK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A `wait_until` line that keeps failing logs where it stands every this many ticks (30 s at
@@ -45,8 +48,11 @@ pub struct CommandScript {
     frames_to_wait: u32,
     /// 1-based number of the last line that ran (0 before the first).
     last_line_number: usize,
-    /// When the script started waiting for [`PendingCommandWork`]; `None` while not waiting.
+    /// When the script started waiting for [`PendingCommandWork`], or when that work last made
+    /// progress; `None` while not waiting.
     waiting_for_work_since: Option<Instant>,
+    /// [`PendingCommandWork::progress`] when `waiting_for_work_since` was last set.
+    progress_seen: u64,
     /// See [`PENDING_WORK_TIMEOUT`]; tests shorten it with [`Self::with_pending_work_timeout`].
     pending_work_timeout: Duration,
     /// Ticks left for the `wait_until` line being retried; `None` when no such line is retrying.
@@ -64,6 +70,7 @@ impl CommandScript {
             frames_to_wait: 0,
             last_line_number: 0,
             waiting_for_work_since: None,
+            progress_seen: 0,
             pending_work_timeout: PENDING_WORK_TIMEOUT,
             wait_until_budget: None,
             failure: None,
@@ -301,13 +308,19 @@ fn run_wait_until_line(
 /// Runs at the end of every update (`Last`). While [`PendingCommandWork`] is busy it pauses
 /// `Time<Virtual>`: the next updates still load assets and render, but run no fixed tick and
 /// advance no simulation time. When the work is done it unpauses, and the next update runs the
-/// next tick. Fails the script if the work takes longer than the (wall-clock) timeout.
+/// next tick. Fails the script if the work makes no progress for the (wall-clock) timeout.
 fn hold_time_while_script_waits(world: &mut World) {
     world.resource_scope(|world, mut script: Mut<CommandScript>| {
         if script.failure.is_some() {
             return;
         }
-        let is_busy = world.resource::<PendingCommandWork>().is_busy();
+        let pending = world.resource::<PendingCommandWork>();
+        let is_busy = pending.is_busy();
+        let progress = pending.progress();
+        if progress != script.progress_seen {
+            script.progress_seen = progress;
+            script.waiting_for_work_since = None;
+        }
         let mut virtual_time = world.resource_mut::<Time<Virtual>>();
         if !is_busy {
             virtual_time.unpause();
@@ -321,7 +334,7 @@ fn hold_time_while_script_waits(world: &mut World) {
         if waiting_since.elapsed() > script.pending_work_timeout {
             let started_by_line = script.last_line_number;
             let message = format!(
-                "the work this line started did not finish within {:?} \
+                "the work this line started did not finish within {:?} without progress \
                  (for `snapshot`: is a camera rendering to the window or offscreen image?)",
                 script.pending_work_timeout
             );

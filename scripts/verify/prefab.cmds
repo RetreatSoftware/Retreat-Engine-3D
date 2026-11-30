@@ -3,7 +3,8 @@
 # cargo run -p retreat_sandbox -- --headless --commands scripts/verify/prefab.cmds
 # Expected pictures: prefab_placeholders.png two red boxes right and left of the cube;
 # prefab_replaced.png the right box gone and two foxes there (the right one turned 90 degrees), the
-# left box still there.
+# left box still there; prefab_background.png a third fox pair behind the cube, placed in the
+# background and waited for with prefab.wait_loaded.
 physics.spawn_wall placeholder_right 3 0.8 0 2 1.6 1
 physics.spawn_wall placeholder_left -3 0.8 0 2 1.6 1
 snapshot prefab_placeholders
@@ -14,4 +15,10 @@ assert.prefab absent missing
 # A prefab is only looks: the hidden placeholder keeps its collision.
 assert.entity_exists placeholder_right
 snapshot prefab_replaced
+# Background loading (startup art): the next line runs at once; prefab.wait_loaded holds until
+# no prefab is loading.
+prefab.spawn_in_background foxes_behind prefabs/fox_pair.prefab.json 0 0 -3 180
+prefab.wait_loaded
+assert.prefab foxes_behind shown
+snapshot prefab_background
 quit

@@ -14,6 +14,15 @@
 //!   placeholder stays shown and the script goes on: art that is only on some machines (the
 //!   licensed `assets_licensed/` folder) never breaks a check. A file that exists but is broken
 //!   still fails.
+//! - `prefab.spawn_in_background ...` and `prefab.replace_in_background ...` (same arguments):
+//!   the same, but the script does not wait: the next line runs at once while the art loads. For
+//!   art a game places at startup (Dungeon-Crawler's city): before, the startup loads held a
+//!   script's first line, and a city's worth of art in a software-rendered browser took longer
+//!   than `PENDING_WORK_TIMEOUT` (a network client then failed before it ever logged in). A
+//!   broken file or part still fails the running script.
+//! - `prefab.wait_loaded`: holds the script (no tick runs) until no prefab is loading. Its
+//!   timeout restarts each time one of them is shown, so it fails only when loading stalls. A
+//!   script whose pictures should show the art waits with it first.
 //! - `assert.prefab <name> <shown|missing|not_drawn>`.
 //!
 //! Prefabs are only looks: an app that never draws (`NothingDrawn`: servers, bots) loads nothing
@@ -36,6 +45,7 @@ use serde::Deserialize;
 
 use crate::PendingCommandWork;
 use crate::asset_paths::resolve_asset_location;
+use crate::command_script::fail_running_script;
 use crate::entity_names::{ensure_name_is_free, find_unique_entity_by_name};
 use crate::platform::HAS_FILE_SYSTEM;
 
@@ -79,11 +89,30 @@ impl Plugin for PrefabCommandsPlugin {
                 prefab_replace_command,
             )
             .register_command(
+                "prefab.spawn_in_background",
+                "prefab.spawn_in_background <name> <path> <x> <y> <z> <yaw_degrees>",
+                prefab_spawn_in_background_command,
+            )
+            .register_command(
+                "prefab.replace_in_background",
+                "prefab.replace_in_background <placeholder> <name> <path> <x> <y> <z> <yaw_degrees>",
+                prefab_replace_in_background_command,
+            )
+            .register_command(
+                "prefab.wait_loaded",
+                "prefab.wait_loaded",
+                prefab_wait_loaded_command,
+            )
+            .init_resource::<PrefabLoadWaits>()
+            .register_command(
                 "assert.prefab",
                 "assert.prefab <name> <shown|missing|not_drawn>",
                 assert_prefab_command,
             )
-            .add_systems(Update, advance_prefab_loads)
+            .add_systems(
+                Update,
+                (advance_prefab_loads, finish_prefab_load_waits).chain(),
+            )
             .add_observer(count_ready_part);
     }
 }
@@ -264,6 +293,23 @@ pub struct PrefabInstance {
     parts_waiting: usize,
     parts_spawned: bool,
     started: Instant,
+    /// Whether this load is `PendingCommandWork` (the script waits for it: `prefab.spawn`,
+    /// `prefab.replace`) or loads in the background (`*_in_background`).
+    holds_script: bool,
+}
+
+/// Whether a command's script waits for the prefab it places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrefabWait {
+    HoldScript,
+    Background,
+}
+
+/// How many `prefab.wait_loaded` lines are waiting (each started one piece of
+/// `PendingCommandWork`, finished when no prefab is loading any more).
+#[derive(Resource, Debug, Default)]
+struct PrefabLoadWaits {
+    waiting: u32,
 }
 
 /// A part entity: which prefab it belongs to.
@@ -292,7 +338,31 @@ fn prefab_spawn_command(world: &mut World, args: &CommandArgs) -> CommandResult 
     let name: String = args.parse(0, "name")?;
     let path: String = args.parse(1, "path")?;
     let transform = parse_placement(args, 2)?;
-    place_prefab(world, args, &name, &path, transform, None)
+    place_prefab(
+        world,
+        args,
+        &name,
+        &path,
+        transform,
+        None,
+        PrefabWait::HoldScript,
+    )
+}
+
+fn prefab_spawn_in_background_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(6)?;
+    let name: String = args.parse(0, "name")?;
+    let path: String = args.parse(1, "path")?;
+    let transform = parse_placement(args, 2)?;
+    place_prefab(
+        world,
+        args,
+        &name,
+        &path,
+        transform,
+        None,
+        PrefabWait::Background,
+    )
 }
 
 fn prefab_replace_command(world: &mut World, args: &CommandArgs) -> CommandResult {
@@ -302,7 +372,67 @@ fn prefab_replace_command(world: &mut World, args: &CommandArgs) -> CommandResul
     let path: String = args.parse(2, "path")?;
     let transform = parse_placement(args, 3)?;
     let placeholder = find_unique_entity_by_name(world, args, &placeholder)?;
-    place_prefab(world, args, &name, &path, transform, Some(placeholder))
+    place_prefab(
+        world,
+        args,
+        &name,
+        &path,
+        transform,
+        Some(placeholder),
+        PrefabWait::HoldScript,
+    )
+}
+
+fn prefab_replace_in_background_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(7)?;
+    let placeholder: String = args.parse(0, "placeholder")?;
+    let name: String = args.parse(1, "name")?;
+    let path: String = args.parse(2, "path")?;
+    let transform = parse_placement(args, 3)?;
+    let placeholder = find_unique_entity_by_name(world, args, &placeholder)?;
+    place_prefab(
+        world,
+        args,
+        &name,
+        &path,
+        transform,
+        Some(placeholder),
+        PrefabWait::Background,
+    )
+}
+
+/// Holds the script until no prefab is loading (finished by `finish_prefab_load_waits`).
+fn prefab_wait_loaded_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(0)?;
+    let mut instances = world.query::<&PrefabInstance>();
+    let loading = instances
+        .iter(world)
+        .any(|instance| instance.state == PrefabState::Loading);
+    if loading {
+        world.resource_mut::<PendingCommandWork>().start();
+        world.resource_mut::<PrefabLoadWaits>().waiting += 1;
+    }
+    Ok(CommandOutcome::Continue)
+}
+
+/// Lets every `prefab.wait_loaded` go on once no prefab is loading (a failed one is despawned
+/// and has failed the script already).
+fn finish_prefab_load_waits(
+    instances: Query<&PrefabInstance>,
+    mut waits: ResMut<PrefabLoadWaits>,
+    mut pending: ResMut<PendingCommandWork>,
+) {
+    if waits.waiting == 0
+        || instances
+            .iter()
+            .any(|instance| instance.state == PrefabState::Loading)
+    {
+        return;
+    }
+    for _ in 0..waits.waiting {
+        pending.finish();
+    }
+    waits.waiting = 0;
 }
 
 fn place_prefab(
@@ -312,6 +442,7 @@ fn place_prefab(
     path: &str,
     transform: Transform,
     placeholder: Option<Entity>,
+    wait: PrefabWait,
 ) -> CommandResult {
     if !path.to_ascii_lowercase().ends_with(PREFAB_FILE_SUFFIX) {
         return Err(args.failure(format!(
@@ -322,8 +453,11 @@ fn place_prefab(
         .map_err(|message| args.failure(message))?;
     ensure_name_is_free(world, args, name)?;
     let drawn = !world.contains_resource::<crate::NothingDrawn>();
+    let holds_script = wait == PrefabWait::HoldScript;
     let handle = drawn.then(|| {
-        world.resource_mut::<PendingCommandWork>().start();
+        if holds_script {
+            world.resource_mut::<PendingCommandWork>().start();
+        }
         crate::asset_paths::load_asset::<Prefab>(
             world.resource::<AssetServer>(),
             location.clone().into_asset_path(),
@@ -346,6 +480,7 @@ fn place_prefab(
             parts_waiting: 0,
             parts_spawned: false,
             started: Instant::now(),
+            holds_script,
         },
     ));
     Ok(CommandOutcome::Continue)
@@ -407,12 +542,13 @@ fn advance_prefab_loads(
                         instance.path
                     );
                     instance.state = PrefabState::Missing;
-                    pending.finish();
+                    finish_load(&instance, &mut pending);
                 } else {
-                    pending.fail(format!(
+                    let message = format!(
                         "prefab `{name}` could not load `{}`: {error}",
                         instance.path
-                    ));
+                    );
+                    fail_load(&instance, message, &mut pending, &mut commands);
                     commands.entity(entity).despawn();
                 }
                 continue;
@@ -422,10 +558,11 @@ fn advance_prefab_loads(
         }
         match asset_server.recursive_dependency_load_state(handle.id()) {
             RecursiveDependencyLoadState::Failed(error) => {
-                pending.fail(format!(
+                let message = format!(
                     "prefab `{name}` (`{}`) has a part that could not load: {error}",
                     instance.path
-                ));
+                );
+                fail_load(&instance, message, &mut pending, &mut commands);
                 commands.entity(entity).despawn();
             }
             RecursiveDependencyLoadState::Loaded => {
@@ -478,7 +615,33 @@ fn count_ready_part(
         instance.path,
         instance.started.elapsed().as_secs_f32()
     );
-    pending.finish();
+    finish_load(&instance, &mut pending);
+}
+
+/// A load ended well (shown, or a replacement's file missing): a held script goes on; a
+/// background load counts as progress for a `prefab.wait_loaded` that may be waiting.
+fn finish_load(instance: &PrefabInstance, pending: &mut PendingCommandWork) {
+    if instance.holds_script {
+        pending.finish();
+    } else {
+        pending.note_progress();
+    }
+}
+
+/// A load failed: the script fails with `message`, whether it waited for this prefab or not
+/// (broken art must never pass a check unnoticed).
+fn fail_load(
+    instance: &PrefabInstance,
+    message: String,
+    pending: &mut PendingCommandWork,
+    commands: &mut Commands,
+) {
+    if instance.holds_script {
+        pending.fail(message);
+    } else {
+        error!("{message}");
+        commands.queue(move |world: &mut World| fail_running_script(world, message));
+    }
 }
 
 #[cfg(test)]

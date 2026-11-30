@@ -10,6 +10,9 @@ use bevy::prelude::*;
 pub struct PendingCommandWork {
     in_flight: u32,
     failures: Vec<String>,
+    /// Counts every finished piece and every [`note_progress`](Self::note_progress); the script's
+    /// timeout restarts whenever it changes (see `hold_time_while_script_waits`).
+    progress: u64,
 }
 
 impl PendingCommandWork {
@@ -21,6 +24,20 @@ impl PendingCommandWork {
     /// Records that one piece of work finished successfully.
     pub fn finish(&mut self) {
         self.in_flight = self.in_flight.saturating_sub(1);
+        self.progress += 1;
+    }
+
+    /// Records that work the script waits for moved on without finishing (one of many background
+    /// loads that `prefab.wait_loaded` waits for is done). The script's wall-clock timeout counts
+    /// from the last progress, so a wait for many loads fails only when none finishes for
+    /// `PENDING_WORK_TIMEOUT`, however many there are.
+    pub fn note_progress(&mut self) {
+        self.progress += 1;
+    }
+
+    /// Changes whenever a piece finishes or progress is noted.
+    pub fn progress(&self) -> u64 {
+        self.progress
     }
 
     /// Records that one piece of work finished with an error. The script fails with `message`.
@@ -67,5 +84,17 @@ mod tests {
         assert!(!work.is_busy());
         assert_eq!(work.take_failure().as_deref(), Some("disk full"));
         assert_eq!(work.take_failure(), None);
+    }
+
+    #[test]
+    fn finishing_and_noting_progress_both_count_as_progress() {
+        let mut work = PendingCommandWork::default();
+        let before = work.progress();
+        work.start();
+        work.note_progress();
+        assert!(work.is_busy());
+        assert_eq!(work.progress(), before + 1);
+        work.finish();
+        assert_eq!(work.progress(), before + 2);
     }
 }

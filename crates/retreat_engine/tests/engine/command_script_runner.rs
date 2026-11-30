@@ -403,3 +403,30 @@ fn a_replaying_network_client_does_not_advance_its_script() {
     assert_eq!(marked.len(), 2);
     assert_eq!(marked[1] - marked[0], 4, "the wait counts live ticks only");
 }
+
+#[test]
+fn pending_work_that_keeps_making_progress_does_not_time_out() {
+    // A wait for many loads (`prefab.wait_loaded` over a city's art) may take longer than the
+    // timeout in all; it fails only when nothing moves for that long.
+    const SHORT_TIMEOUT: Duration = Duration::from_millis(50);
+    let script = CommandScript::from_text("test.cmds", "test.start_work 0 succeed\nquit\n")
+        .with_pending_work_timeout(SHORT_TIMEOUT);
+    let mut app = app_with_command_script(script);
+    let started = Instant::now();
+    let mut updates = 0;
+    while started.elapsed() < SHORT_TIMEOUT * 4 {
+        app.update();
+        updates += 1;
+        assert!(app.should_exit().is_none(), "timed out despite progress");
+        app.world_mut()
+            .resource_mut::<PendingCommandWork>()
+            .note_progress();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(updates > 10);
+    app.world_mut()
+        .resource_mut::<PendingCommandWork>()
+        .finish();
+    let (exit, _) = run_until_exit(&mut app);
+    assert_eq!(exit, AppExit::Success);
+}
