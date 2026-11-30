@@ -1,0 +1,17 @@
+# ui.hide_all hides every UI root (panels, HUD) so a snapshot shows only the world, and brings
+# them back when turned off. Added for Dungeon-Crawler's city kit gallery (2026-11-30).
+# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/ui_hide_all.cmds
+# Expected pictures:
+#   ui_hide_all_before.png:  the toolbar (four buttons) at the top left over the usual scene.
+#   ui_hide_all_on.png:      the same scene with no toolbar or any other UI.
+#   ui_hide_all_off.png:     the toolbar back, the same as ui_hide_all_before.png.
+
+wait 2
+snapshot ui_hide_all_before
+ui.hide_all on
+wait 2
+snapshot ui_hide_all_on
+ui.hide_all off
+wait 2
+snapshot ui_hide_all_off
+quit

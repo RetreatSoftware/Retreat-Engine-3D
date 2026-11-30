@@ -46,6 +46,7 @@ mod sound_events;
 mod state_hash;
 mod storage;
 mod ui_grids;
+mod ui_hide_all;
 mod ui_hud;
 mod ui_hud_boxes;
 mod ui_panels;
@@ -123,6 +124,7 @@ pub use state_hash::{
 };
 pub use storage::StorageCommandsPlugin;
 pub use ui_grids::UiGridsPlugin;
+pub use ui_hide_all::UiAllHidden;
 pub use ui_hud::UiHudPlugin;
 pub use ui_panels::{UiClickTarget, UiPanelsPlugin};
 pub use visual_effects::{EFFECT_NAME_PREFIX, EffectLog, VisualEffectsPlugin};

@@ -216,3 +216,71 @@ fn without_drawing_a_press_runs_a_shown_entry_and_refuses_a_hidden_one() {
         failures
     );
 }
+
+/// `ui.hide_all on` hides every UI root (also one built after the command, as a module rebuilding
+/// its panel does) and leaves children to follow their root; `off` shows exactly those again.
+/// Added for Dungeon-Crawler's city kit gallery (its login panel is shown again every frame).
+#[test]
+fn hide_all_hides_every_ui_root_until_turned_off() {
+    #[derive(Component)]
+    struct TestRoot;
+    #[derive(Component)]
+    struct TestChild;
+
+    fn expect_roots(world: &mut World, wanted: Visibility) -> Result<(), String> {
+        let mut roots = world.query_filtered::<&Visibility, With<TestRoot>>();
+        let found: Vec<Visibility> = roots.iter(world).copied().collect();
+        if found.len() != 2 || found.iter().any(|v| *v != wanted) {
+            return Err(format!("roots are {found:?}, expected two {wanted:?}"));
+        }
+        let mut children = world.query_filtered::<&Visibility, With<TestChild>>();
+        let child = *children.single(world).map_err(|e| e.to_string())?;
+        if child != Visibility::Inherited {
+            return Err(format!("the child was changed to {child:?}"));
+        }
+        Ok(())
+    }
+
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins(RetreatCommandsPlugin {
+            seed: 0,
+            command_script: Some(CommandScript::from_text(
+                "test.cmds",
+                "test.spawn_root\nui.hide_all on\nwait 2\ntest.spawn_root_alone\nwait 2\ntest.roots_hidden\nui.hide_all off\nwait 2\ntest.roots_shown\nquit\n",
+            )),
+        })
+        .add_plugins((UiPanelsPlugin, UiHudPlugin))
+        .register_command("test.spawn_root", "test.spawn_root", |world, _args| {
+            world.spawn((Node::default(), TestRoot)).with_child((Node::default(), TestChild));
+            Ok(CommandOutcome::Continue)
+        })
+        .register_command("test.spawn_root_alone", "test.spawn_root_alone", |world, _args| {
+            world.spawn((Node::default(), TestRoot));
+            Ok(CommandOutcome::Continue)
+        })
+        .register_command("test.roots_hidden", "test.roots_hidden", |world, args| {
+            expect_roots(world, Visibility::Hidden).map_err(|m| args.failure(m))?;
+            Ok(CommandOutcome::Continue)
+        })
+        .register_command("test.roots_shown", "test.roots_shown", |world, args| {
+            expect_roots(world, Visibility::Inherited).map_err(|m| args.failure(m))?;
+            Ok(CommandOutcome::Continue)
+        });
+    app.finish();
+    app.cleanup();
+    for _ in 0..MAX_UPDATES {
+        app.update();
+        if app.should_exit().is_some() {
+            break;
+        }
+    }
+    let failure = app
+        .world()
+        .resource::<CommandScript>()
+        .failure()
+        .map(String::from);
+    assert_eq!(failure, None);
+    let bad = failure_of("ui.hide_all maybe\nquit\n");
+    assert!(bad.contains("expected `on` or `off`"), "{bad}");
+}

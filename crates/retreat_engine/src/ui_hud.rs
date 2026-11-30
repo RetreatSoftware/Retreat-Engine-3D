@@ -16,6 +16,7 @@ pub struct UiHudPlugin;
 
 impl Plugin for UiHudPlugin {
     fn build(&self, app: &mut App) {
+        crate::ui_hide_all::register_ui_hide_all(app);
         app.init_resource::<UiHud>()
             .init_resource::<UiPanels>()
             .add_systems(
