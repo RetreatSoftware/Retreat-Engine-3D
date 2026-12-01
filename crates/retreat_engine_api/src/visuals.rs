@@ -12,7 +12,7 @@
 
 use bevy::prelude::*;
 
-use crate::ClipPlayback;
+use crate::{AnimationSetup, ClipPlayback};
 
 /// A plain sphere drawn at the entity (a projectile without a physics body or a model). Render
 /// only. [`EntityColor`] on the same entity overrides `color`.
@@ -136,6 +136,8 @@ pub struct CharacterVisual {
     pub yaw: f32,
     /// The model's animation (as `AnimationPlayback::clips`); empty holds the pose.
     pub clips: Vec<ClipPlayback>,
+    /// Where the model's clips come from and its bone masks (copied onto the model).
+    pub animation: AnimationSetup,
 }
 
 impl Default for CharacterVisual {
@@ -146,6 +148,7 @@ impl Default for CharacterVisual {
             offset: Vec3::ZERO,
             yaw: 0.0,
             clips: Vec::new(),
+            animation: AnimationSetup::default(),
         }
     }
 }

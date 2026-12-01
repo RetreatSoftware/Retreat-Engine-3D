@@ -1,0 +1,37 @@
+# A skinned body (five meshes on one skin) playing clips from a separate glTF file, matched by
+# joint name, and an attack layered on the upper-body bone mask over a run.
+# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/skinned_layers.cmds
+# Expected pictures (the human, 1.8 m, seen from his front-left, close up):
+#   skinned_rest.png:   the bind pose (A-pose, arms 25 degrees out), all five parts joined.
+#   skinned_run.png:    the run at 0.2 s: legs apart mid-stride, arms swinging against them.
+#   skinned_layer.png:  the same run legs, the sword slash's upper body at its hit (0.2 s):
+#                       the right arm swung across, the spine turned; legs identical to the run.
+#   skinned_half.png:   the slash layered at weight 0.5: arms halfway between the two.
+#   skinned_death.png:  the death clip's last frame: lying on the back (root tipped over).
+
+camera.set_position sandbox_camera 0.4 1.4 5.4
+camera.look_at sandbox_camera -1.5 0.8 2
+model.spawn hero models/character/body/character_skinned.glb -1.5 0 2 1
+animation.use_clips hero models/character/animations/character_animations.glb
+animation.mask hero upper clavicle_l clavicle_r elbow_half_l elbow_half_r forearm_l forearm_r forearm_twist_l forearm_twist_r hand_l hand_r head index_middle_01_l index_middle_01_r index_middle_02_l index_middle_02_r index_middle_03_l index_middle_03_r neck ring_little_01_l ring_little_01_r ring_little_02_l ring_little_02_r ring_little_03_l ring_little_03_r shoulder_swing_l shoulder_swing_r spine_01 spine_02 spine_03 thumb_01_l thumb_01_r thumb_02_l thumb_02_r thumb_03_l thumb_03_r upper_arm_l upper_arm_r
+wait_until 600 assert.animation_ready hero
+snapshot skinned_rest
+animation.play hero run loop 1
+animation.set_time hero run 0.2
+wait 2
+assert.animation_time hero run 0.2
+snapshot skinned_run
+animation.layer hero sword_slash upper 1 loop 1
+animation.set_time hero sword_slash 0.2
+wait 2
+snapshot skinned_layer
+animation.layer hero sword_slash upper 0.5 loop 1
+animation.set_time hero sword_slash 0.2
+wait 2
+assert.animation_weight hero sword_slash 0.5
+snapshot skinned_half
+animation.play hero death once 1
+animation.set_time hero death 1.4
+wait 2
+snapshot skinned_death
+quit

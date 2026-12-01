@@ -96,7 +96,10 @@ mod visual_effects;
 mod visuals;
 
 pub use analog_input::{AnalogInput, AppAxisExt, CursorCapture, InputAxis};
-pub use animation_playback::{AnimationPlayback, ClipPlayback, MAX_CLIP_SPEED};
+pub use animation_playback::{
+    AnimationPlayback, AnimationSetup, BoneMask, ClipPlayback, MAX_BONE_MASKS, MAX_CLIP_SPEED,
+    masked_layer_weight,
+};
 pub use character_motion::{CharacterGround, CharacterStepping, PhysicsTeleport};
 pub use command_args::CommandArgs;
 pub use command_error::CommandError;

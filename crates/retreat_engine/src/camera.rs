@@ -4,7 +4,10 @@
 //! its `Transform` and `Projection` equal to the description whenever the description changes.
 //!
 //! Commands (the camera is found by its unique `Name`): `camera.set_position <name> <x> <y> <z>`,
-//! `camera.look_at <name> <x> <y> <z>` (sets the target), `camera.set_fov <name> <degrees>`.
+//! `camera.look_at <name> <x> <y> <z>` (sets the target), `camera.set_fov <name> <degrees>`,
+//! `camera.view_entity <name> <entity> <azimuth_degrees> <elevation_degrees> <distance>
+//! <target_height>` (once: looks at the entity's place raised by `target_height` from a point
+//! around it; a close-up of a character for a picture; a following camera module moves it again).
 //! Each validates the result with `GameCamera::validate` before changing anything. A module that
 //! edits `GameCamera` directly into an invalid state fails the running script from
 //! `sync_game_cameras`.
@@ -33,6 +36,11 @@ impl Plugin for GameCameraPlugin {
             "camera.look_at",
             "camera.look_at <name> <x> <y> <z>",
             look_at_command,
+        )
+        .register_command(
+            "camera.view_entity",
+            "camera.view_entity <name> <entity> <azimuth_degrees> <elevation_degrees> <distance> <target_height>",
+            view_entity_command,
         )
         .register_command(
             "camera.set_fov",
@@ -134,6 +142,47 @@ fn look_at_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     change_camera(world, args, |camera| camera.target = target)
 }
 
+/// Where a camera stands that looks at `target` from `distance` away, at `azimuth_degrees` around
+/// the up axis (0: on the +Z side, 90: on the +X side) and `elevation_degrees` above the horizon.
+/// Pure.
+pub fn orbit_position(
+    target: Vec3,
+    azimuth_degrees: f32,
+    elevation_degrees: f32,
+    distance: f32,
+) -> Vec3 {
+    let (azimuth, elevation) = (azimuth_degrees.to_radians(), elevation_degrees.to_radians());
+    let (sin_a, cos_a) = bevy::math::ops::sin_cos(azimuth);
+    let (sin_e, cos_e) = bevy::math::ops::sin_cos(elevation);
+    target + Vec3::new(sin_a * cos_e, sin_e, cos_a * cos_e) * distance
+}
+
+/// `camera.view_entity <name> <entity> <azimuth_degrees> <elevation_degrees> <distance>
+/// <target_height>`: places the camera once around the entity (see [`orbit_position`]).
+fn view_entity_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(6)?;
+    let entity_name: String = args.parse(1, "entity")?;
+    let azimuth: f32 = args.parse(2, "azimuth_degrees")?;
+    let elevation: f32 = args.parse(3, "elevation_degrees")?;
+    let distance: f32 = args.parse(4, "distance")?;
+    let height: f32 = args.parse(5, "target_height")?;
+    if !(azimuth.is_finite() && elevation.is_finite() && height.is_finite())
+        || !(distance.is_finite() && distance > 0.0)
+    {
+        return Err(args.failure("the angles and height must be finite and the distance positive"));
+    }
+    let entity = find_unique_entity_by_name(world, args, &entity_name)?;
+    let Some(place) = world.get::<Transform>(entity).map(|t| t.translation) else {
+        return Err(args.failure(format!("`{entity_name}` has no place (no Transform)")));
+    };
+    let target = place + Vec3::Y * height;
+    let position = orbit_position(target, azimuth, elevation, distance);
+    change_camera(world, args, |camera| {
+        camera.position = position;
+        camera.target = target;
+    })
+}
+
 /// `camera.set_fov <name> <degrees>`: sets the vertical field of view.
 fn set_fov_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     args.expect_count(2)?;
@@ -148,6 +197,18 @@ fn set_fov_command(world: &mut World, args: &CommandArgs) -> CommandResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_orbit_stands_around_the_target_at_its_distance() {
+        let target = Vec3::new(1.0, 2.0, 3.0);
+        let front = orbit_position(target, 0.0, 0.0, 2.0);
+        assert!(front.distance(Vec3::new(1.0, 2.0, 5.0)) < 1e-5, "{front}");
+        let side = orbit_position(target, 90.0, 0.0, 2.0);
+        assert!(side.distance(Vec3::new(3.0, 2.0, 3.0)) < 1e-5, "{side}");
+        let above = orbit_position(target, 0.0, 90.0, 2.0);
+        assert!(above.distance(Vec3::new(1.0, 4.0, 3.0)) < 1e-5, "{above}");
+        assert!((orbit_position(target, 37.0, 21.0, 4.5).distance(target) - 4.5).abs() < 1e-4);
+    }
 
     fn follow(mut cameras: Query<&mut GameCamera>) {
         for mut camera in &mut cameras {

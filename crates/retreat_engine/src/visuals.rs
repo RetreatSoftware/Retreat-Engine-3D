@@ -24,9 +24,9 @@
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use retreat_engine_api::{
-    AnimationPlayback, AppCommandExt, BoxVisual, CharacterVisual, ClipPlayback, CommandArgs,
-    CommandOutcome, CommandResult, EntityColor, EntityColorFlat, HideVisuals, NetPose, PhysicsBody,
-    PhysicsShape, RetiredEntity, SphereVisual, VisualMotion,
+    AnimationPlayback, AnimationSetup, AppCommandExt, BoxVisual, CharacterVisual, ClipPlayback,
+    CommandArgs, CommandOutcome, CommandResult, EntityColor, EntityColorFlat, HideVisuals, NetPose,
+    PhysicsBody, PhysicsShape, RetiredEntity, SphereVisual, VisualMotion,
 };
 
 use crate::entity_names::{ensure_name_is_free, find_unique_entity_by_name};
@@ -171,6 +171,10 @@ fn build_character_visuals(world: &mut World) {
         }
         if let Some(mut base) = world.get_mut::<VisualBase>(child) {
             base.0 = visual_transform(&visual);
+        }
+        // Where the model's clips come from and its masks (a change rebuilds its rig).
+        if visual.model.is_some() && world.get::<AnimationSetup>(child) != Some(&visual.animation) {
+            world.entity_mut(child).insert(visual.animation.clone());
         }
         let changed = world
             .get::<BuiltVisual>(owner)
@@ -565,9 +569,9 @@ fn set_character_command(world: &mut World, args: &CommandArgs) -> CommandResult
         return Err(args.failure("the scale is positive and every number finite"));
     }
     let entity = find_unique_entity_by_name(world, args, &name)?;
-    let clips = world
+    let (clips, animation) = world
         .get::<CharacterVisual>(entity)
-        .map(|visual| visual.clips.clone())
+        .map(|visual| (visual.clips.clone(), visual.animation.clone()))
         .unwrap_or_default();
     world.entity_mut(entity).insert(CharacterVisual {
         model: (model != "shape").then_some(model),
@@ -575,6 +579,7 @@ fn set_character_command(world: &mut World, args: &CommandArgs) -> CommandResult
         offset: Vec3::new(0.0, offset_y, 0.0),
         yaw,
         clips,
+        animation,
     });
     Ok(CommandOutcome::Continue)
 }
