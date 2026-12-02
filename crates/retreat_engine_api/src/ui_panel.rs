@@ -48,6 +48,8 @@ pub const TITLE_HEIGHT: f32 = 28.0;
 pub enum PanelAnchor {
     TopLeft,
     TopRight,
+    /// The bottom left corner; several panels stack upward from the bottom edge.
+    BottomLeft,
     Center,
 }
 
@@ -229,6 +231,7 @@ pub fn compute_panel_layout(
     let origin = match anchor {
         PanelAnchor::TopLeft => Vec2::new(PANEL_MARGIN, PANEL_MARGIN),
         PanelAnchor::TopRight => Vec2::new(viewport.x - PANEL_MARGIN - size.x, PANEL_MARGIN),
+        PanelAnchor::BottomLeft => Vec2::new(PANEL_MARGIN, viewport.y - PANEL_MARGIN - size.y),
         PanelAnchor::Center => (viewport - size) / 2.0,
     };
     // The rectangle of slot `index` (fields take the first slots, buttons the rest).
@@ -394,11 +397,13 @@ impl UiPanels {
     }
 
     /// Where every shown panel goes, in id order: each one's own [`compute_panel_layout`], and
-    /// panels at the same top corner stacked downward (in id order, [`PANEL_GAP`] apart) so they
-    /// never overlap; a hidden or empty panel takes no place. Centered panels do not stack. Pure.
+    /// panels at the same top corner stacked downward and panels at the bottom left stacked upward (in
+    /// id order, [`PANEL_GAP`] apart) so they never overlap; a hidden or empty panel takes no place. Centered panels do not stack. Pure.
     pub fn layouts(&self, viewport: Vec2) -> Vec<(&'static str, PanelLayout)> {
         let mut below_left = 0.0;
         let mut below_right = 0.0;
+        // The height already taken above the bottom edge by bottom-left panels.
+        let mut above_bottom_left = 0.0;
         let mut layouts = Vec::new();
         for id in self.ids() {
             let Some(panel) = self.panel(id).filter(|_| self.is_drawn(id)) else {
@@ -415,10 +420,14 @@ impl UiPanels {
             if layout.is_empty() {
                 continue;
             }
+            if panel.anchor == PanelAnchor::BottomLeft {
+                layout.shift_down(-above_bottom_left);
+                above_bottom_left += layout.bounds.height + PANEL_GAP;
+            }
             let below = match panel.anchor {
                 PanelAnchor::TopLeft => Some(&mut below_left),
                 PanelAnchor::TopRight => Some(&mut below_right),
-                PanelAnchor::Center => None,
+                PanelAnchor::BottomLeft | PanelAnchor::Center => None,
             };
             if let Some(below) = below {
                 layout.shift_down(*below);

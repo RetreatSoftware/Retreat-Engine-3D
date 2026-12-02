@@ -271,10 +271,16 @@ pub fn hud_occupied_by_panels(panels: &crate::UiPanels, viewport: Vec2) -> HudOc
             continue;
         };
         let height = layout.bounds.top + layout.bounds.height - PANEL_MARGIN;
+        if panel.anchor == crate::PanelAnchor::BottomLeft {
+            // Measured up from the bottom edge, margin excluded.
+            let taken = viewport.y - layout.bounds.top - PANEL_MARGIN;
+            occupied.bottom_left = occupied.bottom_left.max(taken);
+            continue;
+        }
         match panel.anchor {
             crate::PanelAnchor::TopLeft => occupied.top_left = occupied.top_left.max(height),
             crate::PanelAnchor::TopRight => occupied.top_right = occupied.top_right.max(height),
-            crate::PanelAnchor::Center => {}
+            crate::PanelAnchor::Center | crate::PanelAnchor::BottomLeft => {}
         }
     }
     occupied
@@ -289,9 +295,12 @@ pub fn top_area_bottom(panels: &crate::UiPanels, hud: &[&HudState], viewport: Ve
         .layouts(viewport)
         .iter()
         .filter(|(id, _)| {
-            panels
-                .panel(id)
-                .is_some_and(|panel| panel.anchor != crate::PanelAnchor::Center)
+            panels.panel(id).is_some_and(|panel| {
+                !matches!(
+                    panel.anchor,
+                    crate::PanelAnchor::Center | crate::PanelAnchor::BottomLeft
+                )
+            })
         })
         .map(|(_, layout)| layout.bounds.top + layout.bounds.height)
         .fold(0.0, f32::max);
@@ -328,6 +337,8 @@ pub fn bottom_area_height(panels: &crate::UiPanels, hud: &[&HudState], viewport:
 pub struct HudOccupied {
     pub top_left: f32,
     pub top_right: f32,
+    /// Measured up from the bottom edge (bottom-left panels).
+    pub bottom_left: f32,
 }
 
 /// Widgets drawn together: one crosshair, one text line, one bar or map, or the lines sharing a
@@ -422,9 +433,15 @@ pub fn compute_hud_layout(
         } else {
             0.0
         };
-    let mut bottom_left = viewport.y - PANEL_MARGIN;
-    let mut bottom_center = bottom_left;
-    let mut bottom_right = bottom_left;
+    let bottom_edge = viewport.y - PANEL_MARGIN;
+    let mut bottom_left = bottom_edge
+        - if occupied.bottom_left > 0.0 {
+            occupied.bottom_left + PANEL_GAP
+        } else {
+            0.0
+        };
+    let mut bottom_center = bottom_edge;
+    let mut bottom_right = bottom_edge;
     let left = PANEL_MARGIN;
     let middle = (viewport.x - width) / 2.0;
     let right = viewport.x - PANEL_MARGIN - width;
@@ -669,6 +686,7 @@ mod tests {
         let occupied = HudOccupied {
             top_left: 0.0,
             top_right: 36.0,
+            bottom_left: 0.0,
         };
         let blocks = layout(&widgets, VIEW, occupied);
         let (a, b) = (rect(&blocks, "a"), rect(&blocks, "b"));
@@ -814,5 +832,37 @@ mod tests {
             top_area_bottom(&panels, &[&area], short),
             short_label.top + short_label.height
         );
+    }
+
+    #[test]
+    fn a_bottom_left_panel_sits_on_the_bottom_edge_and_lifts_the_bottom_left_text() {
+        use crate::{PanelAnchor, PanelDirection, UiButtonEntry, UiPanel, UiPanels};
+        const ENTRIES: &[UiButtonEntry] = &[UiButtonEntry {
+            id: "a",
+            label: "A",
+            command_line: "x.a",
+        }];
+        let mut panels = UiPanels::default();
+        for id in ["chat_a", "chat_b"] {
+            panels.register(UiPanel {
+                id,
+                title: None,
+                anchor: PanelAnchor::BottomLeft,
+                direction: PanelDirection::Column,
+                entries: ENTRIES,
+                visible: true,
+            });
+        }
+        let layouts = panels.layouts(VIEW);
+        let (first, second) = (&layouts[0].1.bounds, &layouts[1].1.bounds);
+        assert_eq!(first.top + first.height, 720.0 - PANEL_MARGIN);
+        assert_eq!(second.top + second.height, first.top - PANEL_GAP);
+        let occupied = hud_occupied_by_panels(&panels, VIEW);
+        let line = text("rows", HudAnchor::BottomLeft);
+        let blocks = layout(std::slice::from_ref(&line), VIEW, occupied);
+        let rows = rect(&blocks, "rows");
+        assert_eq!(rows.top + rows.height, second.top - PANEL_GAP);
+        // A bottom panel takes no room at the top.
+        assert_eq!(top_area_bottom(&panels, &[], VIEW), 0.0);
     }
 }
