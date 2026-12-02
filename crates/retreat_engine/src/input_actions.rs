@@ -82,6 +82,7 @@ pub(crate) fn to_bevy_input(key: InputKey) -> BevyInput {
         InputKey::Enter => BevyInput::Key(KeyCode::Enter),
         InputKey::Escape => BevyInput::Key(KeyCode::Escape),
         InputKey::Tab => BevyInput::Key(KeyCode::Tab),
+        InputKey::F1 => BevyInput::Key(KeyCode::F1),
         InputKey::ArrowLeft => BevyInput::Key(KeyCode::ArrowLeft),
         InputKey::ArrowRight => BevyInput::Key(KeyCode::ArrowRight),
         InputKey::ArrowUp => BevyInput::Key(KeyCode::ArrowUp),
@@ -144,6 +145,7 @@ impl Plugin for InputActionsPlugin {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<PendingKeyReleases>()
+            .init_resource::<MouseButtonsCapturedByUi>()
             .register_command("input.key_down", "input.key_down <key>", key_down_command)
             .register_command("input.key_up", "input.key_up <key>", key_up_command)
             .register_command("input.tap", "input.tap <key>", tap_command)
@@ -173,7 +175,12 @@ impl Plugin for InputActionsPlugin {
             )
             .add_systems(
                 Update,
-                (dispatch_pressed_actions, release_tapped_keys).chain(),
+                (
+                    capture_mouse_presses_on_ui,
+                    dispatch_pressed_actions,
+                    release_tapped_keys,
+                )
+                    .chain(),
             );
         add_analog_input(app);
         crate::pointer_input::add_pointer_input(app);
@@ -201,17 +208,54 @@ impl Plugin for InputActionsPlugin {
     }
 }
 
+/// Mouse buttons whose press started on a UI element. Such a button counts as not held until it
+/// is released, so clicking an inventory item never also swings the weapon (held actions such as
+/// `melee_attack` read `InputActions::is_held`, which one-shot dispatch alone could not guard).
+#[derive(Resource, Default)]
+struct MouseButtonsCapturedByUi(Vec<MouseButton>);
+
+/// Starts a capture for every mouse button pressed this frame over UI; ends it on release.
+fn capture_mouse_presses_on_ui(world: &mut World) {
+    let over_ui = mouse_is_over_ui(world);
+    let mouse = world.resource::<ButtonInput<MouseButton>>();
+    let newly_captured: Vec<MouseButton> = if over_ui {
+        mouse.get_just_pressed().copied().collect()
+    } else {
+        Vec::new()
+    };
+    let still_down: Vec<MouseButton> = mouse.get_pressed().copied().collect();
+    let mut captured = world.resource_mut::<MouseButtonsCapturedByUi>();
+    captured.0.retain(|button| still_down.contains(button));
+    for button in newly_captured {
+        if !captured.0.contains(&button) {
+            captured.0.push(button);
+        }
+    }
+}
+
 /// Recomputes `InputActions::is_held` from the keys that are down. Read `pressed`, never
 /// `just_pressed`: a fixed tick can run twice or not at all in one frame.
 /// While a text field has the keyboard focus nothing is held: typing `w` must not walk.
+/// A mouse button pressed on UI is not held until released (`MouseButtonsCapturedByUi`).
 fn update_held_actions(
     mut actions: ResMut<InputActions>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     fields: Option<Res<UiTextFields>>,
+    captured: Res<MouseButtonsCapturedByUi>,
 ) {
     let typing = fields.is_some_and(|fields| fields.is_typing());
-    actions.update_held(|key| !typing && is_key_down(&keys, &mouse, key));
+    actions.update_held(|key| {
+        if typing {
+            return false;
+        }
+        if let BevyInput::Mouse(button) = to_bevy_input(key)
+            && captured.0.contains(&button)
+        {
+            return false;
+        }
+        is_key_down(&keys, &mouse, key)
+    });
 }
 
 /// Runs the command of every action whose bound key went down this frame, once per action, in

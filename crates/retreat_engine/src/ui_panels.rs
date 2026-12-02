@@ -35,6 +35,7 @@ use crate::command_dispatch::dispatch_command_line;
 use crate::ui_text_fields::{PanelTextField, UiTextFieldsPlugin, spawn_text_field, widget_text};
 use bevy::ecs::system::SystemParam;
 use bevy::text::EditableText;
+use retreat_engine_api::AppInputExt;
 
 const BUTTON_COLOR: Color = Color::srgb(0.16, 0.17, 0.20);
 const BUTTON_HOVERED_COLOR: Color = Color::srgb(0.25, 0.27, 0.32);
@@ -64,6 +65,17 @@ impl Plugin for UiPanelsPlugin {
             )
             .register_command("ui.press", "ui.press <panel> <entry>", press_command)
             .register_command("ui.list", "ui.list", list_command)
+            .register_command("ui.toggle_debug", "ui.toggle_debug", toggle_debug_command)
+            .register_command(
+                "assert.ui_debug",
+                "assert.ui_debug <shown|hidden>",
+                assert_debug_command,
+            )
+            .register_action(retreat_engine_api::InputAction {
+                id: "ui_toggle_debug",
+                command_line: "ui.toggle_debug",
+                default_keys: &[retreat_engine_api::InputKey::F1],
+            })
             .register_command(
                 "assert.ui_panel_state",
                 "assert.ui_panel_state <panel> <shown|hidden>",
@@ -457,6 +469,36 @@ fn assert_panel_command(world: &mut World, args: &CommandArgs) -> CommandResult 
     } else {
         Err(args.failure(format!(
             "panel `{panel}` is {}",
+            if shown { "shown" } else { "hidden" }
+        )))
+    }
+}
+
+/// `ui.toggle_debug` (key F1): shows or hides every debug panel (id ending in `_test`). Hidden at
+/// the start of every run.
+fn toggle_debug_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(0)?;
+    let mut panels = world.resource_mut::<UiPanels>();
+    let shown = !panels.debug_shown();
+    panels.set_debug_shown(shown);
+    Ok(CommandOutcome::Continue)
+}
+
+/// `assert.ui_debug <shown|hidden>`: whether debug panels are drawn.
+fn assert_debug_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(1)?;
+    let word: String = args.parse(0, "shown|hidden")?;
+    let expected = match word.as_str() {
+        "shown" => true,
+        "hidden" => false,
+        other => return Err(args.failure(format!("expected `shown` or `hidden`, got `{other}`"))),
+    };
+    let shown = world.resource::<UiPanels>().debug_shown();
+    if shown == expected {
+        Ok(CommandOutcome::Continue)
+    } else {
+        Err(args.failure(format!(
+            "debug panels are {}, expected {word}",
             if shown { "shown" } else { "hidden" }
         )))
     }

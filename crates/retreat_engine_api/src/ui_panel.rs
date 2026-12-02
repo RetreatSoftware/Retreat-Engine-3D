@@ -300,7 +300,14 @@ struct PanelState {
 #[derive(Resource, Default, Debug)]
 pub struct UiPanels {
     panels: BTreeMap<&'static str, PanelState>,
+    /// Whether debug panels are drawn (F1, `ui.toggle_debug`). Off by default.
+    debug_shown: bool,
 }
+
+/// Panels whose id ends with this suffix are debug panels (test buttons): they are drawn only
+/// while [`UiPanels::debug_shown`] is on, however their own `visible` flag is set. Decided
+/// 2026-12-01: debug UI is hidden by default and F1 toggles it.
+pub const DEBUG_PANEL_SUFFIX: &str = "_test";
 
 impl UiPanels {
     /// Adds a panel.
@@ -394,7 +401,7 @@ impl UiPanels {
         let mut below_right = 0.0;
         let mut layouts = Vec::new();
         for id in self.ids() {
-            let Some(panel) = self.panel(id).filter(|_| self.is_visible(id)) else {
+            let Some(panel) = self.panel(id).filter(|_| self.is_drawn(id)) else {
                 continue;
             };
             let mut layout = compute_panel_layout(
@@ -420,6 +427,21 @@ impl UiPanels {
             layouts.push((id, layout));
         }
         layouts
+    }
+
+    /// Whether debug panels (ids ending in [`DEBUG_PANEL_SUFFIX`]) are drawn.
+    pub fn debug_shown(&self) -> bool {
+        self.debug_shown
+    }
+
+    /// Shows or hides every debug panel at once.
+    pub fn set_debug_shown(&mut self, shown: bool) {
+        self.debug_shown = shown;
+    }
+
+    /// Whether the panel is drawn: visible, and a debug panel only while debug is shown.
+    pub fn is_drawn(&self, id: &str) -> bool {
+        self.is_visible(id) && (self.debug_shown || !id.ends_with(DEBUG_PANEL_SUFFIX))
     }
 
     /// All panel ids, sorted.
@@ -1030,6 +1052,25 @@ mod stacking_tests {
             entries: ONE,
             visible: true,
         }
+    }
+
+    #[test]
+    fn debug_panels_are_hidden_until_debug_is_shown_and_leave_no_gap() {
+        let mut panels = UiPanels::default();
+        panels.register(panel("a_test", PanelAnchor::TopLeft));
+        panels.register(panel("b_real", PanelAnchor::TopLeft));
+        let viewport = Vec2::new(1280.0, 720.0);
+        let first_top = |panels: &UiPanels| {
+            let layouts = panels.layouts(viewport);
+            (layouts.len(), layouts[0].0, layouts[0].1.bounds.top)
+        };
+        let (count, id, top) = first_top(&panels);
+        assert_eq!((count, id), (1, "b_real"));
+        panels.set_debug_shown(true);
+        let (count, id, _) = first_top(&panels);
+        assert_eq!((count, id), (2, "a_test"));
+        panels.set_debug_shown(false);
+        assert_eq!(first_top(&panels).2, top);
     }
 
     #[test]

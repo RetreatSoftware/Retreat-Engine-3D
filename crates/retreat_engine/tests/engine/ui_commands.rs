@@ -284,3 +284,16 @@ fn hide_all_hides_every_ui_root_until_turned_off() {
     let bad = failure_of("ui.hide_all maybe\nquit\n");
     assert!(bad.contains("expected `on` or `off`"), "{bad}");
 }
+
+/// Debug panels (ids ending in `_test`) are hidden at the start and `ui.toggle_debug` (key F1)
+/// shows and hides them.
+#[test]
+fn toggle_debug_shows_and_hides_debug_panels() {
+    let (app, failure) = run_script(
+        "assert.ui_debug hidden\nui.toggle_debug\nassert.ui_debug shown\nui.toggle_debug\nassert.ui_debug hidden\nquit\n",
+    );
+    assert_eq!(failure, None);
+    assert!(!app.world().resource::<UiPanels>().debug_shown());
+    let bad = failure_of("assert.ui_debug shown\nquit\n");
+    assert!(bad.contains("debug panels are hidden"), "{bad}");
+}
