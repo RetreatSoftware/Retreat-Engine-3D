@@ -184,6 +184,45 @@ quit
 }
 
 #[test]
+fn a_mouse_button_pressed_over_ui_is_not_held_but_is_held_elsewhere() {
+    use bevy::picking::hover::HoverMap;
+    use bevy::picking::pointer::PointerId;
+    let script = "input.bind hit MouseLeft
+input.key_down MouseLeft
+wait 2
+assert.input_not_held hit
+quit
+";
+    // Over a UI button: the held action must not see the click (an inventory click never swings).
+    let mut app = test_app(script);
+    let button = app.world_mut().spawn(retreat_engine::UiClickTarget).id();
+    let mut hover = HoverMap::default();
+    hover.entry(PointerId::Mouse).or_default().insert(
+        button,
+        bevy::picking::backend::HitData::new(button, 0.0, None, None),
+    );
+    app.insert_resource(hover);
+    for _ in 0..MAX_UPDATES {
+        app.update();
+        if app.should_exit().is_some() {
+            break;
+        }
+    }
+    assert_eq!(app.world().resource::<CommandScript>().failure(), None);
+
+    // Not over UI: the same press is held.
+    let (_, failure) = run_script(
+        "input.bind hit MouseLeft
+input.key_down MouseLeft
+wait 2
+assert.input_held hit
+quit
+",
+    );
+    assert_eq!(failure, None);
+}
+
+#[test]
 fn errors_name_the_command_the_bad_value_and_the_valid_choices() {
     let (_, failure) = run_script("input.key_down Spcae\nquit\n");
     let failure = failure.expect("an unknown key must fail");
