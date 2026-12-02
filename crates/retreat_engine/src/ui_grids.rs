@@ -92,6 +92,11 @@ impl Plugin for UiGridsPlugin {
             )
             .register_command("ui.drag_cancel", "ui.drag_cancel", drag_cancel_command)
             .register_command(
+                "ui.quick_move",
+                "ui.quick_move <grid> <item>",
+                quick_move_command,
+            )
+            .register_command(
                 "ui.hover_item",
                 "ui.hover_item <grid> <item>",
                 hover_command,
@@ -910,9 +915,20 @@ fn handle_pointer(
             ..
         }) = &hit
     {
-        grids
-            .start_drag(grid, item, *grab)
-            .expect("the item under the pointer is shown");
+        let shift_held = keys.as_ref().is_some_and(|keys| {
+            keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight)
+        });
+        if shift_held && !typing {
+            // Shift-click moves the item to another window without a drag. With no room or no
+            // other window nothing happens (the same as a drop that cannot land).
+            if let Ok(line) = grids.quick_move_line(grid, item) {
+                pending.0.push(line);
+            }
+        } else {
+            grids
+                .start_drag(grid, item, *grab)
+                .expect("the item under the pointer is shown");
+        }
     }
     let moved = *last_cursor != Some(cursor);
     *last_cursor = Some(cursor);
@@ -1093,6 +1109,21 @@ fn drag_drop_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     world.resource_scope(|world, mut grids: Mut<UiGrids>| {
         drop_dragged(&mut grids, &mut world.resource_mut::<PendingGridDrops>());
     });
+    Ok(CommandOutcome::Continue)
+}
+
+/// `ui.quick_move <grid> <item>`: what a shift-click does: queues the item's move to the first
+/// free place of another cell window (its drop command runs on the next `Update`). Fails with the
+/// reason when there is no other window or no room.
+fn quick_move_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(2)?;
+    let grid: String = args.parse(0, "grid")?;
+    let item: String = args.parse(1, "item")?;
+    let line = world
+        .resource::<UiGrids>()
+        .quick_move_line(&grid, &item)
+        .map_err(|problem| args.failure(problem))?;
+    world.resource_mut::<PendingGridDrops>().0.push(line);
     Ok(CommandOutcome::Continue)
 }
 

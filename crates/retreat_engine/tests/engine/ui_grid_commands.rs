@@ -175,3 +175,53 @@ fn drag_first_takes_the_top_left_item_and_says_when_a_window_is_empty() {
     let failure = failure.expect("no such window");
     assert!(failure.contains("chest"), "{failure}");
 }
+
+#[test]
+fn quick_move_runs_the_other_windows_drop_command_at_its_first_free_place() {
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let sink = received.clone();
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins(RetreatCommandsPlugin {
+            seed: 0,
+            command_script: Some(CommandScript::from_text(
+                "test.cmds",
+                "ui.quick_move bag sword
+wait 2
+quit
+",
+            )),
+        })
+        .add_plugins((UiPanelsPlugin, UiGridsPlugin))
+        .register_command("test.put", "test.put <args...>", move |_world, args| {
+            sink.lock().unwrap().push(args.rest(0).join(" "));
+            Ok(CommandOutcome::Continue)
+        });
+    app.finish();
+    app.cleanup();
+    let mut other = bag();
+    other.items.clear();
+    other.drop_command = "test.put other".to_string();
+    other.visible_rows = 0;
+    other.rows = 3;
+    other.order = 1;
+    let mut grids = app.world_mut().resource_mut::<UiGrids>();
+    grids.set_view("bag", bag());
+    grids.set_view("other", other);
+    for _ in 0..MAX_UPDATES {
+        app.update();
+        if app.should_exit().is_some() {
+            break;
+        }
+    }
+    let failure = app
+        .world()
+        .resource::<CommandScript>()
+        .failure()
+        .map(String::from);
+    assert_eq!(failure, None);
+    assert_eq!(
+        *received.lock().unwrap(),
+        vec!["other sword 0 0 0".to_string()]
+    );
+}

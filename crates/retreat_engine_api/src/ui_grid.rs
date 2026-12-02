@@ -269,6 +269,32 @@ pub fn fits_at(view: &UiGridView, item: &str, size: UVec2, x: u32, y: u32) -> bo
     }
 }
 
+/// The first free place for an item of `size` in a [`UiGridShape::Cells`] window, scanning rows
+/// top to bottom, columns left to right, upright first and then turned (only when the item is not
+/// square). Returns `(x, y, rotated)`. `None` for a slot window or when nothing fits.
+pub fn first_free_spot(view: &UiGridView, size: UVec2) -> Option<(u32, u32, bool)> {
+    if !matches!(view.shape, UiGridShape::Cells) {
+        return None;
+    }
+    let turns: &[bool] = if size.x == size.y {
+        &[false]
+    } else {
+        &[false, true]
+    };
+    for &rotated in turns {
+        let drawn = drawn_size(size, rotated);
+        for y in 0..view.rows {
+            for x in 0..view.columns {
+                // An empty id matches no item, so every item blocks.
+                if fits_at(view, "", drawn, x, y) {
+                    return Some((x, y, rotated));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Where a window and its parts are on screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridWindowRect {
@@ -736,6 +762,39 @@ impl UiGrids {
         self.hovered = hovered;
     }
 
+    /// Shift-click: the drop command line that moves `item` of window `grid` to the first free
+    /// place of another cell window (windows in `order`, then id). Errors name the reason: the
+    /// item or window is unknown, the source is a slot window, there is no other cell window, or
+    /// none has room.
+    pub fn quick_move_line(&self, grid: &str, item: &str) -> Result<String, String> {
+        let source = self.views.get(grid).ok_or_else(|| self.unknown(grid))?;
+        let found = source
+            .item(item)
+            .ok_or_else(|| format!("window `{grid}` shows no item `{item}`"))?;
+        if !matches!(source.shape, UiGridShape::Cells) {
+            return Err(format!(
+                "window `{grid}` is a slot window; quick move works between cell windows"
+            ));
+        }
+        let mut others: Vec<(&String, &UiGridView)> = self
+            .views
+            .iter()
+            .filter(|(id, view)| id.as_str() != grid && matches!(view.shape, UiGridShape::Cells))
+            .collect();
+        others.sort_by(|a, b| (a.1.order, a.0).cmp(&(b.1.order, b.0)));
+        if others.is_empty() {
+            return Err(format!(
+                "no other cell window is shown to move `{item}` from `{grid}` into"
+            ));
+        }
+        for (_, view) in others {
+            if let Some((x, y, rotated)) = first_free_spot(view, found.size) {
+                return Ok(drop_command_line(view, item, x, y, rotated));
+            }
+        }
+        Err(format!("no other cell window has room for `{item}`"))
+    }
+
     /// The error for a window that is not shown, naming those that are.
     pub fn unknown(&self, grid: &str) -> String {
         let shown: Vec<&str> = self.views.keys().map(String::as_str).collect();
@@ -917,6 +976,62 @@ mod tests {
         let squeezed = compute_grid_layout(&[("bag", &tall)], viewport, 300.0);
         assert!(squeezed.cell < GRID_CELL);
         assert!(squeezed.windows[0].rect.top >= 300.0);
+    }
+
+    #[test]
+    fn the_first_free_spot_scans_rows_then_turns_the_item() {
+        let view = bag(vec![item("a", 0, 0, 1, 4), item("b", 1, 0, 5, 3)]);
+        assert_eq!(
+            first_free_spot(&view, UVec2::new(1, 1)),
+            Some((1, 3, false))
+        );
+        // Only the 5 cells of the free bottom row are left: a 1 x 5 item turns to fit them.
+        assert_eq!(first_free_spot(&view, UVec2::new(1, 5)), Some((1, 3, true)));
+        assert_eq!(
+            first_free_spot(&view, UVec2::new(5, 1)),
+            Some((1, 3, false))
+        );
+        let full = bag(vec![item("a", 0, 0, 6, 4)]);
+        assert_eq!(first_free_spot(&full, UVec2::new(1, 1)), None);
+        assert_eq!(first_free_spot(&slots(), UVec2::new(1, 1)), None);
+        let tall = bag(vec![item("a", 0, 0, 6, 3)]);
+        // 4 wide x 1 tall fits upright in the free row.
+        assert_eq!(
+            first_free_spot(&tall, UVec2::new(4, 1)),
+            Some((0, 3, false))
+        );
+    }
+
+    #[test]
+    fn quick_move_targets_the_other_cell_window_only() {
+        let mut grids = UiGrids::default();
+        grids.set_view("bag_a", bag(vec![item("sword", 0, 0, 1, 3)]));
+        assert!(
+            grids
+                .quick_move_line("bag_a", "sword")
+                .unwrap_err()
+                .contains("no other cell window")
+        );
+        let mut other = bag(vec![item("gem", 0, 0, 1, 1)]);
+        other.drop_command = "bag.put_b".to_string();
+        grids.set_view("bag_b", other);
+        assert_eq!(
+            grids.quick_move_line("bag_a", "sword").unwrap(),
+            "bag.put_b sword 1 0 0"
+        );
+        grids.set_view("equipment", slots());
+        assert!(
+            grids
+                .quick_move_line("equipment", "helm")
+                .unwrap_err()
+                .contains("slot window")
+        );
+        assert!(
+            grids
+                .quick_move_line("bag_a", "nope")
+                .unwrap_err()
+                .contains("no item")
+        );
     }
 
     #[test]
