@@ -138,6 +138,12 @@ pub use visuals::{VISUAL_NAME_SUFFIX, VisualsPlugin};
 #[derive(Resource, Default)]
 pub struct NothingDrawn;
 
+/// Present when the app was launched with `--lean-scene` / `?lean_scene=1` (`LaunchOptions::lean_scene`):
+/// the game may leave out decorative art so a slow client (a software-rendered browser in a check)
+/// runs at a usable frame rate. The engine only inserts it; what to skip is the game's decision.
+#[derive(Resource, Default)]
+pub struct LeanScene;
+
 pub struct RetreatEnginePlugin {
     /// Title of the native window (ignored in the browser, where the page title is used).
     pub window_title: String,
@@ -149,6 +155,8 @@ pub struct RetreatEnginePlugin {
     pub software_renderer: bool,
     /// `--real-time`: scripts run in real time (see `RealTimeScript`).
     pub real_time: bool,
+    /// `--lean-scene`: insert the `LeanScene` marker for the game.
+    pub lean_scene: bool,
     /// Mute the sound device (`LaunchOptions::sound_muted`); logical audio state is unchanged.
     pub sound_muted: bool,
     /// Where the server records are (`LaunchOptions::record_location`).
@@ -169,6 +177,7 @@ impl RetreatEnginePlugin {
             no_render: false,
             software_renderer: false,
             real_time: false,
+            lean_scene: false,
             sound_muted: false,
             records: RecordLocation::Memory,
             commands: RetreatCommandsPlugin::default(),
@@ -190,6 +199,7 @@ impl RetreatEnginePlugin {
             no_render: options.no_render,
             software_renderer: options.software_renderer,
             real_time: options.real_time,
+            lean_scene: options.lean_scene,
             sound_muted: options.sound_muted(),
             records: options.record_location(platform::HAS_FILE_SYSTEM),
             commands: RetreatCommandsPlugin {
@@ -349,6 +359,9 @@ impl Plugin for RetreatEnginePlugin {
         ));
         if self.no_render {
             app.init_resource::<NothingDrawn>();
+        }
+        if self.lean_scene {
+            app.init_resource::<LeanScene>();
         }
         // Scans the render world for failed pipelines, so it needs one.
         if !self.no_render {

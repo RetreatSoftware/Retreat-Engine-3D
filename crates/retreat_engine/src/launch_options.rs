@@ -14,7 +14,7 @@ pub const DEFAULT_SEED: u64 = 0;
 /// waits at most half a tick for its frame.
 const HEADLESS_FRAMES_PER_SECOND: f64 = 128.0;
 
-const LAUNCH_USAGE: &str = "usage: <app> [--commands <script.cmds>] [--seed <whole number>] [--headless [--no-render]] [--software-renderer] [--real-time] [--sound] [--records-dir <folder>] [--server <port> [--serve-web <web build directory> [--web-port <port>] [--lan-address <ip>]] | --connect <https://host:port> [--cert-hash <64 hex digits>] [--bots <count> [--bot-first <number>]]]";
+const LAUNCH_USAGE: &str = "usage: <app> [--commands <script.cmds>] [--seed <whole number>] [--headless [--no-render]] [--software-renderer] [--real-time] [--lean-scene] [--sound] [--records-dir <folder>] [--server <port> [--serve-web <web build directory> [--web-port <port>] [--lan-address <ip>]] | --connect <https://host:port> [--cert-hash <64 hex digits>] [--bots <count> [--bot-first <number>]]]";
 
 /// Whether and how the app takes part in a network game.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -109,6 +109,10 @@ pub struct LaunchOptions {
     /// `--real-time`: a command script runs one line per fixed tick of *real* time instead of as fast
     /// as frames come (needed when other machines must keep up, as in network checks).
     pub real_time: bool,
+    /// `--lean-scene` / `?lean_scene=1`: the game may leave out decorative art (the engine inserts the
+    /// marker resource `LeanScene`; a game's startup reads it). For slow clients such as a
+    /// software-rendered browser in a check, where drawing a whole city costs frames of seconds.
+    pub lean_scene: bool,
     /// `--sound` / `?sound=1`: play real sound even when a script is loaded or `--headless` is set.
     pub sound: bool,
     /// `--server`, `--connect`, `--cert-hash`.
@@ -130,6 +134,7 @@ impl Default for LaunchOptions {
             no_render: false,
             software_renderer: false,
             real_time: false,
+            lean_scene: false,
             sound: false,
             net: NetLaunch::Off,
             web: None,
@@ -204,6 +209,7 @@ impl LaunchOptions {
                 "--no-render" => options.no_render = true,
                 "--software-renderer" => options.software_renderer = true,
                 "--real-time" => options.real_time = true,
+                "--lean-scene" => options.lean_scene = true,
                 "--sound" => options.sound = true,
                 "--records-dir" => {
                     let value = next_value(&mut args, "--records-dir")?;
@@ -341,7 +347,7 @@ impl LaunchOptions {
 }
 
 /// Shown after every URL launch-option error (browser builds).
-const URL_USAGE: &str = "usage: page URL `?commands=<path to .cmds>&seed=<whole number>&real_time=1&sound=1&connect=<https://host:port>&cert_hash=<64 hex digits>` (all optional)";
+const URL_USAGE: &str = "usage: page URL `?commands=<path to .cmds>&seed=<whole number>&real_time=1&lean_scene=1&sound=1&connect=<https://host:port>&cert_hash=<64 hex digits>` (all optional)";
 
 impl LaunchOptions {
     /// Reads the browser page's URL query, already split into decoded `(key, value)` pairs
@@ -356,6 +362,7 @@ impl LaunchOptions {
             match key.as_str() {
                 "commands" => options.commands_file = Some(PathBuf::from(value)),
                 "real_time" => options.real_time = matches!(value.as_str(), "1" | "true"),
+                "lean_scene" => options.lean_scene = matches!(value.as_str(), "1" | "true"),
                 "sound" => options.sound = matches!(value.as_str(), "1" | "true"),
                 "connect" => {
                     options.net = NetLaunch::Client {
@@ -532,6 +539,15 @@ mod tests {
         );
         assert!(!parse(&["--headless", "--sound"]).unwrap().sound_muted());
         assert!(parse(&["--sound"]).unwrap().sound);
+    }
+
+    #[test]
+    fn the_lean_scene_option_comes_from_the_flag_or_the_url() {
+        assert!(!LaunchOptions::default().lean_scene);
+        let flag = LaunchOptions::parse(["--lean-scene".to_string()]).unwrap();
+        assert!(flag.lean_scene);
+        assert!(url(&[("lean_scene", "1")]).unwrap().lean_scene);
+        assert!(!url(&[("lean_scene", "0")]).unwrap().lean_scene);
     }
 
     #[test]

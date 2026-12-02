@@ -97,17 +97,23 @@ const MIME_TYPES = {
 
 function usage(message) {
   console.error(`run_in_browser: ${message}`);
-  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>]");
+  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>]");
   process.exit(2);
 }
 
 function parseArguments(argv) {
-  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", clickForPointerLock: false, typeIntoField: null, url: null };
+  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, typeIntoField: null, url: null };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--seed") options.seed = argv[++index] ?? usage("--seed needs a value");
     else if (argument === "--timeout") options.timeoutSeconds = Number(argv[++index]);
     else if (argument === "--query") options.query = argv[++index] ?? usage("--query needs a value");
+    else if (argument === "--size") {
+      // The window (and so the canvas) size: fewer pixels cost a software renderer fewer seconds a frame.
+      const match = /^(\d{3,4})x(\d{3,4})$/.exec(argv[++index] ?? "");
+      if (!match) usage("--size needs <width>x<height>, e.g. 960x540");
+      options.size = `${match[1]},${match[2]}`;
+    }
     else if (argument === "--click-for-pointer-lock") options.clickForPointerLock = true;
     else if (argument === "--type-into-field") options.typeIntoField = argv[++index] ?? usage("--type-into-field needs a value");
     else if (argument === "--url") options.url = argv[++index] ?? usage("--url needs a value");
@@ -152,7 +158,7 @@ function findBrowser() {
 }
 
 /** Starts the browser and resolves with its DevTools WebSocket URL. */
-function launchBrowser(binary) {
+function launchBrowser(binary, windowSize) {
   removeStaleBrowserProfiles();
   const profile = createBrowserProfile();
   browserProfile = profile;
@@ -162,7 +168,7 @@ function launchBrowser(binary) {
     `--user-data-dir=${profile}`,
     "--use-angle=swiftshader",
     "--enable-unsafe-swiftshader",
-    "--window-size=1280,720",
+    `--window-size=${windowSize}`,
     "--no-first-run",
     "--no-default-browser-check",
     "about:blank",
@@ -255,7 +261,7 @@ async function main() {
   const server = options.url ? null : await startStaticServer();
   const origin = options.url ? options.url.replace(/\/+$/, "") : `http://127.0.0.1:${server.address().port}`;
   browserSlot = await acquireBrowserSlot({ script: options.script, timeoutMs: options.timeoutSeconds * 1000 });
-  const { browser, devtoolsUrl } = await launchBrowser(findBrowser());
+  const { browser, devtoolsUrl } = await launchBrowser(findBrowser(), options.size);
   const devtools = await connectDevtools(devtoolsUrl);
 
   const pageUrl = `${origin}/?commands=${encodeURIComponent(options.script)}&seed=${options.seed}${options.query ? `&${options.query}` : ""}`;
