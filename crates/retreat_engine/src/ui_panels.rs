@@ -28,8 +28,8 @@ use bevy::ui::Pressed;
 use bevy::ui_widgets::{Activate, Button};
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandOutcome, CommandRegistry, CommandResult, InputActions,
-    KeyCapture, PanelAnchor, PanelRect, UiButtonEntry, UiPanels, UiTextFields, expand_key_labels,
-    key_label_actions,
+    KeyCapture, PANEL_GAP, PanelAnchor, PanelRect, UiButtonEntry, UiPanels, UiTextFields,
+    expand_key_labels, key_label_actions,
 };
 
 use crate::command_dispatch::dispatch_command_line;
@@ -41,6 +41,7 @@ use retreat_engine_api::AppInputExt;
 const BUTTON_COLOR: Color = Color::srgb(0.16, 0.17, 0.20);
 const BUTTON_HOVERED_COLOR: Color = Color::srgb(0.25, 0.27, 0.32);
 const BUTTON_PRESSED_COLOR: Color = Color::srgb(0.35, 0.45, 0.65);
+const BACKDROP_COLOR: Color = Color::srgb(0.07, 0.08, 0.10);
 const BUTTON_TEXT_SIZE: f32 = 16.0;
 const TITLE_TEXT_SIZE: f32 = 20.0;
 
@@ -270,6 +271,21 @@ fn rebuild_panels_when_needed(
                 Pickable::IGNORE,
             ))
             .with_children(|root| {
+                // Behind a centered menu, so the game's HUD does not show between its buttons.
+                if panel.anchor == PanelAnchor::Center {
+                    let bounds = layout.bounds;
+                    let backdrop = PanelRect {
+                        left: bounds.left - PANEL_GAP,
+                        top: bounds.top - PANEL_GAP,
+                        width: bounds.width + 2.0 * PANEL_GAP,
+                        height: bounds.height + 2.0 * PANEL_GAP,
+                    };
+                    root.spawn((
+                        node_at(backdrop),
+                        BackgroundColor(BACKDROP_COLOR),
+                        Pickable::IGNORE,
+                    ));
+                }
                 if let (Some(title), Some(rect)) = (panel.title, layout.title) {
                     root.spawn((node_at(rect), Pickable::IGNORE)).with_child((
                         Text::new(keys.expand(title)),
