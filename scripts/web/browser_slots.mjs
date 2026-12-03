@@ -1,6 +1,6 @@
 // At most MAX_BROWSERS browsers (Chrome, Chromium, Edge; headless or not) started by Retreat scripts
-// at once on this PC (decided by the user 2026-11-29: six headless Chrome instances with the
-// software renderer froze the PC). Every script that starts a browser takes a slot first:
+// at once on this PC (the user's rule, 2026-12-03: 5; it was 2 since six headless
+// Chrome instances with the software renderer froze the PC). Every script that starts a browser takes a slot first:
 // `run_in_browser.mjs` itself, and `with_browser_slot.mjs` around any other command that starts
 // one (the wasm-bindgen test runner).
 //
@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /** Browsers Retreat scripts may have open at once on this PC (the user's rule). */
-export const MAX_BROWSERS = 2;
+export const MAX_BROWSERS = 5;
 /** How often a waiting script looks for a free slot. */
 const POLL_MS = 500;
 /** How often a waiting script repeats who holds the slots. */

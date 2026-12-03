@@ -13,8 +13,8 @@ import { MAX_BROWSERS, acquireBrowserSlot, tryTakeSlot } from "./browser_slots.m
 const folder = () => mkdtempSync(join(tmpdir(), "retreat-slots-test-"));
 const holder = (runner, browser = null) => ({ runner, browser, script: `script-${runner}`, since: "now" });
 
-test("the user's limit is two browsers", () => {
-  assert.equal(MAX_BROWSERS, 2);
+test("the user's limit is five browsers", () => {
+  assert.equal(MAX_BROWSERS, 5);
 });
 
 test("two slots are taken, a third script finds none until one is freed", async () => {
@@ -66,7 +66,7 @@ test("the browser's process is recorded in the slot", async () => {
   slot.release();
 });
 
-test("six scripts started at once never hold more than two slots", async () => {
+test("more scripts than slots, started at once, never hold more than MAX_BROWSERS", async () => {
   const dir = folder();
   const module = new URL("./browser_slots.mjs", import.meta.url).href;
   // Each child takes a slot, holds it 300 ms, and prints when it held it.
@@ -81,7 +81,7 @@ test("six scripts started at once never hold more than two slots", async () => {
   `;
   const { spawn } = await import("node:child_process");
   const runs = await Promise.all(
-    Array.from({ length: 6 }, () =>
+    Array.from({ length: MAX_BROWSERS + 4 }, () =>
       new Promise((resolveRun, rejectRun) => {
         const node = spawn(process.execPath, ["--input-type=module", "-e", child]);
         let output = "";
@@ -92,6 +92,6 @@ test("six scripts started at once never hold more than two slots", async () => {
     ),
   );
   const most = Math.max(...runs.map((run) => runs.filter((other) => other.from < run.to && run.from < other.to).length));
-  assert.ok(most <= 2, `${most} scripts held a slot at the same time`);
-  assert.equal(runs.length, 6, "every script got a slot in the end");
+  assert.ok(most <= MAX_BROWSERS, `${most} scripts held a slot at the same time`);
+  assert.equal(runs.length, MAX_BROWSERS + 4, "every script got a slot in the end");
 });

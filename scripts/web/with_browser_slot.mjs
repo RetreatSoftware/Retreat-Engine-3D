@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs a command that starts a browser (the wasm-bindgen test runner through chromedriver) while
-// holding one slot of the PC's browser limit (`browser_slots.mjs`: at most two browsers at once),
+// holding one slot of the PC's browser limit (`browser_slots.mjs`: at most five browsers at once),
 // and frees it when the command ends. Exits with the command's code.
 //
 //   node scripts/web/with_browser_slot.mjs <label> -- <command> [arguments...]

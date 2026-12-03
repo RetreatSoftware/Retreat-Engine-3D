@@ -28,8 +28,8 @@
 // 4. Saves every snapshot the script took to target/snapshots/web/<name>.png and prints the
 //    page's errors and `state.hash` lines.
 //
-// At most two browsers run at once on the PC (the user's rule): the run takes a slot of
-// `browser_slots.mjs` before starting its browser, waits (saying who holds the slots) while both are
+// At most five browsers run at once on the PC (the user's rule): the run takes a slot of
+// `browser_slots.mjs` before starting its browser, waits (saying who holds the slots) while all are
 // taken, and ends its browser and frees the slot on every way out. A script that starts this
 // runner must end the runner's whole process tree (on Windows, killing the runner alone leaves its
 // browser running).
