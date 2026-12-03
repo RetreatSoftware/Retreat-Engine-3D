@@ -294,6 +294,8 @@ struct PanelState {
     panel: UiPanel,
     visible: bool,
     hidden_entries: BTreeSet<&'static str>,
+    /// Another window is on top ([`UiPanels::set_covered`]): not drawn, though still visible.
+    covered: bool,
     /// Added with [`UiPanels::add_text_fields`]; shown before the buttons.
     text_fields: &'static [UiTextField],
 }
@@ -352,6 +354,7 @@ impl UiPanels {
                 visible: panel.visible,
                 hidden_entries: BTreeSet::new(),
                 text_fields: &[],
+                covered: false,
             },
         );
     }
@@ -448,9 +451,56 @@ impl UiPanels {
         self.debug_shown = shown;
     }
 
-    /// Whether the panel is drawn: visible, and a debug panel only while debug is shown.
+    /// Whether the panel is drawn: visible, not covered, and a debug panel only while debug is
+    /// shown.
     pub fn is_drawn(&self, id: &str) -> bool {
-        self.is_visible(id) && (self.debug_shown || !id.ends_with(DEBUG_PANEL_SUFFIX))
+        self.is_visible(id)
+            && !self.panels.get(id).is_some_and(|state| state.covered)
+            && (self.debug_shown || !id.ends_with(DEBUG_PANEL_SUFFIX))
+    }
+
+    /// Covers or uncovers a panel: while another window is on top (a settings window over a pause
+    /// menu) the panel is not drawn, but its owner still sees it as visible.
+    pub fn set_covered(&mut self, id: &str, covered: bool) -> Result<(), String> {
+        self.state_mut(id)?.covered = covered;
+        Ok(())
+    }
+
+    /// Adds a button to a panel another plugin registered, before the entry `before` (at the end
+    /// if `None`). For use from `Plugin::finish`, when every panel exists.
+    pub fn insert_entry(
+        &mut self,
+        id: &str,
+        before: Option<&str>,
+        entry: UiButtonEntry,
+    ) -> Result<(), String> {
+        if self.entry(id, entry.id).is_ok() {
+            return Err(format!("panel `{id}` already has an entry `{}`", entry.id));
+        }
+        let before = before.map(|name| self.entry_id(id, name)).transpose()?;
+        let state = self.state_mut(id)?;
+        let mut entries = state.panel.entries.to_vec();
+        let at = before
+            .and_then(|name| entries.iter().position(|other| other.id == name))
+            .unwrap_or(entries.len());
+        entries.insert(at, entry);
+        // Entry lists are `&'static`; a panel grows a handful of times, once at startup.
+        state.panel.entries = Box::leak(entries.into_boxed_slice());
+        Ok(())
+    }
+
+    /// Every title and button label of every panel (the engine checks their `{key:..}` names).
+    pub fn labels(&self) -> Vec<&'static str> {
+        self.panels
+            .values()
+            .flat_map(|state| {
+                state
+                    .panel
+                    .title
+                    .into_iter()
+                    .chain(state.panel.entries.iter().map(|entry| entry.label))
+            })
+            .collect()
     }
 
     /// All panel ids, sorted.
@@ -998,6 +1048,30 @@ mod tests {
         panels.show_entry("menu", "b").unwrap();
         assert_eq!(panels.visible_entries("menu").len(), 3);
         assert_eq!(panels.entry("menu", "c").unwrap().command_line, "x.c");
+    }
+
+    #[test]
+    fn a_covered_panel_is_visible_but_not_drawn_and_entries_can_be_inserted() {
+        let mut panels = UiPanels::default();
+        panels.register(panel(PanelDirection::Column, PanelAnchor::Center));
+        panels.set_visible("menu", true).unwrap();
+        panels.set_covered("menu", true).unwrap();
+        assert!(panels.is_visible("menu") && !panels.is_drawn("menu"));
+        panels.set_covered("menu", false).unwrap();
+        assert!(panels.is_drawn("menu"));
+        let extra = UiButtonEntry {
+            id: "x",
+            label: "X",
+            command_line: "x.x",
+        };
+        panels.insert_entry("menu", Some("b"), extra).unwrap();
+        let ids: Vec<&str> = panels
+            .visible_entries("menu")
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(ids, ["a", "x", "b", "c"]);
+        assert!(panels.insert_entry("menu", None, extra).is_err());
     }
 
     #[test]

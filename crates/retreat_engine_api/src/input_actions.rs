@@ -154,6 +154,23 @@ impl InputKey {
             })
     }
 
+    /// The name a player reads on a button or prompt (`1`, `Left Mouse`).
+    pub fn display_name(self) -> &'static str {
+        match self {
+            InputKey::ArrowLeft => "Left Arrow",
+            InputKey::ArrowRight => "Right Arrow",
+            InputKey::ArrowUp => "Up Arrow",
+            InputKey::ArrowDown => "Down Arrow",
+            InputKey::ShiftLeft => "Left Shift",
+            InputKey::ControlLeft => "Left Ctrl",
+            InputKey::MouseLeft => "Left Mouse",
+            InputKey::MouseRight => "Right Mouse",
+            InputKey::MouseMiddle => "Middle Mouse",
+            InputKey::Escape => "Esc",
+            other => other.name().trim_start_matches("Digit"),
+        }
+    }
+
     /// The name used in commands and messages.
     pub fn name(self) -> &'static str {
         INPUT_KEY_NAMES
@@ -186,6 +203,7 @@ pub struct InputAction {
 struct ActionEntry {
     command_line: &'static str,
     keys: BTreeSet<InputKey>,
+    default_keys: &'static [InputKey],
     held: bool,
 }
 
@@ -219,6 +237,7 @@ impl InputActions {
             ActionEntry {
                 command_line: action.command_line,
                 keys: action.default_keys.iter().copied().collect(),
+                default_keys: action.default_keys,
                 held: false,
             },
         );
@@ -276,6 +295,27 @@ impl InputActions {
         }
     }
 
+    /// Replaces every key of an action (an empty list unbinds it).
+    pub fn set_keys(&mut self, id: &str, keys: &[InputKey]) -> Result<(), String> {
+        self.entry_mut(id)?.keys = keys.iter().copied().collect();
+        Ok(())
+    }
+
+    /// The keys the module declared for an action. Empty for an unknown id.
+    pub fn default_keys(&self, id: &str) -> &'static [InputKey] {
+        self.actions.get(id).map_or(&[], |entry| entry.default_keys)
+    }
+
+    /// The keys of an action as a player reads them: `W / Up Arrow`, or `unbound`.
+    pub fn key_label(&self, id: &str) -> String {
+        let names: Vec<&str> = self.keys(id).iter().map(|key| key.display_name()).collect();
+        if names.is_empty() {
+            "unbound".to_string()
+        } else {
+            names.join(" / ")
+        }
+    }
+
     /// The action ids bound to `key`, sorted: the actions a press of `key` runs.
     pub fn actions_for_key(&self, key: InputKey) -> Vec<&'static str> {
         self.actions
@@ -327,6 +367,83 @@ impl InputActions {
             return Err(format!("no action `{id}`; actions: {}", ids.join(", ")));
         }
         Ok(self.actions.get_mut(id).expect("checked above"))
+    }
+}
+
+/// What a UI label writes to show the keys of an action: `Extract [{key:extraction_use}]`.
+/// The engine fills it in when it draws, so a label never names a key the player has rebound.
+pub const KEY_LABEL_PREFIX: &str = "{key:";
+
+/// What a `{key:<action>}` label shows while [`KeyCapture`] waits for that action's new key.
+pub const KEY_CAPTURE_LABEL: &str = "press a key...";
+
+/// The action ids named by `{key:<action>}` placeholders in `text`.
+pub fn key_label_actions(text: &str) -> Vec<&str> {
+    text.split(KEY_LABEL_PREFIX)
+        .skip(1)
+        .filter_map(|rest| rest.split_once('}').map(|(id, _)| id))
+        .collect()
+}
+
+/// `text` with every `{key:<action>}` replaced by the action's keys. Pure.
+pub fn expand_key_labels(text: &str, actions: &InputActions, capture: &KeyCapture) -> String {
+    let mut expanded = text.to_string();
+    for id in key_label_actions(text) {
+        let shown = if capture.waiting_for() == Some(id) {
+            KEY_CAPTURE_LABEL.to_string()
+        } else {
+            actions.key_label(id)
+        };
+        expanded = expanded.replace(&format!("{KEY_LABEL_PREFIX}{id}}}"), &shown);
+    }
+    expanded
+}
+
+/// "The next key press is a new binding, not input" (a Bevy resource). A module starts it with
+/// [`KeyCapture::start`]; while it waits the engine runs no action and holds none, and the next
+/// key or mouse button that goes down becomes the result ([`KeyCapture::take_result`]). Escape
+/// cancels, so Escape can never be bound this way.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct KeyCapture {
+    waiting: Option<String>,
+    result: Option<(String, InputKey)>,
+}
+
+impl KeyCapture {
+    /// Waits for the new key of `action` (replaces an earlier wait).
+    pub fn start(&mut self, action: &str) {
+        self.waiting = Some(action.to_string());
+        self.result = None;
+    }
+
+    /// Stops waiting; nothing changes.
+    pub fn cancel(&mut self) {
+        self.waiting = None;
+        self.result = None;
+    }
+
+    /// The action waiting for a key.
+    pub fn waiting_for(&self) -> Option<&str> {
+        self.waiting.as_deref()
+    }
+
+    /// Called by the engine with a key that went down while waiting.
+    pub fn press(&mut self, key: InputKey) {
+        if let Some(action) = self.waiting.take()
+            && key != InputKey::Escape
+        {
+            self.result = Some((action, key));
+        }
+    }
+
+    /// Whether a result is waiting to be taken.
+    pub fn has_result(&self) -> bool {
+        self.result.is_some()
+    }
+
+    /// The captured `(action, key)`, once.
+    pub fn take_result(&mut self) -> Option<(String, InputKey)> {
+        self.result.take()
     }
 }
 
@@ -430,6 +547,46 @@ mod tests {
             actions.actions_for_key(InputKey::E),
             vec!["a_first", "b_second"]
         );
+    }
+
+    #[test]
+    fn key_labels_follow_the_bindings_and_the_capture() {
+        let mut actions = InputActions::default();
+        actions.register(jump_action());
+        let mut capture = KeyCapture::default();
+        let line = "Jump [{key:jump}]";
+        assert_eq!(key_label_actions(line), vec!["jump"]);
+        assert_eq!(expand_key_labels(line, &actions, &capture), "Jump [Space]");
+        actions.set_keys("jump", &[InputKey::Digit1]).unwrap();
+        assert_eq!(expand_key_labels(line, &actions, &capture), "Jump [1]");
+        actions.set_keys("jump", &[]).unwrap();
+        assert_eq!(
+            expand_key_labels(line, &actions, &capture),
+            "Jump [unbound]"
+        );
+        assert_eq!(actions.default_keys("jump"), &[InputKey::Space]);
+        capture.start("jump");
+        assert_eq!(
+            expand_key_labels(line, &actions, &capture),
+            "Jump [press a key...]"
+        );
+    }
+
+    #[test]
+    fn a_capture_takes_one_key_and_escape_cancels_it() {
+        let mut capture = KeyCapture::default();
+        capture.start("jump");
+        capture.press(InputKey::K);
+        assert_eq!(capture.waiting_for(), None);
+        assert_eq!(
+            capture.take_result(),
+            Some(("jump".to_string(), InputKey::K))
+        );
+        assert_eq!(capture.take_result(), None);
+        capture.start("jump");
+        capture.press(InputKey::Escape);
+        assert_eq!(capture.waiting_for(), None);
+        assert!(!capture.has_result());
     }
 
     #[test]

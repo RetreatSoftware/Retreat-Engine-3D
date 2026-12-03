@@ -27,8 +27,9 @@ use bevy::prelude::*;
 use bevy::ui::Pressed;
 use bevy::ui_widgets::{Activate, Button};
 use retreat_engine_api::{
-    AppCommandExt, CommandArgs, CommandOutcome, CommandRegistry, CommandResult, PanelRect,
-    UiButtonEntry, UiPanels, UiTextFields,
+    AppCommandExt, CommandArgs, CommandOutcome, CommandRegistry, CommandResult, InputActions,
+    KeyCapture, PanelRect, UiButtonEntry, UiPanels, UiTextFields, expand_key_labels,
+    key_label_actions,
 };
 
 use crate::command_dispatch::dispatch_command_line;
@@ -100,6 +101,7 @@ impl Plugin for UiPanelsPlugin {
 
     /// Runs after every plugin's `build`, so an entry may run a command registered later.
     fn finish(&self, app: &mut App) {
+        check_key_labels(app.world());
         let Some(registry) = app.world().get_resource::<CommandRegistry>() else {
             return;
         };
@@ -113,6 +115,23 @@ impl Plugin for UiPanelsPlugin {
                 "UI panel entry `{entry}` runs command `{command}`, which no plugin registered; \
                  register the command (AppCommandExt::register_command) or fix the entry's \
                  command_line. All such entries: {unknown:?}"
+            );
+        }
+    }
+}
+
+/// Panics when a panel label names `{key:<action>}` for an action nothing registered.
+fn check_key_labels(world: &World) {
+    let Some(actions) = world.get_resource::<InputActions>() else {
+        return;
+    };
+    for label in world.resource::<UiPanels>().labels() {
+        for id in key_label_actions(label) {
+            assert!(
+                actions.contains(id),
+                "UI label `{label}` names the input action `{id}`, which no plugin registered; \
+                 fix the `{{key:..}}` name or register the action. Actions: {}",
+                actions.ids().join(", ")
             );
         }
     }
@@ -167,6 +186,29 @@ struct FieldsToRebuild<'w, 's> {
     old: Query<'w, 's, (Entity, &'static PanelTextField, &'static EditableText)>,
 }
 
+/// What fills in the `{key:<action>}` placeholders of labels.
+#[derive(SystemParam)]
+struct KeyLabels<'w> {
+    actions: Option<Res<'w, InputActions>>,
+    capture: Option<Res<'w, KeyCapture>>,
+}
+
+impl KeyLabels<'_> {
+    fn expand(&self, label: &str) -> String {
+        match (&self.actions, &self.capture) {
+            (Some(actions), Some(capture)) => expand_key_labels(label, actions, capture),
+            _ => label.to_string(),
+        }
+    }
+}
+
+/// What the drawn UI was built from.
+#[derive(Default)]
+struct LastBuild {
+    viewport: Option<Vec2>,
+    labels: Vec<String>,
+}
+
 /// Rebuilds every visible panel when `UiPanels` changed or the view was resized (or on the first
 /// frame a camera has a size). A text field keeps its text and its keyboard focus across a rebuild.
 fn rebuild_panels_when_needed(
@@ -175,16 +217,24 @@ fn rebuild_panels_when_needed(
     mut fields: FieldsToRebuild,
     cameras: Query<&Camera, With<Camera3d>>,
     roots: Query<Entity, With<PanelRoot>>,
-    mut last_viewport: Local<Option<Vec2>>,
+    mut last: Local<LastBuild>,
+    keys: KeyLabels,
 ) {
     let Some(viewport) = cameras.iter().find_map(Camera::logical_viewport_size) else {
         return;
     };
-    let viewport_changed = *last_viewport != Some(viewport);
-    if !panels.is_changed() && !viewport_changed {
+    let viewport_changed = last.viewport != Some(viewport);
+    // Compared as text: `InputActions` counts as changed every tick (held state).
+    let labels: Vec<String> = panels
+        .labels()
+        .into_iter()
+        .map(|label| keys.expand(label))
+        .collect();
+    if !panels.is_changed() && !viewport_changed && last.labels == labels {
         return;
     }
-    *last_viewport = Some(viewport);
+    last.labels = labels;
+    last.viewport = Some(viewport);
     // The widgets being replaced are fresher than `UiTextFields` (mirrored after this frame's
     // edits), so a rebuild in the frame something was typed keeps it, and keeps the focus.
     let mut current_texts = fields.texts.texts.clone();
@@ -219,7 +269,7 @@ fn rebuild_panels_when_needed(
             .with_children(|root| {
                 if let (Some(title), Some(rect)) = (panel.title, layout.title) {
                     root.spawn((node_at(rect), Pickable::IGNORE)).with_child((
-                        Text::new(title),
+                        Text::new(keys.expand(title)),
                         TextFont::from_font_size(TITLE_TEXT_SIZE),
                         TextColor(Color::WHITE),
                     ));
@@ -247,7 +297,7 @@ fn rebuild_panels_when_needed(
                         Hovered::default(),
                     ))
                     .with_child((
-                        Text::new(entry.label),
+                        Text::new(keys.expand(entry.label)),
                         TextFont::from_font_size(BUTTON_TEXT_SIZE),
                         TextColor(Color::WHITE),
                     ));

@@ -34,7 +34,7 @@ use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandOutcome, CommandRegistry, CommandResult, INPUT_KEY_NAMES,
-    InputActionSystems, InputActions, InputKey, UiTextFields,
+    InputActionSystems, InputActions, InputKey, KeyCapture, UiTextFields,
 };
 
 use crate::CommandScriptSystems;
@@ -142,6 +142,7 @@ impl Plugin for InputActionsPlugin {
         // `init_resource` keeps the real ones when `InputPlugin` (DefaultPlugins) added them
         // first, and adds empty ones in tests that run on `MinimalPlugins`.
         app.init_resource::<InputActions>()
+            .init_resource::<KeyCapture>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<PendingKeyReleases>()
@@ -243,8 +244,10 @@ fn update_held_actions(
     mouse: Res<ButtonInput<MouseButton>>,
     fields: Option<Res<UiTextFields>>,
     captured: Res<MouseButtonsCapturedByUi>,
+    capture: Res<KeyCapture>,
 ) {
-    let typing = fields.is_some_and(|fields| fields.is_typing());
+    // While a new binding is being captured the keys belong to the capture.
+    let typing = fields.is_some_and(|fields| fields.is_typing()) || capture.waiting_for().is_some();
     actions.update_held(|key| {
         if typing {
             return false;
@@ -266,6 +269,19 @@ fn dispatch_pressed_actions(world: &mut World) {
         .get_resource::<UiTextFields>()
         .is_some_and(UiTextFields::is_typing)
     {
+        return;
+    }
+    // A key pressed while a binding is captured is the new binding, not input.
+    if world.resource::<KeyCapture>().waiting_for().is_some() {
+        let keys = world.resource::<ButtonInput<KeyCode>>();
+        let mouse = world.resource::<ButtonInput<MouseButton>>();
+        let pressed = INPUT_KEY_NAMES
+            .iter()
+            .map(|(_, key)| *key)
+            .find(|key| was_key_pressed_this_frame(keys, mouse, *key));
+        if let Some(key) = pressed {
+            world.resource_mut::<KeyCapture>().press(key);
+        }
         return;
     }
     // A mouse press on a UI button or text field belongs to the UI, not to the game (a click on

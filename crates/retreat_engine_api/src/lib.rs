@@ -112,7 +112,8 @@ pub use game_camera::{
 };
 pub use input_actions::{
     AppInputExt, HELD_ONLY, INPUT_KEY_NAMES, InputAction, InputActionSystems, InputActions,
-    InputKey,
+    InputKey, KEY_CAPTURE_LABEL, KEY_LABEL_PREFIX, KeyCapture, expand_key_labels,
+    key_label_actions,
 };
 pub use intangible::Intangible;
 pub use lag_compensation::{
