@@ -2,25 +2,36 @@
 //! client can rewind to an earlier tick and re-simulate (client-side prediction, FRAMEWORK.md §12).
 //! Module state (`NetState` components) is captured and restored by `net/module_state.rs`.
 //!
-//! A snapshot clones Rapier's simulation parts that carry state between steps: the body, collider
-//! and joint sets, the island manager, broad phase, narrow phase, CCD solver and integration
-//! parameters (all public fields of `bevy_rapier3d`'s context components), plus the `Transform` of
-//! every moving rigid-body entity (the state hash reads those; a fixed body never moves).
-//! Restoring writes them back. The lists of body entities and their names are shared between
-//! consecutive snapshots while no body is added or removed ([`BodyListCache`]).
+//! **What a snapshot holds (decided 2026-12-03, Dungeon-Crawler's mines in all twelve gate slots:
+//! about 1500 fixed boxes on every predicting client).** Fixed bodies never move, so nothing about
+//! them needs saving for a rewind. A snapshot copies:
+//! - the Rapier body and colliders of every **moving** (not fixed) body, one by one;
+//! - Rapier's island manager, broad phase, narrow phase, CCD solver, integration parameters and
+//!   joints whole: they carry the contact pairs, warm-start impulses and the broad-phase tree's
+//!   history, and a replay is bit-exact only when they are the captured ones
+//!   (`physics_snapshot_cost.rs` proves a rewind ends where a run without one ends);
+//! - the `Transform` of every moving proxy (the state hash reads those).
+//!
+//! Restoring writes those values back onto the existing physics world: fixed bodies and their
+//! colliders stay untouched. The lists of body entities, names and moving handles are shared
+//! between consecutive snapshots while no body is added or removed ([`BodyListCache`], kept current
+//! by observers, so an unchanged world costs no walk over its bodies).
 //!
 //! **Bodies that appear or disappear inside the rollback window.**
-//! - A body spawned after the capture is despawned by `restore_physics` (with its proxy): the replay
-//!   of the same inputs spawns it again, under the same `Name`.
-//! - A body *retired* after the capture (`RemovePhysicsBody`, see `retired_bodies.rs`) is un-retired
-//!   by `restore_physics`; the replay retires it again. This is how bodies leave a networked game.
-//! - A body despawned directly after the capture cannot be brought back (its game entity's other components are
-//!   not ours to recreate), so `restore_physics` refuses with [`RollbackError::BodiesDespawned`] and
-//!   changes nothing. Remove bodies with `RemovePhysicsBody`, never by despawning.
+//! - A body spawned after the capture is despawned by `restore_physics` (with its proxy), and its
+//!   Rapier body is removed at once, newest first, so the replay that spawns it again (under the
+//!   same `Name`) gets the same Rapier slot.
+//! - A body *retired* after the capture (`RemovePhysicsBody`, see `retired_bodies.rs`) is
+//!   un-retired by `restore_physics`; the replay retires it again. A moving body's Rapier state comes
+//!   back with the snapshot; a fixed one's from [`FixedBodiesBeforeRetirement`], recorded when it was
+//!   retired (a fixed body is the same at the capture and at its retirement).
+//! - A body despawned directly after the capture cannot be brought back (its game entity's other
+//!   components are not ours to recreate), so `restore_physics` refuses with
+//!   [`RollbackError::BodiesDespawned`] and changes nothing. Remove bodies with `RemovePhysicsBody`.
 //!
 //! Restoring is exact when those rules hold: the same inputs resimulate to the same `state.hash`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,9 +39,14 @@ use bevy::prelude::*;
 use bevy_rapier3d::plugin::context::{
     RapierContextColliders, RapierContextJoints, RapierContextSimulation, RapierRigidBodySet,
 };
-use bevy_rapier3d::prelude::RigidBody;
-use bevy_rapier3d::rapier::dynamics::{CCDSolver, IntegrationParameters, IslandManager};
-use bevy_rapier3d::rapier::geometry::{DefaultBroadPhase, NarrowPhase};
+use bevy_rapier3d::prelude::{RapierColliderHandle, RapierRigidBodyHandle, RigidBody};
+use bevy_rapier3d::rapier::data::HasModifiedFlag;
+use bevy_rapier3d::rapier::dynamics::{
+    CCDSolver, IntegrationParameters, IslandManager, RigidBody as RapierBody, RigidBodyHandle,
+};
+use bevy_rapier3d::rapier::geometry::{
+    Collider as RapierCollider, ColliderHandle, DefaultBroadPhase, NarrowPhase,
+};
 use retreat_engine_api::{
     PhysicsBody, PhysicsTeleport, PhysicsVelocityChange, PhysicsVelocitySet, PredictedSpawn,
     RetiredEntity, SimulationRng,
@@ -43,34 +59,44 @@ use crate::physics::sync_body_readouts;
 
 /// Everything needed to rewind the physics world to the moment of capture.
 pub struct PhysicsSnapshot {
+    /// Rapier's state of every moving body, by handle.
+    moving_bodies: Vec<(RigidBodyHandle, RapierBody)>,
+    /// The colliders of those bodies, by handle.
+    moving_colliders: Vec<(ColliderHandle, RapierCollider)>,
     islands: IslandManager,
     broad_phase: DefaultBroadPhase,
     narrow_phase: NarrowPhase,
     ccd_solver: CCDSolver,
     integration_parameters: IntegrationParameters,
-    bodies: RapierRigidBodySet,
-    colliders: RapierContextColliders,
     joints: RapierContextJoints,
-    /// The `Transform` of every moving (not fixed) proxy.
-    transforms: BTreeMap<Entity, Transform>,
+    /// The `Transform` of every moving proxy.
+    transforms: Vec<(Entity, Transform)>,
     /// The simulation RNG: a replay that spawns or rolls random values must see the same numbers.
     rng: Option<SimulationRng>,
     /// How much fixed time had passed (`Time<Fixed>`): sounds, animation and the like measure time
     /// with it, so a replay must not run it twice.
     fixed_elapsed: Duration,
-    /// Game entities with a `PhysicsBody` at capture time (shared with the snapshots before it
-    /// while no body was added or removed, see [`BodyListCache`]).
-    game_bodies: Arc<BTreeSet<Entity>>,
-    /// Their and their proxies' names, for error messages after they are gone.
-    names: Arc<BTreeMap<Entity, String>>,
-    /// Entities with a Rapier `RigidBody` (the proxies) at capture time.
-    proxies: Arc<BTreeSet<Entity>>,
+    /// Body entities and names at capture time (shared with the snapshots before it while no body
+    /// was added or removed, see [`BodyListCache`]).
+    lists: Arc<BodyLists>,
     /// Entities that were retired at capture time.
     retired: BTreeSet<Entity>,
     /// Motion requests not applied yet (their bodies did not exist).
     requests: PendingMotion,
     /// Every registered module component (`NetState`).
     module_state: ModuleStateSnapshot,
+}
+
+impl PhysicsSnapshot {
+    /// How many Rapier bodies this snapshot copied (only moving ones; for tests and measurements).
+    pub fn copied_body_count(&self) -> usize {
+        self.moving_bodies.len()
+    }
+
+    /// How many Rapier colliders this snapshot copied (those of moving bodies).
+    pub fn copied_collider_count(&self) -> usize {
+        self.moving_colliders.len()
+    }
 }
 
 /// Why a snapshot could not be restored.
@@ -92,7 +118,8 @@ impl std::fmt::Display for RollbackError {
             }
             RollbackError::BodiesDespawned(names) => write!(
                 f,
-                "physics bodies {} were despawned after the snapshot was captured and cannot be                  brought back; delay despawning bodies until the rollback window has passed",
+                "physics bodies {} were despawned after the snapshot was captured and cannot be \
+                 brought back; delay despawning bodies until the rollback window has passed",
                 names.join(", ")
             ),
             RollbackError::StateEntitiesDespawned(names) => write!(
@@ -107,8 +134,107 @@ impl std::fmt::Display for RollbackError {
 
 impl std::error::Error for RollbackError {}
 
+/// Adds what snapshots need to stay cheap and exact: the observers that keep [`BodyListVersion`]
+/// current and record the order Rapier received bodies in, and [`FixedBodiesBeforeRetirement`].
+/// `PhysicsPlugin` calls it.
+pub(crate) fn add_snapshot_bookkeeping(app: &mut App) {
+    app.init_resource::<BodyListVersion>()
+        .init_resource::<FixedBodiesBeforeRetirement>()
+        .add_observer(note_body_component_added)
+        .add_observer(note_body_component_removed)
+        .add_observer(note_rapier_body_added)
+        .add_observer(note_rapier_body_removed);
+}
+
+/// Changes whenever a body entity, proxy, Rapier body or Rapier collider appears or disappears, so
+/// [`BodyListCache`] knows when its lists are stale without walking the world. Also numbers the
+/// proxies in the order Rapier received their bodies (`insertion_order`), so a restore can remove
+/// bodies spawned after its capture newest first.
+#[derive(Resource, Default)]
+pub(crate) struct BodyListVersion {
+    version: u64,
+    next_insertion: u64,
+    insertion_order: HashMap<Entity, u64>,
+}
+
+fn note_body_component_added(
+    _added: On<Add<(PhysicsBody, RigidBody, RapierColliderHandle)>>,
+    mut version: ResMut<BodyListVersion>,
+) {
+    version.version += 1;
+}
+
+fn note_body_component_removed(
+    removed: On<Remove<(PhysicsBody, RigidBody, RapierColliderHandle)>>,
+    mut version: ResMut<BodyListVersion>,
+    mut before_retirement: ResMut<FixedBodiesBeforeRetirement>,
+) {
+    version.version += 1;
+    before_retirement.0.remove(&removed.entity);
+}
+
+/// bevy_rapier inserts `RapierRigidBodyHandle` right after it put the body into Rapier's set, in
+/// the same order, so this numbering is Rapier's insertion order.
+fn note_rapier_body_added(
+    added: On<Add<RapierRigidBodyHandle>>,
+    mut version: ResMut<BodyListVersion>,
+) {
+    let version = &mut *version;
+    version.version += 1;
+    version
+        .insertion_order
+        .insert(added.entity, version.next_insertion);
+    version.next_insertion += 1;
+}
+
+fn note_rapier_body_removed(
+    removed: On<Remove<RapierRigidBodyHandle>>,
+    mut version: ResMut<BodyListVersion>,
+) {
+    version.version += 1;
+    version.insertion_order.remove(&removed.entity);
+}
+
+/// Rapier's state of fixed bodies at their retirement, by proxy: a restore to before the retirement
+/// writes it back (snapshots copy no fixed body). Entries leave with their proxy.
+#[derive(Resource, Default)]
+pub(crate) struct FixedBodiesBeforeRetirement(HashMap<Entity, RapierParts>);
+
+/// One body and its colliders, as Rapier holds them.
+struct RapierParts {
+    body: (RigidBodyHandle, RapierBody),
+    colliders: Vec<(ColliderHandle, RapierCollider)>,
+}
+
+/// Called by `retire_requested_bodies` just before it disables `proxy`'s body: a fixed body's
+/// Rapier state is kept for a restore to before this tick.
+pub(crate) fn remember_fixed_body_before_retirement(world: &mut World, proxy: Entity) {
+    let mut contexts = world.query::<(&RapierRigidBodySet, &RapierContextColliders)>();
+    let Ok((bodies, colliders)) = contexts.single(world) else {
+        return;
+    };
+    let Some(handle) = bodies.entity2body().get(&proxy).copied() else {
+        return;
+    };
+    let Some(body) = bodies.bodies.get(handle).filter(|body| body.is_fixed()) else {
+        return;
+    };
+    let parts = RapierParts {
+        body: (handle, body.clone()),
+        colliders: body
+            .colliders()
+            .iter()
+            .filter_map(|collider| Some((*collider, colliders.colliders.get(*collider)?.clone())))
+            .collect(),
+    };
+    if let Some(mut kept) = world.get_resource_mut::<FixedBodiesBeforeRetirement>() {
+        kept.0.insert(proxy, parts);
+    }
+}
+
 /// Captures the physics state, or says why that is not possible (no physics context yet).
 pub fn capture_physics(world: &mut World) -> Result<PhysicsSnapshot, String> {
+    let lists = body_lists(world)?;
     let mut contexts = world.query::<(
         &RapierContextSimulation,
         &RapierRigidBodySet,
@@ -118,27 +244,28 @@ pub fn capture_physics(world: &mut World) -> Result<PhysicsSnapshot, String> {
     let (simulation, bodies, colliders, joints) = contexts
         .single(world)
         .map_err(|error| format!("there is not exactly one Rapier context to capture: {error}"))?;
+    let moving_bodies = lists
+        .moving_bodies
+        .iter()
+        .filter_map(|handle| Some((*handle, bodies.bodies.get(*handle)?.clone())))
+        .collect();
+    let moving_colliders = lists
+        .moving_colliders
+        .iter()
+        .filter_map(|handle| Some((*handle, colliders.colliders.get(*handle)?.clone())))
+        .collect();
     let islands = simulation.islands.clone();
     let broad_phase = simulation.broad_phase.clone();
     let narrow_phase = simulation.narrow_phase.clone();
     let ccd_solver = simulation.ccd_solver.clone();
     let integration_parameters = simulation.integration_parameters;
-    let bodies = bodies.clone();
-    let colliders = colliders.clone();
     let joints = joints.clone();
     // Only moving proxies: a fixed body's pose never changes, so its `Transform` needs no rewind.
-    let mut transforms = BTreeMap::new();
-    let mut bodies_query = world.query::<(Entity, &Transform, &RigidBody)>();
-    for (entity, transform, kind) in bodies_query.iter(world) {
-        if *kind != RigidBody::Fixed {
-            transforms.insert(entity, *transform);
-        }
-    }
-    let BodyLists {
-        game_bodies,
-        proxies,
-        names,
-    } = body_lists(world);
+    let transforms = lists
+        .moving_proxies
+        .iter()
+        .filter_map(|proxy| Some((*proxy, *world.get::<Transform>(*proxy)?)))
+        .collect();
     let mut retired_query = world.query_filtered::<Entity, With<RetiredEntity>>();
     let retired: BTreeSet<Entity> = retired_query.iter(world).collect();
     let rng = world.get_resource::<SimulationRng>().cloned();
@@ -146,101 +273,158 @@ pub fn capture_physics(world: &mut World) -> Result<PhysicsSnapshot, String> {
     let module_state = capture_module_state(world);
     let requests = PendingMotion::capture(world);
     Ok(PhysicsSnapshot {
-        requests,
-        module_state,
+        moving_bodies,
+        moving_colliders,
         islands,
         broad_phase,
         narrow_phase,
         ccd_solver,
         integration_parameters,
-        bodies,
-        colliders,
         joints,
         transforms,
         rng,
         fixed_elapsed,
-        game_bodies,
-        names,
-        proxies,
+        lists,
         retired,
+        requests,
+        module_state,
     })
 }
 
-/// The body entities and names of one capture.
+/// The body entities, names and moving Rapier handles of one capture.
 struct BodyLists {
-    game_bodies: Arc<BTreeSet<Entity>>,
-    proxies: Arc<BTreeSet<Entity>>,
-    names: Arc<BTreeMap<Entity, String>>,
+    /// Game entities with a `PhysicsBody`.
+    game_bodies: BTreeSet<Entity>,
+    /// Entities with a Rapier `RigidBody` (the proxies).
+    proxies: BTreeSet<Entity>,
+    /// Names of both, for error messages after they are gone.
+    names: BTreeMap<Entity, String>,
+    /// Proxies of moving bodies.
+    moving_proxies: Vec<Entity>,
+    /// Their Rapier bodies.
+    moving_bodies: Vec<RigidBodyHandle>,
+    /// The colliders of those bodies.
+    moving_colliders: Vec<ColliderHandle>,
 }
 
-/// The last capture's body lists, keyed by the exact entity lists in query order (decided
-/// 2026-12-02, Dungeon-Crawler's mines in all twelve gate slots): a predicting client captures every
-/// tick, and building sets and name strings of about 3000 bodies and proxies each time cost more
-/// than copying the physics world itself. While no body is added or removed the lists are equal and
-/// the sets are shared; any change rebuilds them.
-#[derive(Resource, Default)]
+/// The last capture's body lists and the [`BodyListVersion`] they were built at (decided
+/// 2026-12-02, sharpened 2026-12-03, Dungeon-Crawler's mines in all twelve gate slots): a predicting
+/// client captures every tick, and walking about 3000 bodies and proxies each time cost more than
+/// the copy itself. While the version is unchanged the lists are shared; any change rebuilds them.
+#[derive(Resource)]
 struct BodyListCache {
-    game_order: Vec<Entity>,
-    proxy_order: Vec<Entity>,
-    game_bodies: Arc<BTreeSet<Entity>>,
-    proxies: Arc<BTreeSet<Entity>>,
-    names: Arc<BTreeMap<Entity, String>>,
+    version: u64,
+    lists: Arc<BodyLists>,
 }
 
-fn body_lists(world: &mut World) -> BodyLists {
-    let mut game_query = world.query_filtered::<Entity, With<PhysicsBody>>();
-    let game_order: Vec<Entity> = game_query.iter(world).collect();
-    let mut proxy_query = world.query_filtered::<Entity, With<RigidBody>>();
-    let proxy_order: Vec<Entity> = proxy_query.iter(world).collect();
-    let cache = world.get_resource::<BodyListCache>();
-    if let Some(cache) = cache
-        && cache.game_order == game_order
-        && cache.proxy_order == proxy_order
+fn body_lists(world: &mut World) -> Result<Arc<BodyLists>, String> {
+    // Without the bookkeeping (no `PhysicsPlugin`), every capture rebuilds.
+    let version = world
+        .get_resource::<BodyListVersion>()
+        .map(|version| version.version);
+    if let (Some(version), Some(cache)) = (version, world.get_resource::<BodyListCache>())
+        && cache.version == version
     {
-        return BodyLists {
-            game_bodies: Arc::clone(&cache.game_bodies),
-            proxies: Arc::clone(&cache.proxies),
-            names: Arc::clone(&cache.names),
-        };
+        return Ok(Arc::clone(&cache.lists));
     }
-    let names: BTreeMap<Entity, String> = game_order
+    let lists = Arc::new(build_body_lists(world)?);
+    if let Some(version) = version {
+        world.insert_resource(BodyListCache {
+            version,
+            lists: Arc::clone(&lists),
+        });
+    }
+    Ok(lists)
+}
+
+fn build_body_lists(world: &mut World) -> Result<BodyLists, String> {
+    let mut game_query = world.query_filtered::<Entity, With<PhysicsBody>>();
+    let game_bodies: BTreeSet<Entity> = game_query.iter(world).collect();
+    let mut proxy_query = world.query::<(Entity, &RigidBody)>();
+    let proxy_kinds: Vec<(Entity, RigidBody)> = proxy_query
+        .iter(world)
+        .map(|(entity, kind)| (entity, *kind))
+        .collect();
+    let names: BTreeMap<Entity, String> = game_bodies
         .iter()
-        .chain(&proxy_order)
+        .chain(proxy_kinds.iter().map(|(entity, _)| entity))
         .filter_map(|entity| Some((*entity, world.get::<Name>(*entity)?.as_str().to_string())))
         .collect();
-    let cache = BodyListCache {
-        game_bodies: Arc::new(game_order.iter().copied().collect()),
-        proxies: Arc::new(proxy_order.iter().copied().collect()),
-        names: Arc::new(names),
-        game_order,
-        proxy_order,
-    };
-    let lists = BodyLists {
-        game_bodies: Arc::clone(&cache.game_bodies),
-        proxies: Arc::clone(&cache.proxies),
-        names: Arc::clone(&cache.names),
-    };
-    world.insert_resource(cache);
-    lists
+    let moving_proxies: Vec<Entity> = proxy_kinds
+        .iter()
+        .filter(|(_, kind)| *kind != RigidBody::Fixed)
+        .map(|(entity, _)| *entity)
+        .collect();
+    let mut contexts = world.query::<(&RapierRigidBodySet, &RapierContextColliders)>();
+    let (bodies, _) = contexts
+        .single(world)
+        .map_err(|error| format!("there is not exactly one Rapier context to capture: {error}"))?;
+    let mut moving_bodies = Vec::new();
+    let mut moving_colliders = Vec::new();
+    for proxy in &moving_proxies {
+        let Some(handle) = bodies.entity2body().get(proxy).copied() else {
+            continue;
+        };
+        let Some(body) = bodies.bodies.get(handle) else {
+            continue;
+        };
+        moving_bodies.push(handle);
+        moving_colliders.extend_from_slice(body.colliders());
+    }
+    Ok(BodyLists {
+        game_bodies,
+        proxies: proxy_kinds.into_iter().map(|(entity, _)| entity).collect(),
+        names,
+        moving_proxies,
+        moving_bodies,
+        moving_colliders,
+    })
 }
 
 /// Rewinds the physics state to `snapshot`.
 pub fn restore_physics(world: &mut World, snapshot: &PhysicsSnapshot) -> Result<(), RollbackError> {
+    restore(world, snapshot, BroadPhaseRestore::Captured)
+}
+
+/// Whether a restore puts the captured broad phase back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BroadPhaseRestore {
+    Captured,
+    KeptAsIs,
+}
+
+/// Test hook, not for game code: [`restore_physics`] that keeps the present broad phase instead of
+/// the captured one. `physics_snapshot_cost.rs` uses it to prove the broad phase is part of the
+/// state a bit-exact replay needs (why every snapshot still copies it).
+#[doc(hidden)]
+pub fn restore_physics_keeping_broad_phase(
+    world: &mut World,
+    snapshot: &PhysicsSnapshot,
+) -> Result<(), RollbackError> {
+    restore(world, snapshot, BroadPhaseRestore::KeptAsIs)
+}
+
+fn restore(
+    world: &mut World,
+    snapshot: &PhysicsSnapshot,
+    broad_phase: BroadPhaseRestore,
+) -> Result<(), RollbackError> {
+    let lists = &snapshot.lists;
     let mut game_query = world.query_filtered::<Entity, With<PhysicsBody>>();
     let game_now: BTreeSet<Entity> = game_query.iter(world).collect();
     let mut proxy_query = world.query_filtered::<Entity, With<RigidBody>>();
     let proxies_now: BTreeSet<Entity> = proxy_query.iter(world).collect();
-    let missing: Vec<Entity> = snapshot
+    let missing: Vec<Entity> = lists
         .game_bodies
         .difference(&game_now)
-        .chain(snapshot.proxies.difference(&proxies_now))
+        .chain(lists.proxies.difference(&proxies_now))
         .copied()
         .collect();
     if !missing.is_empty() {
         let mut names: Vec<String> = missing
             .iter()
             .map(|entity| {
-                snapshot
+                lists
                     .names
                     .get(entity)
                     .cloned()
@@ -255,45 +439,46 @@ pub fn restore_physics(world: &mut World, snapshot: &PhysicsSnapshot) -> Result<
     if !missing_state.is_empty() {
         return Err(RollbackError::StateEntitiesDespawned(missing_state));
     }
-    // Retired after the capture: bring them back (the body set restore below re-enables the bodies).
+    let mut contexts = world.query::<&RapierContextSimulation>();
+    if let Err(error) = contexts.single(world) {
+        return Err(RollbackError::NoPhysicsContext(error.to_string()));
+    }
+    // Retired after the capture: bring them back. Their Rapier bodies come back below.
     let mut retired_query = world.query_filtered::<Entity, With<RetiredEntity>>();
-    let retired_now: Vec<Entity> = retired_query.iter(world).collect();
-    for entity in retired_now {
-        if !snapshot.retired.contains(&entity) {
-            let mut entity_mut = world.entity_mut(entity);
-            entity_mut.remove::<RetiredEntity>();
-            if entity_mut.contains::<Visibility>() {
-                entity_mut.insert(Visibility::Inherited);
-            }
+    let unretired: Vec<Entity> = retired_query
+        .iter(world)
+        .filter(|entity| !snapshot.retired.contains(entity))
+        .collect();
+    for entity in &unretired {
+        let mut entity_mut = world.entity_mut(*entity);
+        entity_mut.remove::<RetiredEntity>();
+        if entity_mut.contains::<Visibility>() {
+            entity_mut.insert(Visibility::Inherited);
         }
     }
-    // Spawned after the capture: remove them (a proxy goes with its game entity; a proxy whose
-    // game entity is already gone is removed itself).
-    for entity in game_now.difference(&snapshot.game_bodies) {
+    // Spawned after the capture: their Rapier bodies go first (while Rapier's islands still know
+    // them), then the entities (a proxy goes with its game entity; a proxy whose game entity is
+    // already gone is removed itself).
+    let late_proxies: Vec<Entity> = proxies_now.difference(&lists.proxies).copied().collect();
+    remove_rapier_bodies_newest_first(world, &late_proxies);
+    for entity in game_now.difference(&lists.game_bodies) {
         world.despawn(*entity);
     }
-    for entity in proxies_now.difference(&snapshot.proxies) {
-        if world.get_entity(*entity).is_ok() {
-            world.despawn(*entity);
+    for entity in late_proxies {
+        if world.get_entity(entity).is_ok() {
+            world.despawn(entity);
         }
     }
-    let mut contexts = world.query::<(
-        &mut RapierContextSimulation,
-        &mut RapierRigidBodySet,
-        &mut RapierContextColliders,
-        &mut RapierContextJoints,
-    )>();
-    let (mut simulation, mut bodies, mut colliders, mut joints) = contexts
-        .single_mut(world)
-        .map_err(|error| RollbackError::NoPhysicsContext(error.to_string()))?;
-    simulation.islands = snapshot.islands.clone();
-    simulation.broad_phase = snapshot.broad_phase.clone();
-    simulation.narrow_phase = snapshot.narrow_phase.clone();
-    simulation.ccd_solver = snapshot.ccd_solver.clone();
-    simulation.integration_parameters = snapshot.integration_parameters;
-    *bodies = snapshot.bodies.clone();
-    *colliders = snapshot.colliders.clone();
-    *joints = snapshot.joints.clone();
+    let before_retirement: Vec<RapierParts> = world
+        .get_resource_mut::<FixedBodiesBeforeRetirement>()
+        .map(|mut kept| {
+            unretired
+                .iter()
+                .filter_map(|entity| kept.0.remove(entity))
+                .collect()
+        })
+        .unwrap_or_default();
+    write_rapier_state(world, snapshot, &before_retirement, broad_phase);
     // Rewind the fixed clock: a fresh clock with the same step, advanced to the captured time.
     // The time accumulated towards the next tick is real frame time, not simulation state, and
     // stays: dropping it made a client that corrects often run slow (and catch up in bursts), and
@@ -308,9 +493,13 @@ pub fn restore_physics(world: &mut World, snapshot: &PhysicsSnapshot) -> Result<
     if let Some(rng) = &snapshot.rng {
         world.insert_resource(rng.clone());
     }
+    // Without change detection: bevy_rapier reads a changed proxy pose as the game moving the body
+    // and would write it into Rapier (waking it), which the run without a rewind never did. The
+    // proxy's `GlobalTransform` keeps the pose bevy_rapier last wrote, so it sees no change; the
+    // next step's writeback brings both up to date.
     for (entity, transform) in &snapshot.transforms {
         if let Some(mut current) = world.get_mut::<Transform>(*entity) {
-            *current = *transform;
+            *current.bypass_change_detection() = *transform;
         }
     }
     restore_module_state(world, &snapshot.module_state);
@@ -326,6 +515,104 @@ pub fn restore_physics(world: &mut World, snapshot: &PhysicsSnapshot) -> Result<
     snapshot.requests.restore(world);
     sync_body_readouts(world);
     Ok(())
+}
+
+/// Removes the Rapier bodies (and colliders) of `proxies`, in the reverse of the order Rapier
+/// received them. Rapier reuses freed slots last-freed first, so the replay that spawns the same
+/// bodies again gets the same slots, and so the same contact and broad-phase order. bevy_rapier's own
+/// removal (when the proxy entity is despawned) then finds nothing left to remove.
+fn remove_rapier_bodies_newest_first(world: &mut World, proxies: &[Entity]) {
+    if proxies.is_empty() {
+        return;
+    }
+    let insertion_order = world.get_resource::<BodyListVersion>();
+    let mut ordered: Vec<(u64, Entity)> = proxies
+        .iter()
+        .map(|proxy| {
+            let order = insertion_order
+                .and_then(|version| version.insertion_order.get(proxy).copied())
+                .unwrap_or(u64::MAX);
+            (order, *proxy)
+        })
+        .collect();
+    ordered.sort_by(|left, right| right.cmp(left));
+    let mut contexts = world.query::<(
+        &mut RapierContextSimulation,
+        &mut RapierRigidBodySet,
+        &mut RapierContextColliders,
+        &mut RapierContextJoints,
+    )>();
+    let Ok((mut simulation, mut bodies, mut colliders, mut joints)) = contexts.single_mut(world)
+    else {
+        return;
+    };
+    let bodies = &mut *bodies;
+    let joints = &mut *joints;
+    for (_, proxy) in ordered {
+        let Some(handle) = bodies.entity2body().get(&proxy).copied() else {
+            continue;
+        };
+        bodies.bodies.remove(
+            handle,
+            &mut simulation.islands,
+            &mut colliders.colliders,
+            &mut joints.impulse_joints,
+            &mut joints.multibody_joints,
+            &mut bodies.soft_bodies,
+            true,
+        );
+    }
+    // The narrow and broad phases are replaced by the captured ones, which never held these
+    // colliders: a removal notice would make the next step refit the broad-phase tree, which the
+    // run without a rewind did not do.
+    colliders.colliders.take_removed();
+}
+
+/// Writes the captured Rapier state back: moving bodies and their colliders one by one, fixed
+/// bodies retired since the capture from their state before retirement, and the simulation parts
+/// whole. Fixed bodies are not touched.
+fn write_rapier_state(
+    world: &mut World,
+    snapshot: &PhysicsSnapshot,
+    before_retirement: &[RapierParts],
+    broad_phase: BroadPhaseRestore,
+) {
+    let mut contexts = world.query::<(
+        &mut RapierContextSimulation,
+        &mut RapierRigidBodySet,
+        &mut RapierContextColliders,
+        &mut RapierContextJoints,
+    )>();
+    let Ok((mut simulation, mut bodies, mut colliders, mut joints)) = contexts.single_mut(world)
+    else {
+        return;
+    };
+    let fixed_bodies = before_retirement.iter().map(|parts| &parts.body);
+    for (handle, saved) in fixed_bodies.chain(&snapshot.moving_bodies) {
+        // `get_mut` puts the body in rapier's modified list once and marks it so; the saved copy
+        // carries the mark of capture time. Mark it again, or the next `get_mut` (bevy_rapier's
+        // sync) lists it twice and rapier's step trips over the duplicate.
+        if let Some(body) = bodies.bodies.get_mut(*handle) {
+            *body = saved.clone();
+            body.set_modified_flag();
+        }
+    }
+    let fixed_colliders = before_retirement.iter().flat_map(|parts| &parts.colliders);
+    for (handle, saved) in fixed_colliders.chain(&snapshot.moving_colliders) {
+        // Same as bodies: a collider listed twice makes the broad phase insert its leaf twice.
+        if let Some(collider) = colliders.colliders.get_mut(*handle) {
+            *collider = saved.clone();
+            collider.set_modified_flag();
+        }
+    }
+    simulation.islands = snapshot.islands.clone();
+    if broad_phase == BroadPhaseRestore::Captured {
+        simulation.broad_phase = snapshot.broad_phase.clone();
+    }
+    simulation.narrow_phase = snapshot.narrow_phase.clone();
+    simulation.ccd_solver = snapshot.ccd_solver.clone();
+    simulation.integration_parameters = snapshot.integration_parameters;
+    *joints = snapshot.joints.clone();
 }
 
 /// The motion requests waiting at capture time. A rewind must also take back requests made since,

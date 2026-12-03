@@ -104,7 +104,10 @@ pub use physics::{
     PHYSICS_PROXY_NAME_SUFFIX, PhysicsBox, PhysicsPlugin, PhysicsProxy, PhysicsProxyOf,
     spawn_body_from_description, spawn_physics_box,
 };
-pub use physics_snapshot::{PhysicsSnapshot, RollbackError, capture_physics, restore_physics};
+pub use physics_snapshot::{
+    PhysicsSnapshot, RollbackError, capture_physics, restore_physics,
+    restore_physics_keeping_broad_phase,
+};
 pub use platform::launch;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::{WebTransportClient, WebTransportServer, parse_certificate_hash};

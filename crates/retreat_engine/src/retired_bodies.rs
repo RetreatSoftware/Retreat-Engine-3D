@@ -5,7 +5,8 @@
 //! despawn would refuse the correction. Instead of despawning, a body is **retired**:
 //! - `retire_requested_bodies` (a tick system) turns a `RemovePhysicsBody` request into a
 //!   [`RetiredEntity`] on the game entity and its proxy, hides the entity and disables its Rapier body
-//!   (the body set is part of the physics snapshot, so a restore re-enables it by itself);
+//!   (a restore to before the retirement writes the body's earlier Rapier state back, see
+//!   `physics_snapshot.rs`);
 //! - a retired body is invisible to everything that compares machines: `state.hash`, replication
 //!   (`read_body_states`) and state application skip it, so server and client agree no matter when
 //!   each of them retired it;
@@ -88,6 +89,8 @@ pub(crate) fn retire_requested_bodies(world: &mut World) {
             continue;
         };
         world.entity_mut(proxy).insert(retired);
+        // Snapshots copy no fixed body, so a fixed body's state is kept for a restore to before now.
+        crate::physics_snapshot::remember_fixed_body_before_retirement(world, proxy);
         set_body_enabled(world, proxy, false);
     }
 }

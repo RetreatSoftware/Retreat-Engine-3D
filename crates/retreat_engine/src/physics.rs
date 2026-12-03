@@ -57,6 +57,7 @@ impl Plugin for PhysicsPlugin {
             .expect("PhysicsPlugin needs Bevy's TimePlugin first (it owns the fixed timestep)")
             .timestep();
         app.init_resource::<crate::cast_index::CastIndex>();
+        crate::physics_snapshot::add_snapshot_bookkeeping(app);
         add_physics_queries(app);
         crate::navigation_commands::add_navigation_commands(app);
         add_character_stepping_commands(app);
