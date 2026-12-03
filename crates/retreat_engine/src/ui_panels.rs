@@ -28,7 +28,7 @@ use bevy::ui::Pressed;
 use bevy::ui_widgets::{Activate, Button};
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandOutcome, CommandRegistry, CommandResult, InputActions,
-    KeyCapture, PanelRect, UiButtonEntry, UiPanels, UiTextFields, expand_key_labels,
+    KeyCapture, PanelAnchor, PanelRect, UiButtonEntry, UiPanels, UiTextFields, expand_key_labels,
     key_label_actions,
 };
 
@@ -254,10 +254,13 @@ fn rebuild_panels_when_needed(
             continue;
         };
         let entries = panels.visible_entries(id);
+        // A centered panel is a menu over the game: it draws above HUD widgets it overlaps.
+        let layer = i32::from(panel.anchor == PanelAnchor::Center);
         commands
             .spawn((
                 Name::new(panel_root_name(id)),
                 PanelRoot,
+                GlobalZIndex(layer),
                 Node {
                     width: percent(100),
                     height: percent(100),

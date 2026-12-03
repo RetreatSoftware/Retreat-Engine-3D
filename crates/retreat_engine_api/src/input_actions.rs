@@ -375,7 +375,7 @@ impl InputActions {
 pub const KEY_LABEL_PREFIX: &str = "{key:";
 
 /// What a `{key:<action>}` label shows while [`KeyCapture`] waits for that action's new key.
-pub const KEY_CAPTURE_LABEL: &str = "press a key...";
+pub const KEY_CAPTURE_LABEL: &str = "...";
 
 /// The action ids named by `{key:<action>}` placeholders in `text`.
 pub fn key_label_actions(text: &str) -> Vec<&str> {
@@ -566,10 +566,7 @@ mod tests {
         );
         assert_eq!(actions.default_keys("jump"), &[InputKey::Space]);
         capture.start("jump");
-        assert_eq!(
-            expand_key_labels(line, &actions, &capture),
-            "Jump [press a key...]"
-        );
+        assert_eq!(expand_key_labels(line, &actions, &capture), "Jump [...]");
     }
 
     #[test]
