@@ -1,10 +1,11 @@
 //! Answers the contract's ray and shape casts (`retreat_engine_api/src/physics_queries.rs`) and
 //! registers the cast commands.
 //!
-//! A cast tests the shape of every live body at the pose the physics body set holds now. It does
-//! not use Rapier's broad-phase index, which only learns new positions at the next physics step, so
-//! a cast right after a client's correction would see old positions and disagree with the server.
-//! Cost is one test per body per cast; revisit (use the index) with worlds of thousands of bodies.
+//! A cast tests the shape of every live body it may touch at the pose the physics body set holds
+//! now. It does not use Rapier's broad-phase index, which only learns new positions at the next
+//! physics step, so a cast right after a client's correction would see old positions and disagree
+//! with the server. The candidates come from the engine's own [`CastIndex`] (`cast_index.rs`):
+//! fixed bodies by grid column, moving bodies from a list, never a walk over the world.
 //!
 //! Commands: `physics.raycast <ox> <oy> <oz> <dx> <dy> <dz> <max>` (logs the hit),
 //! `assert.ray_hit <name> <distance> <ox> <oy> <oz> <dx> <dy> <dz> <max>`,
@@ -20,12 +21,12 @@ use bevy_rapier3d::rapier::parry::query::{Ray, ShapeCastOptions, cast_shapes};
 use bevy_rapier3d::rapier::parry::shape::SharedShape;
 use retreat_engine_api::{
     AppCommandExt, CastHit, CommandArgs, CommandError, CommandOutcome, CommandResult, Intangible,
-    LagCaster, PhysicsBody, PhysicsBodyKind, PhysicsCaster, PhysicsShape, RayCast, RetiredEntity,
-    ShapeCast,
+    LagCaster, PhysicsCaster, PhysicsShape, RayCast, RetiredEntity, ShapeCast,
 };
 
+pub(crate) use crate::cast_index::bounding_radius;
+use crate::cast_index::{CastIndex, index_pending_bodies, is_castable, parry_shape};
 use crate::net::lag_compensation::PoseHistory;
-use crate::physics::PhysicsProxy;
 
 /// How close a hit's distance must be to the expected one in the assert commands.
 const ASSERT_DISTANCE_TOLERANCE: f32 = 0.05;
@@ -66,21 +67,6 @@ pub(crate) fn add_physics_queries(app: &mut App) {
         "assert.ball_cast_hit <name> <distance> <radius> <ox> <oy> <oz> <dx> <dy> <dz> <max>",
         assert_ball_cast_hit_command,
     );
-}
-
-/// The one mapping of a contract shape onto the physics library's geometry for casts; the
-/// simulation's colliders come from `physics.rs::rapier_components`.
-fn parry_shape(shape: PhysicsShape) -> SharedShape {
-    match shape {
-        PhysicsShape::Cuboid { half_extents } => {
-            SharedShape::cuboid(half_extents.x, half_extents.y, half_extents.z)
-        }
-        PhysicsShape::Ball { radius } => SharedShape::ball(radius),
-        PhysicsShape::Capsule {
-            half_height,
-            radius,
-        } => SharedShape::capsule_y(half_height, radius),
-    }
 }
 
 /// One body a cast can meet.
@@ -125,56 +111,57 @@ impl SweptBox {
     }
 }
 
-/// The radius of the smallest sphere around `shape`'s center that holds it. Pure.
-pub(crate) fn bounding_radius(shape: PhysicsShape) -> f32 {
-    match shape {
-        PhysicsShape::Cuboid { half_extents } => half_extents.length(),
-        PhysicsShape::Ball { radius } => radius,
-        PhysicsShape::Capsule {
-            half_height,
-            radius,
-        } => half_height + radius,
-    }
-}
-
-/// Every live body not in `exclude` (and, with `near`, that may touch it), sorted by name.
+/// Every live body not in `exclude` (and, with `near`, that may touch it), sorted by name, from
+/// the [`CastIndex`].
 fn targets(world: &mut World, exclude: &[Entity], near: Option<SweptBox>) -> Vec<Target> {
-    let mut owners = world.query_filtered::<
-        (Entity, &PhysicsBody, &PhysicsProxy),
-        (Without<RetiredEntity>, Without<Intangible>),
-    >();
-    let owners: Vec<(Entity, PhysicsBody, Entity)> = owners
-        .iter(world)
-        .filter(|(entity, ..)| !exclude.contains(entity))
-        .map(|(entity, body, proxy)| (entity, body.clone(), proxy.entity()))
-        .collect();
+    index_pending_bodies(world);
     let mut sets = world.query::<&RapierRigidBodySet>();
     let Ok(set) = sets.single(world) else {
         return Vec::new();
     };
-    let placed: Vec<(Entity, PhysicsBody, Pose)> = owners
-        .into_iter()
-        .filter_map(|(entity, description, proxy)| {
-            let body = set.bodies.get(*set.entity2body().get(&proxy)?)?;
-            let rotation = *body.rotation();
-            let center = body.translation() + rotation * description.shape_offset;
-            let reachable =
-                near.is_none_or(|near| near.may_touch(center, bounding_radius(description.shape)));
-            reachable.then(|| (entity, description, Pose::from_parts(center, rotation)))
-        })
-        .collect();
-    let mut targets: Vec<Target> = placed
-        .into_iter()
-        .filter_map(|(entity, description, pose)| {
-            Some(Target {
-                entity,
-                name: world.get::<Name>(entity)?.as_str().to_string(),
-                fixed: description.kind == PhysicsBodyKind::Fixed,
-                shape: parry_shape(description.shape),
-                pose,
-            })
-        })
-        .collect();
+    let Some(index) = world.get_resource::<CastIndex>() else {
+        return Vec::new();
+    };
+    let reachable =
+        |center: Vec3, radius: f32| near.is_none_or(|near| near.may_touch(center, radius));
+    let mut targets: Vec<Target> = Vec::new();
+    for entry in index.fixed_near(near.map(|near| (near.min, near.max))) {
+        if reachable(entry.pose.translation, entry.radius)
+            && is_castable(world, entry, exclude)
+            && set.entity2body().contains_key(&entry.proxy)
+        {
+            targets.push(Target {
+                entity: entry.entity,
+                name: entry.name.clone(),
+                fixed: true,
+                shape: entry.shape.clone(),
+                pose: entry.pose,
+            });
+        }
+    }
+    for entry in index.moving() {
+        if !is_castable(world, entry, exclude) {
+            continue;
+        }
+        let Some(body) = set
+            .entity2body()
+            .get(&entry.proxy)
+            .and_then(|handle| set.bodies.get(*handle))
+        else {
+            continue;
+        };
+        let rotation = *body.rotation();
+        let center = body.translation() + rotation * entry.description.shape_offset;
+        if reachable(center, entry.radius) {
+            targets.push(Target {
+                entity: entry.entity,
+                name: entry.name.clone(),
+                fixed: false,
+                shape: entry.shape.clone(),
+                pose: Pose::from_parts(center, rotation),
+            });
+        }
+    }
     targets.sort_by(|left, right| left.name.cmp(&right.name));
     targets
 }
@@ -194,15 +181,23 @@ fn targets_at(
     let Some(past) = past else {
         return targets(world, exclude, near);
     };
-    // Moving bodies by name, removed ones included: the shooter saw them.
-    let mut entities: BTreeMap<String, Entity> = BTreeMap::new();
-    let mut owners =
-        world.query_filtered::<(Entity, &Name, Has<RetiredEntity>), With<PhysicsBody>>();
-    for (entity, name, retired) in owners.iter(world) {
-        if !retired || !entities.contains_key(name.as_str()) {
-            entities.insert(name.as_str().to_string(), entity);
+    // Moving bodies by name, removed ones included: the shooter saw them. From the cast index's
+    // moving bodies (a retired body stays there until its proxy is despawned, 512 ticks later,
+    // well past the rewind window), not a walk over every body.
+    index_pending_bodies(world);
+    let mut entities: BTreeMap<&str, Entity> = BTreeMap::new();
+    if let Some(index) = world.get_resource::<CastIndex>() {
+        for entry in index.moving() {
+            let retired = world.get::<RetiredEntity>(entry.entity).is_some();
+            if !retired || !entities.contains_key(entry.name.as_str()) {
+                entities.insert(entry.name.as_str(), entry.entity);
+            }
         }
     }
+    let entities: BTreeMap<String, Entity> = past
+        .keys()
+        .filter_map(|name| Some((name.clone(), *entities.get(name.as_str())?)))
+        .collect();
     let mut candidates = targets(world, exclude, near);
     candidates.retain(|target| !past.contains_key(&target.name) && target.fixed);
     for (name, body) in past {

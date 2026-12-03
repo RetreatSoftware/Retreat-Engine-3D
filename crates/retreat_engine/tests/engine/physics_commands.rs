@@ -357,3 +357,52 @@ fn a_swing_touches_what_its_arc_reaches_and_a_wall_stops_it() {
     );
     assert_eq!(failure, None);
 }
+
+/// Casts find bodies through the engine's cast index (`cast_index.rs`): far walls, a wall spawned
+/// later, a long ray over many grid columns, a removed wall and an intangible one behave as when
+/// every cast walked every body.
+#[test]
+fn casts_find_fixed_bodies_through_the_index_as_they_change() {
+    let (_, failure) = run_script(
+        "physics.spawn_wall near 3 1 0 0.2 2 2\n\
+         physics.spawn_wall far 900 1 -700 0.2 2 2\n\
+         wait 1\n\
+         assert.ray_hit near 2.9 0 1 0 1 0 0 10\n\
+         assert.ray_hit far 2.9 897 1 -700 1 0 0 10\n\
+         assert.ray_hit near 2.9 0 1 0 1 0 0 2000\n\
+         physics.spawn_wall late 1.5 1 0 0.2 2 2\n\
+         wait 1\n\
+         assert.ray_hit late 1.4 0 1 0 1 0 0 10\n\
+         physics.remove late\n\
+         wait 1\n\
+         assert.ray_hit near 2.9 0 1 0 1 0 0 10\n\
+         physics.set_intangible near 1\n\
+         assert.ray_miss 0 1 0 1 0 0 10\n\
+         physics.set_intangible near 0\n\
+         assert.ray_hit near 2.9 0 1 0 1 0 0 10\n\
+         assert.ray_hit far 1499.9 -600 1 -700 1 0 0 2000\n\
+         quit\n",
+    );
+    assert_eq!(failure, None);
+}
+
+/// A cast made outside the fixed schedule (a module's exclusive system or a test) finds the
+/// bodies the index learned while the schedule ran.
+#[test]
+fn a_cast_outside_the_schedule_finds_an_indexed_wall() {
+    let mut app = test_app("physics.spawn_wall wall 3 1 0 0.2 2 2\nwait 1\nquit\n");
+    for _ in 0..10 {
+        app.update();
+    }
+    let world = app.world_mut();
+    let hit = retreat_engine_api::cast_ray(
+        world,
+        &retreat_engine_api::RayCast {
+            origin: Vec3::new(0.0, 1.0, 0.0),
+            direction: Vec3::X,
+            max_distance: 10.0,
+            exclude: Vec::new(),
+        },
+    );
+    assert_eq!(hit.map(|hit| hit.name), Some("wall".to_string()));
+}

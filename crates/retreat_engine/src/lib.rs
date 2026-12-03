@@ -12,6 +12,7 @@ mod audio;
 mod bridge_status;
 mod builtin_commands;
 mod camera;
+mod cast_index;
 mod character_stepping;
 mod command_dispatch;
 mod command_script;

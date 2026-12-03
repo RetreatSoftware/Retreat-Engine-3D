@@ -5,7 +5,9 @@
 //! A snapshot clones Rapier's simulation parts that carry state between steps: the body, collider
 //! and joint sets, the island manager, broad phase, narrow phase, CCD solver and integration
 //! parameters (all public fields of `bevy_rapier3d`'s context components), plus the `Transform` of
-//! every rigid-body entity (the state hash reads those). Restoring writes them back.
+//! every moving rigid-body entity (the state hash reads those; a fixed body never moves).
+//! Restoring writes them back. The lists of body entities and their names are shared between
+//! consecutive snapshots while no body is added or removed ([`BodyListCache`]).
 //!
 //! **Bodies that appear or disappear inside the rollback window.**
 //! - A body spawned after the capture is despawned by `restore_physics` (with its proxy): the replay
@@ -19,6 +21,7 @@
 //! Restoring is exact when those rules hold: the same inputs resimulate to the same `state.hash`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bevy::prelude::*;
@@ -48,18 +51,20 @@ pub struct PhysicsSnapshot {
     bodies: RapierRigidBodySet,
     colliders: RapierContextColliders,
     joints: RapierContextJoints,
+    /// The `Transform` of every moving (not fixed) proxy.
     transforms: BTreeMap<Entity, Transform>,
     /// The simulation RNG: a replay that spawns or rolls random values must see the same numbers.
     rng: Option<SimulationRng>,
     /// How much fixed time had passed (`Time<Fixed>`): sounds, animation and the like measure time
     /// with it, so a replay must not run it twice.
     fixed_elapsed: Duration,
-    /// Game entities with a `PhysicsBody` at capture time.
-    game_bodies: BTreeSet<Entity>,
-    /// Their names, for error messages after they are gone.
-    names: BTreeMap<Entity, String>,
+    /// Game entities with a `PhysicsBody` at capture time (shared with the snapshots before it
+    /// while no body was added or removed, see [`BodyListCache`]).
+    game_bodies: Arc<BTreeSet<Entity>>,
+    /// Their and their proxies' names, for error messages after they are gone.
+    names: Arc<BTreeMap<Entity, String>>,
     /// Entities with a Rapier `RigidBody` (the proxies) at capture time.
-    proxies: BTreeSet<Entity>,
+    proxies: Arc<BTreeSet<Entity>>,
     /// Entities that were retired at capture time.
     retired: BTreeSet<Entity>,
     /// Motion requests not applied yet (their bodies did not exist).
@@ -121,22 +126,19 @@ pub fn capture_physics(world: &mut World) -> Result<PhysicsSnapshot, String> {
     let bodies = bodies.clone();
     let colliders = colliders.clone();
     let joints = joints.clone();
+    // Only moving proxies: a fixed body's pose never changes, so its `Transform` needs no rewind.
     let mut transforms = BTreeMap::new();
-    let mut bodies_query = world.query_filtered::<(Entity, &Transform), With<RigidBody>>();
-    for (entity, transform) in bodies_query.iter(world) {
-        transforms.insert(entity, *transform);
-    }
-    let mut game_query = world.query_filtered::<Entity, With<PhysicsBody>>();
-    let game_bodies: BTreeSet<Entity> = game_query.iter(world).collect();
-    let mut proxy_query = world.query_filtered::<Entity, With<RigidBody>>();
-    let proxies: BTreeSet<Entity> = proxy_query.iter(world).collect();
-    let mut names = BTreeMap::new();
-    let mut name_query = world.query::<(Entity, &Name)>();
-    for (entity, name) in name_query.iter(world) {
-        if game_bodies.contains(&entity) || proxies.contains(&entity) {
-            names.insert(entity, name.as_str().to_string());
+    let mut bodies_query = world.query::<(Entity, &Transform, &RigidBody)>();
+    for (entity, transform, kind) in bodies_query.iter(world) {
+        if *kind != RigidBody::Fixed {
+            transforms.insert(entity, *transform);
         }
     }
+    let BodyLists {
+        game_bodies,
+        proxies,
+        names,
+    } = body_lists(world);
     let mut retired_query = world.query_filtered::<Entity, With<RetiredEntity>>();
     let retired: BTreeSet<Entity> = retired_query.iter(world).collect();
     let rng = world.get_resource::<SimulationRng>().cloned();
@@ -162,6 +164,64 @@ pub fn capture_physics(world: &mut World) -> Result<PhysicsSnapshot, String> {
         proxies,
         retired,
     })
+}
+
+/// The body entities and names of one capture.
+struct BodyLists {
+    game_bodies: Arc<BTreeSet<Entity>>,
+    proxies: Arc<BTreeSet<Entity>>,
+    names: Arc<BTreeMap<Entity, String>>,
+}
+
+/// The last capture's body lists, keyed by the exact entity lists in query order (decided
+/// 2026-12-02, Dungeon-Crawler's mines in all twelve gate slots): a predicting client captures every
+/// tick, and building sets and name strings of about 3000 bodies and proxies each time cost more
+/// than copying the physics world itself. While no body is added or removed the lists are equal and
+/// the sets are shared; any change rebuilds them.
+#[derive(Resource, Default)]
+struct BodyListCache {
+    game_order: Vec<Entity>,
+    proxy_order: Vec<Entity>,
+    game_bodies: Arc<BTreeSet<Entity>>,
+    proxies: Arc<BTreeSet<Entity>>,
+    names: Arc<BTreeMap<Entity, String>>,
+}
+
+fn body_lists(world: &mut World) -> BodyLists {
+    let mut game_query = world.query_filtered::<Entity, With<PhysicsBody>>();
+    let game_order: Vec<Entity> = game_query.iter(world).collect();
+    let mut proxy_query = world.query_filtered::<Entity, With<RigidBody>>();
+    let proxy_order: Vec<Entity> = proxy_query.iter(world).collect();
+    let cache = world.get_resource::<BodyListCache>();
+    if let Some(cache) = cache
+        && cache.game_order == game_order
+        && cache.proxy_order == proxy_order
+    {
+        return BodyLists {
+            game_bodies: Arc::clone(&cache.game_bodies),
+            proxies: Arc::clone(&cache.proxies),
+            names: Arc::clone(&cache.names),
+        };
+    }
+    let names: BTreeMap<Entity, String> = game_order
+        .iter()
+        .chain(&proxy_order)
+        .filter_map(|entity| Some((*entity, world.get::<Name>(*entity)?.as_str().to_string())))
+        .collect();
+    let cache = BodyListCache {
+        game_bodies: Arc::new(game_order.iter().copied().collect()),
+        proxies: Arc::new(proxy_order.iter().copied().collect()),
+        names: Arc::new(names),
+        game_order,
+        proxy_order,
+    };
+    let lists = BodyLists {
+        game_bodies: Arc::clone(&cache.game_bodies),
+        proxies: Arc::clone(&cache.proxies),
+        names: Arc::clone(&cache.names),
+    };
+    world.insert_resource(cache);
+    lists
 }
 
 /// Rewinds the physics state to `snapshot`.

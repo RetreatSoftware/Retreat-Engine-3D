@@ -56,6 +56,7 @@ impl Plugin for PhysicsPlugin {
             .get_resource::<Time<Fixed>>()
             .expect("PhysicsPlugin needs Bevy's TimePlugin first (it owns the fixed timestep)")
             .timestep();
+        app.init_resource::<crate::cast_index::CastIndex>();
         add_physics_queries(app);
         crate::navigation_commands::add_navigation_commands(app);
         add_character_stepping_commands(app);
@@ -100,6 +101,14 @@ impl Plugin for PhysicsPlugin {
                         .after(PhysicsControlSystems)
                         .before(PhysicsSet::SyncBackend),
                     (configure_character_bodies, apply_collision_groups)
+                        .after(PhysicsSet::SyncBackend)
+                        .before(PhysicsSet::StepSimulation),
+                    // Casts find bodies through the index (`cast_index.rs`).
+                    (
+                        crate::cast_index::prune_cast_index,
+                        crate::cast_index::index_new_bodies,
+                    )
+                        .chain()
                         .after(PhysicsSet::SyncBackend)
                         .before(PhysicsSet::StepSimulation),
                     (copy_proxy_poses_to_owners, sync_body_readouts)

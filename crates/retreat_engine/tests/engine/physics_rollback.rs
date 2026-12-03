@@ -299,3 +299,32 @@ fn a_retired_body_is_despawned_after_the_rollback_window() {
         "purged after the window"
     );
 }
+
+/// Snapshots share their body lists while no body changes (`BodyListCache`); a body added
+/// between two captures must still be known to the later one, so its direct despawn is named.
+#[test]
+fn a_body_added_between_captures_is_in_the_later_snapshot() {
+    let mut app = test_app();
+    drop_boxes(&mut app, 4);
+    run_ticks(&mut app, 5);
+    let _earlier = capture_physics(app.world_mut()).expect("capture");
+    let _unchanged = capture_physics(app.world_mut()).expect("capture");
+    spawn_physics_box(app.world_mut(), "late_box", Vec3::new(8.0, 2.0, 8.0), 0.8);
+    run_ticks(&mut app, 2);
+    let later = capture_physics(app.world_mut()).expect("capture");
+    let mut query = app.world_mut().query::<(Entity, &Name)>();
+    let late = query
+        .iter(app.world())
+        .find(|(_, name)| name.as_str() == "late_box")
+        .map(|(entity, _)| entity)
+        .expect("late_box exists");
+    app.world_mut().despawn(late);
+    let error = restore_physics(app.world_mut(), &later).unwrap_err();
+    assert_eq!(
+        error,
+        RollbackError::BodiesDespawned(vec![
+            "late_box".to_string(),
+            "late_box/physics".to_string()
+        ])
+    );
+}

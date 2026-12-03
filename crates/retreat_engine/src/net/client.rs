@@ -114,8 +114,11 @@ pub struct ClientStats {
 
 /// One tick of a client's history.
 struct HistoryEntry {
-    /// Physics state after the client simulated this tick.
-    snapshot: PhysicsSnapshot,
+    /// Physics state after the client simulated this tick; `None` on a client that takes the
+    /// server's values (`NetClient::takes_server_values`): it never rewinds, and a copy of the whole
+    /// physics world every tick (every static map piece included) was most of a bot's tick
+    /// (decided 2026-12-02, Dungeon-Crawler's mines in all twelve gate slots).
+    snapshot: Option<PhysicsSnapshot>,
     /// Replicated bodies and module states after this tick.
     state: ReplicatedState,
     /// The command lines the client ran just before this tick.
@@ -523,7 +526,8 @@ fn client_after_tick(world: &mut World) {
         client.tick += 1;
         client.tick
     };
-    let snapshot = capture_physics(world).expect("a client has physics");
+    let snapshot = (!world.resource::<NetClient>().takes_server_values)
+        .then(|| capture_physics(world).expect("a client has physics"));
     let state = read_replicated_state(world);
     let mut client = world.resource_mut::<NetClient>();
     let inputs = std::mem::take(&mut client.current_inputs);
@@ -792,12 +796,16 @@ fn correct(
         .history
         .remove(&server_tick)
         .expect("checked above");
-    let restore = restore_physics(world, &entry.snapshot);
+    // A client without snapshots (it takes the server's values) never gets here; refuse anyway.
+    let restored = entry
+        .snapshot
+        .as_ref()
+        .is_some_and(|snapshot| restore_physics(world, snapshot).is_ok());
     world
         .resource_mut::<NetClient>()
         .history
         .insert(server_tick, entry);
-    if restore.is_err() {
+    if !restored {
         world.resource_mut::<NetClient>().stats.refused_rollbacks += 1;
         return;
     }
