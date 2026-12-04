@@ -13,8 +13,8 @@ import { MAX_BROWSERS, acquireBrowserSlot, tryTakeSlot } from "./browser_slots.m
 const folder = () => mkdtempSync(join(tmpdir(), "retreat-slots-test-"));
 const holder = (runner, browser = null) => ({ runner, browser, script: `script-${runner}`, since: "now" });
 
-test("the user's limit is five browsers", () => {
-  assert.equal(MAX_BROWSERS, 5);
+test("the user's limit is one browser", () => {
+  assert.equal(MAX_BROWSERS, 1);
 });
 
 test("two slots are taken, a third script finds none until one is freed", async () => {
