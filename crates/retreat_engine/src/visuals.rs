@@ -19,6 +19,7 @@
 //! `visual.set_motion <name> <turn> <bob_height> <bob_seconds>`, `visual.spawn_prop <name> <x> <y> <z>`
 //! (a synced entity without a body, for scripts),
 //! `visual.set_character <name> <model|shape> <scale> <offset_y> <yaw>`,
+//! `visual.hit_flash <name>`, `assert.hit_flash <name> <red|white|none>` (`hit_flash.rs`),
 //! `visual.play <name> <clip> <speed>`, `assert.visual_ready <name>`.
 
 use bevy::light::NotShadowCaster;
@@ -70,6 +71,7 @@ impl Plugin for VisualsPlugin {
                 build_box_visuals,
                 move_visuals,
                 apply_entity_colors,
+                crate::hit_flash::apply_hit_flashes,
                 apply_hidden_visuals,
             )
                 .chain()
@@ -85,6 +87,16 @@ impl Plugin for VisualsPlugin {
             "visual.set_color_flat",
             "visual.set_color_flat <name> <red> <green> <blue>",
             set_color_flat_command,
+        )
+        .register_command(
+            "visual.hit_flash",
+            "visual.hit_flash <name>",
+            crate::hit_flash::hit_flash_command,
+        )
+        .register_command(
+            "assert.hit_flash",
+            "assert.hit_flash <name> <red|white|none>",
+            crate::hit_flash::assert_hit_flash_command,
         )
         .register_command(
             "visual.set_sphere",
@@ -495,6 +507,8 @@ fn set_sphere_command(world: &mut World, args: &CommandArgs) -> CommandResult {
 #[derive(Component)]
 struct KeepsColor;
 
+// A system: its queries are its inputs.
+#[allow(clippy::type_complexity)]
 fn apply_entity_colors(
     colored: Query<(Entity, &EntityColor, Has<EntityColorFlat>)>,
     children: Query<&Children>,
@@ -503,7 +517,8 @@ fn apply_entity_colors(
             &mut MeshMaterial3d<StandardMaterial>,
             Option<&mut AppliedColor>,
         ),
-        Without<KeepsColor>,
+        // A flashing part is colored again once its flash has ended.
+        (Without<KeepsColor>, Without<crate::hit_flash::FlashedPart>),
     >,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,

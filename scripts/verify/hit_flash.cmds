@@ -1,0 +1,16 @@
+# visual.hit_flash: the model is drawn flat red, then flat white (0.1 s each), then as before.
+# Open hit_flash_before, hit_flash_red, hit_flash_white, hit_flash_after.
+model.spawn flash_fox models/Fox.glb 0 0 1.5 0.02
+wait 4
+snapshot hit_flash_before
+visual.hit_flash flash_fox
+wait 2
+assert.hit_flash flash_fox red
+snapshot hit_flash_red
+wait 4
+assert.hit_flash flash_fox white
+snapshot hit_flash_white
+wait 8
+assert.hit_flash flash_fox none
+snapshot hit_flash_after
+quit

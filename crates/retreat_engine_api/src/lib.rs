@@ -183,5 +183,6 @@ pub use ui_panel::{
 pub use visual_effects::{EFFECT_MEMORY_TICKS, EffectTime, VisualEffect, VisualEffects};
 pub use visuals::{
     BoxVisual, CharacterVisual, DrawnPose, DrawnPoseSystems, EntityColor, EntityColorFlat,
-    HideVisuals, RemoteInterpolation, RenderSmoothing, SphereVisual, VisualMotion,
+    HIT_FLASH_RED_SECONDS, HIT_FLASH_WHITE_SECONDS, HideVisuals, HitFlash, HitFlashPhase,
+    RemoteInterpolation, RenderSmoothing, SphereVisual, VisualMotion,
 };

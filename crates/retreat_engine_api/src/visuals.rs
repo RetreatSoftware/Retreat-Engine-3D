@@ -216,3 +216,33 @@ mod tests {
         }
     }
 }
+
+/// Seconds a [`HitFlash`] draws the entity flat red.
+pub const HIT_FLASH_RED_SECONDS: f32 = 0.1;
+/// Seconds it then draws the entity flat white.
+pub const HIT_FLASH_WHITE_SECONDS: f32 = 0.1;
+
+/// "This was just hit": the entity and everything below it is drawn flat red, then flat white,
+/// then as before. Insert it again to restart; the engine removes it when over. Render only.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct HitFlash;
+
+/// The two colors of a [`HitFlash`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitFlashPhase {
+    Red,
+    White,
+}
+
+impl HitFlashPhase {
+    /// The phase `seconds` after the hit, or `None` when the flash is over. Pure.
+    pub fn at(seconds: f32) -> Option<Self> {
+        if seconds < HIT_FLASH_RED_SECONDS {
+            Some(Self::Red)
+        } else if seconds < HIT_FLASH_RED_SECONDS + HIT_FLASH_WHITE_SECONDS {
+            Some(Self::White)
+        } else {
+            None
+        }
+    }
+}

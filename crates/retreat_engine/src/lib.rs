@@ -19,6 +19,7 @@ mod command_script;
 mod entity_names;
 mod gpu_pipeline_errors;
 mod headless;
+mod hit_flash;
 mod input_actions;
 mod intangibility;
 mod launch_options;
