@@ -9,7 +9,9 @@
 //!   appear later (a model that finishes loading).
 //!
 //! - `HideVisuals` hides an entity and everything below it.
-//! - `SphereVisual` is a child `<name>/sphere`, `BoxVisual` a child `<name>/box`.
+//! - `SphereVisual` is a child `<name>/sphere`, `BoxVisual` a child `<name>/box`, `DiscVisual` a
+//!   child `<name>/disc` (`disc_visual.rs`).
+//! - `MaterialGlow` scales named glTF materials' emissive light (`material_glow.rs`).
 //! - Every visual child keeps its place relative to its owner in `VisualBase`; one system writes its
 //!   `Transform` from that and the owner's `VisualMotion`.
 //!
@@ -20,6 +22,9 @@
 //! (a synced entity without a body, for scripts),
 //! `visual.set_character <name> <model|shape> <scale> <offset_y> <yaw>`,
 //! `visual.hit_flash <name>`, `assert.hit_flash <name> <red|white|none>` (`hit_flash.rs`),
+//! `visual.set_disc <name> <radius> <inner_radius> <r> <g> <b> <opacity>`,
+//! `assert.disc <name> <shown|gone> [radius]`, `visual.material_glow <name> <material> <factor>`,
+//! `assert.material_glow <name> <material> <min> <max>`,
 //! `visual.play <name> <clip> <speed>`, `assert.visual_ready <name>`.
 
 use bevy::light::NotShadowCaster;
@@ -41,7 +46,7 @@ pub const VISUAL_NAME_SUFFIX: &str = "/visual";
 
 /// On a visual child: where it sits relative to its owner before any `VisualMotion`.
 #[derive(Component, Clone, Copy)]
-struct VisualBase(Transform);
+pub(crate) struct VisualBase(pub(crate) Transform);
 
 /// On the owner: what its visual child was built from.
 #[derive(Component)]
@@ -69,8 +74,10 @@ impl Plugin for VisualsPlugin {
                 build_character_visuals,
                 build_sphere_visuals,
                 build_box_visuals,
+                crate::disc_visual::build_disc_visuals,
                 move_visuals,
                 apply_entity_colors,
+                crate::material_glow::apply_material_glows,
                 crate::hit_flash::apply_hit_flashes,
                 apply_hidden_visuals,
             )
@@ -107,6 +114,26 @@ impl Plugin for VisualsPlugin {
             "visual.set_box",
             "visual.set_box <name> <width> <height> <depth> <red> <green> <blue> <glow>",
             set_box_command,
+        )
+        .register_command(
+            "visual.set_disc",
+            "visual.set_disc <name> <radius> <inner_radius> <red> <green> <blue> <opacity>",
+            crate::disc_visual::set_disc_command,
+        )
+        .register_command(
+            "assert.disc",
+            "assert.disc <name> <shown|gone> [radius]",
+            crate::disc_visual::assert_disc_command,
+        )
+        .register_command(
+            "visual.material_glow",
+            "visual.material_glow <name> <material> <factor>",
+            crate::material_glow::material_glow_command,
+        )
+        .register_command(
+            "assert.material_glow",
+            "assert.material_glow <name> <material> <min> <max>",
+            crate::material_glow::assert_material_glow_command,
         )
         .register_command(
             "visual.set_motion",

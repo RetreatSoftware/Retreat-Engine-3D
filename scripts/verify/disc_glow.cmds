@@ -1,0 +1,25 @@
+# Ground discs and material glow (2026-12-06, Dungeon-Crawler's Crystal Crawler telegraph and
+# crystal light): `visual.set_disc` draws a level see-through disc or ring on the ground,
+# `visual.material_glow` scales one named glTF material's emissive light.
+# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/disc_glow.cmds
+# Expected picture disc_glow.png: in front of the fox, on the ground, a wide faint orange disc with a
+# bright orange ring on its edge and a smaller, stronger red disc in its middle; all flat on the
+# ground, the floor visible through them.
+model.spawn glow_fox models/Fox.glb 0 0 -1.5 0.02
+visual.spawn_prop warn_fill 0 0.03 1.5
+visual.set_disc warn_fill 2.5 0 1 0.55 0.1 0.25
+visual.spawn_prop warn_edge 0 0.035 1.5
+visual.set_disc warn_edge 2.5 2.38 1 0.55 0.1 0.85
+visual.spawn_prop warn_core 0 0.04 1.5
+visual.set_disc warn_core 1.0 0 1 0.15 0.05 0.45
+visual.material_glow glow_fox fox_material 0.5
+wait 4
+assert.disc warn_fill shown 2.5
+assert.disc warn_edge shown 2.5
+assert.disc warn_core shown 1.0
+assert.material_glow glow_fox fox_material 0.49 0.51
+camera.set_position sandbox_camera 0 5 9
+camera.look_at sandbox_camera 0 0 0.5
+wait 2
+snapshot disc_glow
+quit

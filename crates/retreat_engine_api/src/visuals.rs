@@ -246,3 +246,109 @@ impl HitFlashPhase {
         }
     }
 }
+
+/// A flat, see-through disc (or ring) lying level at the entity's place: a warning circle on the
+/// ground (an area attack's telegraph, 2026-12-06). Drawn unlit, so it reads in a dark cave, on both
+/// sides, casting no shadow. Render only. Place the entity a few centimetres above the floor.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[require(Transform, Visibility)]
+pub struct DiscVisual {
+    /// Outer radius, metres.
+    pub radius: f32,
+    /// 0 draws a full disc; more draws a ring from here to `radius`.
+    pub inner_radius: f32,
+    pub color: Color,
+    /// 0 invisible to 1 solid.
+    pub opacity: f32,
+}
+
+impl DiscVisual {
+    /// `Ok` when the numbers make sense, otherwise a message saying what is wrong.
+    pub fn validate(&self) -> Result<(), String> {
+        let sizes_ok = self.radius.is_finite()
+            && self.radius > 0.0
+            && self.inner_radius.is_finite()
+            && self.inner_radius >= 0.0
+            && self.inner_radius < self.radius;
+        if sizes_ok && (0.0..=1.0).contains(&self.opacity) {
+            Ok(())
+        } else {
+            Err(format!(
+                "a disc needs a radius above 0, an inner radius from 0 up to below it and an opacity from 0 to 1, got {self:?}"
+            ))
+        }
+    }
+}
+
+/// How bright one named glTF material of the entity's model shines: `factor` times its own
+/// emissive light (1 as modelled, 0 dark, 3 three times as bright).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialGlowFactor {
+    /// The material's name in the glTF file (`monsters_glow_crystal`).
+    pub material: String,
+    pub factor: f32,
+}
+
+/// Scales the emissive light of named materials of the model at or below the entity (a monster's
+/// crystals lighting up before an attack, its eyes going dark on death; 2026-12-06). Each matching
+/// part gets its own copy of its material, so other entities with the same model are untouched.
+/// Parts in a [`HitFlash`] keep flashing and take the glow back after it. Not combined with
+/// [`EntityColor`] on the same model. Render only.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct MaterialGlow(pub Vec<MaterialGlowFactor>);
+
+impl MaterialGlow {
+    /// The factor wanted for `material`, if it is listed.
+    pub fn factor_of(&self, material: &str) -> Option<f32> {
+        self.0
+            .iter()
+            .find(|entry| entry.material == material)
+            .map(|entry| entry.factor)
+    }
+}
+
+#[cfg(test)]
+mod disc_and_glow_tests {
+    use super::*;
+
+    #[test]
+    fn disc_numbers_are_validated() {
+        let disc = DiscVisual {
+            radius: 2.5,
+            inner_radius: 2.4,
+            color: Color::WHITE,
+            opacity: 0.5,
+        };
+        assert_eq!(disc.validate(), Ok(()));
+        for bad in [
+            DiscVisual {
+                radius: 0.0,
+                ..disc
+            },
+            DiscVisual {
+                inner_radius: 2.5,
+                ..disc
+            },
+            DiscVisual {
+                inner_radius: -0.1,
+                ..disc
+            },
+            DiscVisual {
+                opacity: 1.5,
+                ..disc
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_glow_names_its_materials() {
+        let glow = MaterialGlow(vec![MaterialGlowFactor {
+            material: "crystal".into(),
+            factor: 3.0,
+        }]);
+        assert_eq!(glow.factor_of("crystal"), Some(3.0));
+        assert_eq!(glow.factor_of("eyes"), None);
+    }
+}
