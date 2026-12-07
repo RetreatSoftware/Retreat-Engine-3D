@@ -154,7 +154,7 @@ pub use save_store::{
     MemorySaveBackend, SAVE_FORMAT_VERSION, SaveBackend, SaveError, SaveStore, SavedData,
     decode_save, encode_save, is_valid_module_id, serde_json,
 };
-pub use simulation_rng::SimulationRng;
+pub use simulation_rng::{SimulationRng, SimulationSeed};
 pub use sound_events::{
     DEFAULT_SOUND_REACH, SOUND_FULL_VOLUME_DISTANCE, SoundEvent, SoundEvents, SoundListener,
     SoundMix, SoundPosition, spatial_mix,

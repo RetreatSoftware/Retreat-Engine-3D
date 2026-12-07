@@ -67,7 +67,7 @@ use bevy::render::RenderPlugin;
 use bevy::render::settings::WgpuSettings;
 use bevy::window::ExitCondition;
 use bevy::winit::{WinitPlugin, WinitSettings};
-use retreat_engine_api::{CommandRegistry, SimulationRng};
+use retreat_engine_api::{CommandRegistry, SimulationRng, SimulationSeed};
 
 pub use animation::AnimationCommandsPlugin;
 pub use asset_paths::{AssetLocation, resolve_asset_location};
@@ -390,7 +390,8 @@ impl Plugin for RetreatCommandsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CommandRegistry>()
             .init_resource::<PendingCommandWork>()
-            .insert_resource(SimulationRng::from_seed(self.seed));
+            .insert_resource(SimulationRng::from_seed(self.seed))
+            .insert_resource(SimulationSeed(self.seed));
         builtin_commands::register_builtin_commands(app);
         if let Some(script) = &self.command_script {
             app.add_plugins(command_script::CommandScriptPlugin {
