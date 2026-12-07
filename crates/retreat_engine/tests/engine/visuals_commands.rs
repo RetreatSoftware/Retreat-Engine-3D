@@ -135,6 +135,56 @@ fn a_disc_is_a_level_child_that_follows_its_numbers_and_goes_with_the_component(
     run_command_line(app.world_mut(), "assert.disc warn gone").expect("gone");
 }
 
+#[test]
+fn a_ground_rect_is_a_level_child_scaled_to_its_size_and_goes_with_the_component() {
+    let mut app = app(true);
+    run_command_line(app.world_mut(), "visual.spawn_prop slam 1 0.03 2").expect("prop");
+    run_command_line(
+        app.world_mut(),
+        "visual.set_ground_rect slam 3 4.5 0.2 0.8 1 0.3",
+    )
+    .expect("rect");
+    app.update();
+    let child = |app: &mut App| {
+        let mut query = app.world_mut().query::<(Entity, &Name, &Transform)>();
+        query
+            .iter(app.world())
+            .find(|(_, name, _)| name.as_str() == "slam/rect")
+            .map(|(entity, _, transform)| (entity, *transform))
+    };
+    let (_, transform) = child(&mut app).expect("the rect child");
+    assert!((transform.scale.x - 3.0).abs() < 1e-5, "{transform:?}");
+    assert!((transform.scale.y - 4.5).abs() < 1e-5, "{transform:?}");
+    assert!(
+        (transform.rotation * Vec3::Z).dot(Vec3::Y) > 0.999,
+        "the face points up: {transform:?}"
+    );
+    // The length (the square's Y) runs along the owner's Z.
+    assert!((transform.rotation * Vec3::Y).dot(Vec3::Z).abs() > 0.999);
+    run_command_line(app.world_mut(), "assert.ground_rect slam shown 3 4.5").expect("shown");
+    assert!(run_command_line(app.world_mut(), "assert.ground_rect slam shown 3 2").is_err());
+    assert!(run_command_line(app.world_mut(), "visual.set_ground_rect slam 0 4 1 1 1 1").is_err());
+    run_command_line(
+        app.world_mut(),
+        "visual.set_ground_rect slam 3 6 0.2 0.8 1 0.3",
+    )
+    .expect("grown");
+    app.update();
+    let (_, grown) = child(&mut app).expect("still one child");
+    assert!((grown.scale.y - 6.0).abs() < 1e-5);
+    let owner = retreat_engine_api_entity(&mut app, "slam");
+    app.world_mut()
+        .entity_mut(owner)
+        .remove::<retreat_engine_api::GroundRectVisual>();
+    app.update();
+    app.update();
+    assert!(
+        child(&mut app).is_none(),
+        "the rect went with its component"
+    );
+    run_command_line(app.world_mut(), "assert.ground_rect slam gone").expect("gone");
+}
+
 fn retreat_engine_api_entity(app: &mut App, wanted: &str) -> Entity {
     let mut query = app.world_mut().query::<(Entity, &Name)>();
     query

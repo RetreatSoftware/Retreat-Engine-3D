@@ -1,0 +1,20 @@
+# Ground rectangles (2026-12-07, Dungeon-Crawler's Crystal Behemoth Double Slam telegraph):
+# `visual.set_ground_rect` draws a level see-through rectangle on the ground, its length along the
+# entity's Z.
+# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/ground_rect.cmds
+# Expected picture ground_rect.png: in front of the fox, flat on the ground, a long faint cyan
+# rectangle (3 m wide, 5 m long, running towards the camera) with a brighter, narrower strip in its
+# middle; the floor visible through both.
+model.spawn rect_fox models/Fox.glb 0 0 -2.5 0.02
+visual.spawn_prop slam_area 0 0.03 0.5
+visual.set_ground_rect slam_area 3 5 0.3 0.85 1 0.25
+visual.spawn_prop slam_core 0 0.035 0.5
+visual.set_ground_rect slam_core 0.8 5 0.3 0.85 1 0.6
+wait 4
+assert.ground_rect slam_area shown 3 5
+assert.ground_rect slam_core shown 0.8 5
+camera.set_position sandbox_camera 0 5 9
+camera.look_at sandbox_camera 0 0 0.5
+wait 2
+snapshot ground_rect
+quit

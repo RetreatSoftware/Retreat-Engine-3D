@@ -75,6 +75,7 @@ impl Plugin for VisualsPlugin {
                 build_sphere_visuals,
                 build_box_visuals,
                 crate::disc_visual::build_disc_visuals,
+                crate::ground_rect_visual::build_ground_rect_visuals,
                 move_visuals,
                 apply_entity_colors,
                 crate::material_glow::apply_material_glows,
@@ -124,6 +125,16 @@ impl Plugin for VisualsPlugin {
             "assert.disc",
             "assert.disc <name> <shown|gone> [radius]",
             crate::disc_visual::assert_disc_command,
+        )
+        .register_command(
+            "visual.set_ground_rect",
+            "visual.set_ground_rect <name> <width> <length> <red> <green> <blue> <opacity>",
+            crate::ground_rect_visual::set_ground_rect_command,
+        )
+        .register_command(
+            "assert.ground_rect",
+            "assert.ground_rect <name> <shown|gone> [width length]",
+            crate::ground_rect_visual::assert_ground_rect_command,
         )
         .register_command(
             "visual.material_glow",

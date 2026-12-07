@@ -280,6 +280,38 @@ impl DiscVisual {
     }
 }
 
+/// A flat, see-through rectangle lying level at the entity's place, turned with the entity's
+/// rotation about the up axis: a warning area on the ground in front of a monster (the Crystal
+/// Behemoth's Double Slam, 2026-12-07). `size.x` is its width across the entity's local X, `size.y`
+/// its length along local Z, centred on the entity. Drawn like [`DiscVisual`]: unlit, on both sides,
+/// casting no shadow. Render only. Place the entity a few centimetres above the floor.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[require(Transform, Visibility)]
+pub struct GroundRectVisual {
+    /// Width (local X) and length (local Z), metres.
+    pub size: Vec2,
+    pub color: Color,
+    /// 0 invisible to 1 solid.
+    pub opacity: f32,
+}
+
+impl GroundRectVisual {
+    /// `Ok` when the numbers make sense, otherwise a message saying what is wrong.
+    pub fn validate(&self) -> Result<(), String> {
+        let sizes_ok = self.size.x.is_finite()
+            && self.size.y.is_finite()
+            && self.size.x > 0.0
+            && self.size.y > 0.0;
+        if sizes_ok && (0.0..=1.0).contains(&self.opacity) {
+            Ok(())
+        } else {
+            Err(format!(
+                "a ground rectangle needs a width and a length above 0 and an opacity from 0 to 1, got {self:?}"
+            ))
+        }
+    }
+}
+
 /// How bright one named glTF material of the entity's model shines: `factor` times its own
 /// emissive light (1 as modelled, 0 dark, 3 three times as bright).
 #[derive(Clone, Debug, PartialEq)]
@@ -310,6 +342,32 @@ impl MaterialGlow {
 #[cfg(test)]
 mod disc_and_glow_tests {
     use super::*;
+
+    #[test]
+    fn ground_rect_numbers_are_validated() {
+        let rect = GroundRectVisual {
+            size: Vec2::new(3.0, 4.0),
+            color: Color::WHITE,
+            opacity: 0.4,
+        };
+        assert_eq!(rect.validate(), Ok(()));
+        for bad in [
+            GroundRectVisual {
+                size: Vec2::new(0.0, 4.0),
+                ..rect
+            },
+            GroundRectVisual {
+                size: Vec2::new(3.0, f32::NAN),
+                ..rect
+            },
+            GroundRectVisual {
+                opacity: -0.1,
+                ..rect
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn disc_numbers_are_validated() {

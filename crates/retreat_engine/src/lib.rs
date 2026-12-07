@@ -19,6 +19,7 @@ mod command_script;
 mod disc_visual;
 mod entity_names;
 mod gpu_pipeline_errors;
+mod ground_rect_visual;
 mod headless;
 mod hit_flash;
 mod input_actions;
