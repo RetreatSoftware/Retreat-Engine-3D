@@ -26,6 +26,7 @@ mod hit_flash;
 mod input_actions;
 mod intangibility;
 mod launch_options;
+mod map_zones;
 mod material;
 mod material_glow;
 mod mipmapped_image;
@@ -89,6 +90,7 @@ pub use launch_options::{
     BotsLaunch, DEFAULT_SEED, LaunchOptions, MAX_BOTS_PER_PROCESS, NetLaunch, ServerOffer,
     WebServeLaunch,
 };
+pub use map_zones::{HiddenByMapZone, OutOfPhysics};
 pub use material::{MaterialCommandsPlugin, TEXTURE_FILE_EXTENSIONS};
 pub use mipmapped_image::{
     MIPMAPPED_IMAGE_EXTENSION, MipmappedImagePlugin, mip_level_count, rgba8_mip_chain,

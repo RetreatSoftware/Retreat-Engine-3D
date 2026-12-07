@@ -76,6 +76,7 @@ mod game_camera;
 mod input_actions;
 mod intangible;
 mod lag_compensation;
+mod map_zones;
 mod navigation;
 mod net;
 mod net_interest;
@@ -120,6 +121,7 @@ pub use lag_compensation::{
     ArcCast, LagCaster, MAX_REWIND_TICKS, NetViewTick, arc_directions, cast_arc_at, cast_ray_at,
     cast_shape_at,
 };
+pub use map_zones::{ActiveMapZones, MapZone, MapZoneSystems};
 pub use navigation::{MAX_NAV_CELLS, NavGrid, NavGridSettings, nav_boxes_from_world, path_length};
 pub use net::{
     AcceptEveryone, AppNetExt, MAX_IDENTITY_TOKEN_BYTES, NetAllowedCommands, NetClientIdentity,

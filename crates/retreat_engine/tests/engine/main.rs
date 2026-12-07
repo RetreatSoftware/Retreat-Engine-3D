@@ -13,6 +13,7 @@ mod audio_commands;
 mod camera_commands;
 mod command_script_runner;
 mod input_actions_commands;
+mod map_zones;
 mod material_commands;
 mod model_commands;
 mod net_character;

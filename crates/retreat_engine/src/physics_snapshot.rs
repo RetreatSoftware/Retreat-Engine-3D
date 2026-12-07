@@ -25,6 +25,10 @@
 //!   un-retired by `restore_physics`; the replay retires it again. A moving body's Rapier state comes
 //!   back with the snapshot; a fixed one's from [`FixedBodiesBeforeRetirement`], recorded when it was
 //!   retired (a fixed body is the same at the capture and at its retirement).
+//! - A fixed body whose map zone turned off or on after the capture (`map_zones.rs`) gets back the
+//!   Rapier state it had at the capture, from [`FixedBodyZoneChanges`] (recorded just before every
+//!   change; a fixed body's state only changes there), and its out-of-physics marker with it; the
+//!   replay applies the zones again.
 //! - A body despawned directly after the capture cannot be brought back (its game entity's other
 //!   components are not ours to recreate), so `restore_physics` refuses with
 //!   [`RollbackError::BodiesDespawned`] and changes nothing. Remove bodies with `RemovePhysicsBody`.
@@ -144,6 +148,7 @@ pub(crate) fn add_snapshot_bookkeeping(app: &mut App) {
     app.insert_resource(RapierWriteback(writeback));
     app.init_resource::<BodyListVersion>()
         .init_resource::<FixedBodiesBeforeRetirement>()
+        .init_resource::<FixedBodyZoneChanges>()
         .add_observer(note_body_component_added)
         .add_observer(note_body_component_removed)
         .add_observer(note_rapier_body_added)
@@ -206,9 +211,11 @@ fn note_body_component_removed(
     removed: On<Remove<(PhysicsBody, RigidBody, RapierColliderHandle)>>,
     mut version: ResMut<BodyListVersion>,
     mut before_retirement: ResMut<FixedBodiesBeforeRetirement>,
+    mut zone_changes: ResMut<FixedBodyZoneChanges>,
 ) {
     version.version += 1;
     before_retirement.0.remove(&removed.entity);
+    zone_changes.0.remove(&removed.entity);
 }
 
 /// bevy_rapier inserts `RapierRigidBodyHandle` right after it put the body into Rapier's set, in
@@ -247,27 +254,72 @@ struct RapierParts {
 /// Called by `retire_requested_bodies` just before it disables `proxy`'s body: a fixed body's
 /// Rapier state is kept for a restore to before this tick.
 pub(crate) fn remember_fixed_body_before_retirement(world: &mut World, proxy: Entity) {
+    let Some(parts) = fixed_body_parts(world, proxy) else {
+        return;
+    };
+    if let Some(mut kept) = world.get_resource_mut::<FixedBodiesBeforeRetirement>() {
+        kept.0.insert(proxy, parts);
+    }
+}
+
+/// A fixed body's Rapier body and colliders as they are now, by its proxy; `None` for a proxy
+/// without a Rapier body or with a moving one.
+fn fixed_body_parts(world: &mut World, proxy: Entity) -> Option<RapierParts> {
     let mut contexts = world.query::<(&RapierRigidBodySet, &RapierContextColliders)>();
-    let Ok((bodies, colliders)) = contexts.single(world) else {
-        return;
-    };
-    let Some(handle) = bodies.entity2body().get(&proxy).copied() else {
-        return;
-    };
-    let Some(body) = bodies.bodies.get(handle).filter(|body| body.is_fixed()) else {
-        return;
-    };
-    let parts = RapierParts {
+    let (bodies, colliders) = contexts.single(world).ok()?;
+    let handle = bodies.entity2body().get(&proxy).copied()?;
+    let body = bodies.bodies.get(handle).filter(|body| body.is_fixed())?;
+    Some(RapierParts {
         body: (handle, body.clone()),
         colliders: body
             .colliders()
             .iter()
             .filter_map(|collider| Some((*collider, colliders.colliders.get(*collider)?.clone())))
             .collect(),
+    })
+}
+
+/// The Rapier state of fixed bodies just before each map-zone change inside the rollback window,
+/// by proxy, oldest first, with the fixed time of the tick that made the change (`map_zones.rs`).
+/// Snapshots copy no fixed body, so a restore to before a change writes back the state from the
+/// first change after the snapshot. Entries leave with their proxy or once older than the window.
+#[derive(Resource, Default)]
+pub(crate) struct FixedBodyZoneChanges(HashMap<Entity, Vec<(Duration, RapierParts)>>);
+
+/// Called by `map_zones.rs` just before it switches `proxy`'s fixed body on or off. Returns false
+/// (and records nothing) for a proxy that has no fixed Rapier body.
+pub(crate) fn remember_fixed_body_before_zone_change(world: &mut World, proxy: Entity) -> bool {
+    let Some(parts) = fixed_body_parts(world, proxy) else {
+        return false;
     };
-    if let Some(mut kept) = world.get_resource_mut::<FixedBodiesBeforeRetirement>() {
-        kept.0.insert(proxy, parts);
+    let clock = world.resource::<Time<Fixed>>();
+    let now = clock.elapsed();
+    let window = clock.timestep() * (crate::retired_bodies::ROLLBACK_WINDOW_TICKS as u32 + 1);
+    let Some(mut changes) = world.get_resource_mut::<FixedBodyZoneChanges>() else {
+        return true;
+    };
+    let entries = changes.0.entry(proxy).or_default();
+    entries.retain(|(at, _)| *at + window >= now);
+    entries.push((now, parts));
+    true
+}
+
+/// Takes out every zone change made after `captured` (a snapshot's fixed time) and returns, per
+/// proxy, the state from just before the first of them: the state the body had at the capture.
+fn take_zone_changes_after(world: &mut World, captured: Duration) -> Vec<RapierParts> {
+    let Some(mut changes) = world.get_resource_mut::<FixedBodyZoneChanges>() else {
+        return Vec::new();
+    };
+    let mut before = Vec::new();
+    for entries in changes.0.values_mut() {
+        let Some(first_after) = entries.iter().position(|(at, _)| *at > captured) else {
+            continue;
+        };
+        let mut later = entries.split_off(first_after);
+        before.push(later.swap_remove(0).1);
     }
+    changes.0.retain(|_, entries| !entries.is_empty());
+    before
 }
 
 /// Captures the physics state, or says why that is not possible (no physics context yet).
@@ -516,7 +568,10 @@ fn restore(
                 .collect()
         })
         .unwrap_or_default();
-    write_rapier_state(world, snapshot, &before_retirement, broad_phase);
+    let mut fixed_before = before_retirement;
+    fixed_before.extend(take_zone_changes_after(world, snapshot.fixed_elapsed));
+    write_rapier_state(world, snapshot, &fixed_before, broad_phase);
+    crate::map_zones::after_restore(world);
     // Rewind the fixed clock: a fresh clock with the same step, advanced to the captured time.
     // The time accumulated towards the next tick is real frame time, not simulation state, and
     // stays: dropping it made a client that corrects often run slow (and catch up in bursts), and
@@ -606,8 +661,8 @@ fn remove_rapier_bodies_newest_first(world: &mut World, proxies: &[Entity]) {
 }
 
 /// Writes the captured Rapier state back: moving bodies and their colliders one by one, fixed
-/// bodies retired since the capture from their state before retirement, and the simulation parts
-/// whole. Fixed bodies are not touched.
+/// bodies retired or switched by their map zone since the capture from their state before that,
+/// and the simulation parts whole. Fixed bodies are not touched.
 fn write_rapier_state(
     world: &mut World,
     snapshot: &PhysicsSnapshot,

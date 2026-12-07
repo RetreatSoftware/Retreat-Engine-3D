@@ -58,6 +58,7 @@ impl Plugin for PhysicsPlugin {
             .timestep();
         app.init_resource::<crate::cast_index::CastIndex>();
         crate::physics_snapshot::add_snapshot_bookkeeping(app);
+        crate::map_zones::add_map_zones(app);
         add_physics_queries(app);
         crate::navigation_commands::add_navigation_commands(app);
         add_character_stepping_commands(app);
@@ -239,7 +240,7 @@ fn reject_rapier_components_outside_proxies(world: &mut World) {
 
 /// Creates one proxy per newly added [`PhysicsBody`], in name order, with the same set of
 /// components on every proxy.
-fn create_physics_proxies(world: &mut World) {
+pub(crate) fn create_physics_proxies(world: &mut World) {
     let mut query = world.query_filtered::<(
         Entity,
         Option<&Name>,

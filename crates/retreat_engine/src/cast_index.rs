@@ -12,8 +12,9 @@
 //! grid columns its swept box covers. Entries are added by [`index_new_bodies`] right after the
 //! physics library creates the bodies (the same moment a body became castable before) and pruned
 //! when proxies go away. Everything that can change between casts is checked per candidate when the
-//! cast runs (entity alive, not retired, not intangible, body still in the body set), so a rewind,
-//! a retirement or an intangibility change needs no index update.
+//! cast runs (entity alive, not retired, not intangible, not out of physics by its map zone, body
+//! still in the body set), so a rewind, a map-zone switch, a retirement or an intangibility change
+//! needs no index update.
 //!
 //! Results are unchanged: candidates are sorted by name and get the same exact test as before.
 
@@ -315,7 +316,10 @@ pub(crate) fn is_castable(world: &World, entry: &CastEntry, exclude: &[Entity]) 
     let Ok(owner) = world.get_entity(entry.entity) else {
         return false;
     };
-    if owner.contains::<RetiredEntity>() || owner.contains::<Intangible>() {
+    if owner.contains::<RetiredEntity>()
+        || owner.contains::<Intangible>()
+        || crate::map_zones::is_out_of_physics(&owner)
+    {
         return false;
     }
     owner
