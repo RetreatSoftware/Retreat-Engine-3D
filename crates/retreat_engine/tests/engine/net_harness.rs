@@ -169,6 +169,33 @@ fn a_late_input_is_corrected_and_the_client_converges_to_the_server() {
     assert_clients_converged(&mut harness, 0.05);
 }
 
+/// Regression (engine 087501f, found 2026-12-07 by the default network scenario: client B corrected
+/// on every state, 212 corrections for a limit of 200). A correction writes the server's state into
+/// the restored world and replays; the replay must keep it. After 087501f bevy_rapier's memory of the
+/// proxy poses it last wrote was not restored, so the first replayed step wrote this machine's own
+/// pose back over the server's: a mispredicted box stayed a few centimetres off, awake, and every
+/// later state corrected again. Once everything rests, corrections must stop and the poses agree.
+#[test]
+fn corrections_stop_once_a_mispredicted_world_comes_to_rest() {
+    let mut harness = harness(config(-5, link(6, 0, 0.0), link(2, 0, 0.0)), 1);
+    run_plan(&mut harness, &two_box_plan(), 400);
+    assert!(
+        harness.client(0).stats.corrections > 0,
+        "late inputs mispredict"
+    );
+    harness.run_idle(600);
+    let before = harness.client(0).stats.corrections;
+    harness.run_idle(300);
+    let stats = harness.client(0).stats;
+    assert_eq!(
+        stats.corrections,
+        before,
+        "corrections went on at rest ({} more in 300 ticks): {stats:?}",
+        stats.corrections - before
+    );
+    assert_clients_converged(&mut harness, 1e-3);
+}
+
 #[test]
 fn a_body_removed_during_a_lag_window_with_corrections_pending_converges() {
     // Late inputs keep the client correcting while the removal is predicted, sent and confirmed.

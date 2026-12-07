@@ -138,12 +138,50 @@ impl std::error::Error for RollbackError {}
 /// current and record the order Rapier received bodies in, and [`FixedBodiesBeforeRetirement`].
 /// `PhysicsPlugin` calls it.
 pub(crate) fn add_snapshot_bookkeeping(app: &mut App) {
+    let writeback = app
+        .world_mut()
+        .register_system(bevy_rapier3d::plugin::systems::writeback_rigid_bodies);
+    app.insert_resource(RapierWriteback(writeback));
     app.init_resource::<BodyListVersion>()
         .init_resource::<FixedBodiesBeforeRetirement>()
         .add_observer(note_body_component_added)
         .add_observer(note_body_component_removed)
         .add_observer(note_rapier_body_added)
         .add_observer(note_rapier_body_removed);
+}
+
+/// bevy_rapier's own writeback system, registered once so a restore can run it.
+#[derive(Resource)]
+struct RapierWriteback(bevy::ecs::system::SystemId);
+
+/// Runs bevy_rapier's writeback right after a restore, so its record of the pose it last wrote to
+/// each proxy (`RapierRigidBodySet::last_body_transform_set`, private, so not in the snapshot) is
+/// the restored pose again, and the proxies' `Transform`s are marked changed with that pose.
+///
+/// Why (regression of engine 087501f, found 2026-12-07 by the default network scenario: 212
+/// corrections against a limit of 200): restore used to swap in the cloned body set, which carried
+/// that record from capture time. Since restore writes bodies in place, the live record stayed at
+/// the pose written by the last live step, and that step's pending `Changed<Transform>` survived the
+/// restore. The replay's first step then propagated the proxy's pose, found it different from the
+/// stale record and wrote the client's old pose over the server's state just applied (and woke the
+/// body), so every later state disagreed again and corrections never stopped. After this writeback
+/// the record equals the propagated pose and bevy_rapier sees no game edit. Regression test:
+/// `corrections_stop_once_a_mispredicted_world_comes_to_rest` (`tests/engine/net_harness.rs`).
+fn write_back_rapier_poses(world: &mut World) {
+    let result = match world.get_resource::<RapierWriteback>().map(|found| found.0) {
+        Some(system) => world.run_system(system).map_err(|error| error.to_string()),
+        None => {
+            use bevy::ecs::system::RunSystemOnce;
+            world
+                .run_system_once(bevy_rapier3d::plugin::systems::writeback_rigid_bodies)
+                .map_err(|error| error.to_string())
+        }
+    };
+    if let Err(error) = result {
+        warn!(
+            "restore_physics: bevy_rapier's writeback could not run after the restore ({error});              the replay may write stale proxy poses into Rapier. Is the physics plugin added?"
+        );
+    }
 }
 
 /// Changes whenever a body entity, proxy, Rapier body or Rapier collider appears or disappears, so
@@ -494,14 +532,13 @@ fn restore(
         world.insert_resource(rng.clone());
     }
     // Without change detection: bevy_rapier reads a changed proxy pose as the game moving the body
-    // and would write it into Rapier (waking it), which the run without a rewind never did. The
-    // proxy's `GlobalTransform` keeps the pose bevy_rapier last wrote, so it sees no change; the
-    // next step's writeback brings both up to date.
+    // and would write it into Rapier (waking it), which the run without a rewind never did.
     for (entity, transform) in &snapshot.transforms {
         if let Some(mut current) = world.get_mut::<Transform>(*entity) {
             *current.bypass_change_detection() = *transform;
         }
     }
+    write_back_rapier_poses(world);
     restore_module_state(world, &snapshot.module_state);
     // Predicted spawns that were set aside when the snapshot was taken are set aside again.
     for entity in &snapshot.retired {
