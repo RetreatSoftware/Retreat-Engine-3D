@@ -37,6 +37,35 @@ pub struct BoxVisual {
     pub glow: f32,
 }
 
+/// One pointed, faceted crystal shard drawn at the entity (a boss's crystals rising out of the
+/// floor, 2026-12-07). A six-sided prism, slightly uneven, that ends in a pyramid tip; flat shaded
+/// so each facet catches the light. `size` is its width (local X), height (local Y, base to tip)
+/// and depth (local Z); like a [`BoxVisual`] it is centred on the entity, so the base is at
+/// `-size.y / 2` and the tip at `+size.y / 2`. Render only.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[require(Transform, Visibility)]
+pub struct CrystalVisual {
+    /// Width, height (base to tip) and depth, metres.
+    pub size: Vec3,
+    pub color: Color,
+    /// As [`SphereVisual::glow`].
+    pub glow: f32,
+}
+
+impl CrystalVisual {
+    /// `Ok` when the numbers make sense, otherwise a message saying what is wrong.
+    pub fn validate(&self) -> Result<(), String> {
+        let sizes_ok = self.size.is_finite() && self.size.min_element() >= 0.0;
+        if sizes_ok && self.glow.is_finite() && self.glow >= 0.0 {
+            Ok(())
+        } else {
+            Err(format!(
+                "a crystal needs a width, height and depth of 0 or more and a glow of 0 or more, got {self:?}"
+            ))
+        }
+    }
+}
+
 /// Turns and bobs what is drawn for an entity ([`BoxVisual`], [`SphereVisual`], [`CharacterVisual`]),
 /// around the entity's up axis. The entity itself does not move: casts, distances and the camera see
 /// it where it is. Time is the fixed clock, so a script's picture is the same every run; machines need

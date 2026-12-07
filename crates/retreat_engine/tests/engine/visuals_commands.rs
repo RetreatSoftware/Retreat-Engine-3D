@@ -295,3 +295,44 @@ fn a_material_glow_scales_only_the_named_material_and_gives_it_back() {
         "the original material is back"
     );
 }
+
+#[test]
+fn a_crystal_is_a_child_scaled_to_its_size_and_goes_with_the_component() {
+    let mut app = app(true);
+    run_command_line(app.world_mut(), "visual.spawn_prop shard 0 0.7 0").expect("prop");
+    run_command_line(
+        app.world_mut(),
+        "visual.set_crystal shard 0.4 1.4 0.35 0.2 0.8 1 0.6",
+    )
+    .expect("crystal");
+    assert!(
+        run_command_line(app.world_mut(), "visual.set_crystal shard -1 1 1 1 1 1 0").is_err(),
+        "a negative size is refused"
+    );
+    app.update();
+    let child = |app: &mut App| {
+        let mut query = app.world_mut().query::<(&Name, &Transform)>();
+        query
+            .iter(app.world())
+            .find(|(name, _)| name.as_str() == "shard/crystal")
+            .map(|(_, transform)| *transform)
+    };
+    let transform = child(&mut app).expect("the crystal child");
+    assert!((transform.scale - Vec3::new(0.4, 1.4, 0.35)).length() < 1e-5);
+    run_command_line(
+        app.world_mut(),
+        "visual.set_crystal shard 0.4 0.7 0.35 0.2 0.8 1 0.6",
+    )
+    .expect("lowered");
+    app.update();
+    assert!((child(&mut app).expect("still one child").scale.y - 0.7).abs() < 1e-5);
+    let owner = retreat_engine_api_entity(&mut app, "shard");
+    app.world_mut()
+        .entity_mut(owner)
+        .remove::<retreat_engine_api::CrystalVisual>();
+    app.update();
+    assert!(
+        child(&mut app).is_none(),
+        "the crystal went with its component"
+    );
+}

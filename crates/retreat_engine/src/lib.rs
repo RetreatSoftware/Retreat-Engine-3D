@@ -16,6 +16,7 @@ mod cast_index;
 mod character_stepping;
 mod command_dispatch;
 mod command_script;
+mod crystal_visual;
 mod disc_visual;
 mod entity_names;
 mod gpu_pipeline_errors;

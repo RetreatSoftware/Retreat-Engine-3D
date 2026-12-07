@@ -9,6 +9,7 @@
 //!   appear later (a model that finishes loading).
 //!
 //! - `HideVisuals` hides an entity and everything below it.
+//! - `CrystalVisual` is a child `<name>/crystal`, a pointed faceted shard (`crystal_visual.rs`).
 //! - `SphereVisual` is a child `<name>/sphere`, `BoxVisual` a child `<name>/box`, `DiscVisual` a
 //!   child `<name>/disc` (`disc_visual.rs`).
 //! - `MaterialGlow` scales named glTF materials' emissive light (`material_glow.rs`).
@@ -18,6 +19,7 @@
 //! Commands: `visual.set_color|set_color_flat <name> <r> <g> <b>`, `visual.hide|show <name>`,
 //! `visual.set_sphere <name> <radius> <r> <g> <b> <glow>`,
 //! `visual.set_box <name> <width> <height> <depth> <r> <g> <b> <glow>`,
+//! `visual.set_crystal <name> <width> <height> <depth> <r> <g> <b> <glow>`,
 //! `visual.set_motion <name> <turn> <bob_height> <bob_seconds>`, `visual.spawn_prop <name> <x> <y> <z>`
 //! (a synced entity without a body, for scripts),
 //! `visual.set_character <name> <model|shape> <scale> <offset_y> <yaw>`,
@@ -74,6 +76,7 @@ impl Plugin for VisualsPlugin {
                 build_character_visuals,
                 build_sphere_visuals,
                 build_box_visuals,
+                crate::crystal_visual::build_crystal_visuals,
                 crate::disc_visual::build_disc_visuals,
                 crate::ground_rect_visual::build_ground_rect_visuals,
                 move_visuals,
@@ -125,6 +128,11 @@ impl Plugin for VisualsPlugin {
             "assert.disc",
             "assert.disc <name> <shown|gone> [radius]",
             crate::disc_visual::assert_disc_command,
+        )
+        .register_command(
+            "visual.set_crystal",
+            "visual.set_crystal <name> <width> <height> <depth> <red> <green> <blue> <glow>",
+            crate::crystal_visual::set_crystal_command,
         )
         .register_command(
             "visual.set_ground_rect",
@@ -323,7 +331,7 @@ struct BuiltSphere {
     visual: SphereVisual,
 }
 
-fn glowing_material(color: Color, glow: f32) -> StandardMaterial {
+pub(crate) fn glowing_material(color: Color, glow: f32) -> StandardMaterial {
     StandardMaterial {
         base_color: color,
         emissive: color.to_linear() * glow,

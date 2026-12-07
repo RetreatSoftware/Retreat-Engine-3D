@@ -182,8 +182,8 @@ pub use ui_panel::{
 };
 pub use visual_effects::{EFFECT_MEMORY_TICKS, EffectTime, VisualEffect, VisualEffects};
 pub use visuals::{
-    BoxVisual, CharacterVisual, DiscVisual, DrawnPose, DrawnPoseSystems, EntityColor,
-    EntityColorFlat, GroundRectVisual, HIT_FLASH_RED_SECONDS, HIT_FLASH_WHITE_SECONDS, HideVisuals,
-    HitFlash, HitFlashPhase, MaterialGlow, MaterialGlowFactor, RemoteInterpolation,
+    BoxVisual, CharacterVisual, CrystalVisual, DiscVisual, DrawnPose, DrawnPoseSystems,
+    EntityColor, EntityColorFlat, GroundRectVisual, HIT_FLASH_RED_SECONDS, HIT_FLASH_WHITE_SECONDS,
+    HideVisuals, HitFlash, HitFlashPhase, MaterialGlow, MaterialGlowFactor, RemoteInterpolation,
     RenderSmoothing, SphereVisual, VisualMotion,
 };
