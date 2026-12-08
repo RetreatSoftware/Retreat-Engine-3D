@@ -178,6 +178,9 @@ fn art_placed_later_joins_its_zone_and_goes_with_it() {
     assert!(names(&mut app).is_empty(), "{:?}", names(&mut app));
 }
 
+/// Updates a freed zone's assets may take to leave `Assets` (see the use).
+const ASSET_FREE_UPDATES: usize = 8;
+
 #[test]
 fn a_required_zone_still_loading_holds_input_and_the_script_and_shows_the_loading_screen() {
     let mut app = test_app(Some("wait 100000\n"));
@@ -219,9 +222,18 @@ fn a_required_zone_still_loading_holds_input_and_the_script_and_shows_the_loadin
     run_command_line(app.world_mut(), "perf.assets").unwrap();
 
     // No longer required nor wanted: freed, and the prefab asset goes with it.
+    // Assets free in chains (the prefab holds its scenes' handles), and Bevy does not order the
+    // per-type asset tracking systems, so the scene asset is freed one or two updates after the
+    // prefab (the test failed about 1 run in 10 with exactly two updates). Allow a few.
     app.world_mut().resource_mut::<RequiredArtZones>().0.clear();
-    app.update();
-    app.update();
+    for _ in 0..ASSET_FREE_UPDATES {
+        app.update();
+        let prefabs = app.world().resource::<Assets<Prefab>>().len();
+        let scenes = app.world().resource::<Assets<WorldAsset>>().len();
+        if prefabs == 0 && scenes == 0 {
+            break;
+        }
+    }
     assert_eq!(
         app.world().resource::<Assets<Prefab>>().len(),
         0,
