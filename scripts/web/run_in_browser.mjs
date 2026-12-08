@@ -46,50 +46,13 @@
 // Each run's browser profile is a fresh temp folder that the run deletes when its browser has ended
 // (`browser_profiles.mjs`; before, every run left 0.1-0.6 GB behind).
 
-import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 
-import { createBrowserProfile, removeBrowserProfile, removeStaleBrowserProfiles } from "./browser_profiles.mjs";
-import {
-  GPU_FLAGS,
-  RENDERER_PROBE_EXPRESSION,
-  SWIFTSHADER_FLAGS,
-  chooseRenderer,
-  requestedRenderer,
-} from "./browser_renderer.mjs";
+import { currentBrowserProfile, endBrowser, findBrowser, startBrowserWithRenderer } from "./browser_launch.mjs";
 import { DownloadTally, browserMemory, groupLine, measureLine } from "./load_measure.mjs";
 
-// The browser this run started and its profile folder. Both are given back on every way out: pass,
-// fail, timeout, an error or a signal (`endBrowser`).
-let runningBrowser = null;
-let browserProfile = null;
-
-/**
- * Ends the browser and every process it started, then deletes its profile.
- * Synchronous, so it also runs in the `exit` handler. On Windows only a tree kill ends Chrome's own
- * processes for sure, and the profile can be deleted only once they have ended.
- */
-function endBrowser() {
-  if (runningBrowser && runningBrowser.exitCode === null && runningBrowser.signalCode === null) {
-    if (process.platform === "win32") {
-      spawnSync("taskkill", ["/PID", String(runningBrowser.pid), "/T", "/F"], { stdio: "ignore" });
-    } else {
-      runningBrowser.kill("SIGKILL");
-    }
-  }
-  runningBrowser = null;
-  removeBrowserProfile(browserProfile);
-  browserProfile = null;
-}
-process.on("exit", endBrowser);
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
-  process.on(signal, () => {
-    endBrowser();
-    process.exit(1);
-  });
-}
 
 const WEB_DIR = resolve("target/web");
 const SNAPSHOT_DIR = resolve("target/snapshots/web");
@@ -156,83 +119,6 @@ function startStaticServer() {
   return new Promise((resolveServer) => server.listen(0, "127.0.0.1", () => resolveServer(server)));
 }
 
-function findBrowser() {
-  const candidates = [
-    process.env.RETREAT_BROWSER,
-    "C:/Program Files/Google/Chrome/Application/chrome.exe",
-    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  ];
-  const found = candidates.find((candidate) => candidate && existsSync(candidate));
-  if (!found) usage("no Chrome/Chromium/Edge found; set RETREAT_BROWSER=<path to the browser binary>");
-  return found;
-}
-
-/** Starts the browser and resolves with its DevTools WebSocket URL. */
-function launchBrowser(binary, windowSize, rendererFlags) {
-  removeStaleBrowserProfiles();
-  const profile = createBrowserProfile();
-  browserProfile = profile;
-  const browser = spawn(binary, [
-    "--headless=new",
-    "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`,
-    ...rendererFlags,
-    `--window-size=${windowSize}`,
-    "--no-first-run",
-    "--no-default-browser-check",
-    "about:blank",
-  ]);
-  runningBrowser = browser;
-  return new Promise((resolveUrl, rejectUrl) => {
-    let output = "";
-    browser.stderr.on("data", (chunk) => {
-      output += chunk;
-      const match = output.match(/DevTools listening on (ws:\/\/\S+)/);
-      if (match) resolveUrl({ browser, devtoolsUrl: match[1] });
-    });
-    browser.on("exit", (code) => rejectUrl(new Error(`browser exited (${code}) before DevTools started:\n${output}`)));
-  });
-}
-
-/** A minimal Chrome DevTools Protocol client over the browser's WebSocket. */
-async function connectDevtools(url) {
-  const socket = new WebSocket(url);
-  await new Promise((resolveOpen, rejectOpen) => {
-    socket.onopen = resolveOpen;
-    socket.onerror = rejectOpen;
-  });
-  let nextId = 1;
-  const pending = new Map();
-  const listeners = [];
-  socket.onmessage = (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) {
-      const { resolveCall, rejectCall } = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.error) rejectCall(new Error(JSON.stringify(message.error)));
-      else resolveCall(message.result);
-    } else if (message.method) {
-      for (const listener of listeners) listener(message);
-    }
-  };
-  return {
-    call(method, params = {}, sessionId = undefined) {
-      const id = nextId++;
-      socket.send(JSON.stringify({ id, method, params, sessionId }));
-      return new Promise((resolveCall, rejectCall) => pending.set(id, { resolveCall, rejectCall }));
-    },
-    onEvent(listener) {
-      listeners.push(listener);
-    },
-    close() {
-      socket.close();
-    },
-  };
-}
 
 /**
  * Clicks through the browser's certificate warning ("Advanced", then "Proceed"), like a player, and
@@ -268,50 +154,18 @@ async function passCertificateWarning(evaluate) {
   );
 }
 
-/** The page's WebGL2 renderer string in a blank tab (`null` without WebGL2). */
-async function probeRenderer(devtools) {
-  const { targetId } = await devtools.call("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await devtools.call("Target.attachToTarget", { targetId, flatten: true });
-  const { result } = await devtools.call(
-    "Runtime.evaluate",
-    { expression: RENDERER_PROBE_EXPRESSION, returnByValue: true },
-    sessionId,
-  );
-  await devtools.call("Target.closeTarget", { targetId });
-  return result?.value ?? null;
-}
-
-/**
- * Starts the browser on the GPU, or on SwiftShader when the PC has none or it was asked for
- * (`browser_renderer.mjs`), prints the renderer and resolves with the browser and its DevTools client.
- */
-async function startBrowserWithRenderer(binary, options) {
-  const requested = requestedRenderer(options.renderer);
-  if (requested !== "swiftshader") {
-    const { browser, devtoolsUrl } = await launchBrowser(binary, options.size, GPU_FLAGS);
-    const devtools = await connectDevtools(devtoolsUrl);
-    const probed = await probeRenderer(devtools);
-    const choice = chooseRenderer(requested, probed);
-    if (choice.error) throw new Error(choice.error);
-    if (choice.use === "gpu") {
-      console.log(`run_in_browser: renderer gpu (${probed})`);
-      return { browser, devtools };
-    }
-    console.log(`run_in_browser: no GPU in the browser (${probed ?? "no WebGL2"}); starting again on SwiftShader`);
-    devtools.close();
-    endBrowser();
-  }
-  const { browser, devtoolsUrl } = await launchBrowser(binary, options.size, SWIFTSHADER_FLAGS);
-  const devtools = await connectDevtools(devtoolsUrl);
-  console.log(`run_in_browser: renderer swiftshader (${await probeRenderer(devtools)})`);
-  return { browser, devtools };
-}
 
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   const server = options.url ? null : await startStaticServer();
   const origin = options.url ? options.url.replace(/\/+$/, "") : `http://127.0.0.1:${server.address().port}`;
-  const { browser, devtools } = await startBrowserWithRenderer(findBrowser(), options);
+  let binary;
+  try {
+    binary = findBrowser();
+  } catch (error) {
+    usage(error.message);
+  }
+  const { browser, devtools } = await startBrowserWithRenderer(binary, options);
 
   const pageUrl = `${origin}/?commands=${encodeURIComponent(options.script)}&seed=${options.seed}${options.query ? `&${options.query}` : ""}`;
   const { targetId } = await devtools.call("Target.createTarget", { url: "about:blank" });
@@ -342,7 +196,7 @@ async function main() {
     if (options.measure && /perf-counts/.test(text)) {
       marks += 1;
       const seconds = (Date.now() - openedAt) / 1000;
-      console.log(`run_in_browser: ${measureLine(marks, seconds, tally, browserMemory(browserProfile))}`);
+      console.log(`run_in_browser: ${measureLine(marks, seconds, tally, browserMemory(currentBrowserProfile()))}`);
       console.log(`run_in_browser: ${groupLine(marks, tally)}`);
     }
   });
