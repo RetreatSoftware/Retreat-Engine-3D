@@ -1,6 +1,12 @@
 # Server of the players scenario (see ../run.mjs --scenario players): the players module spawns a body per
 # joined client; the clients move theirs with held keys. The server prints what it sees at the end.
-wait 1400
+# Both clients join in real time (a browser client needs about 13 s), so wait for both bodies instead of a
+# fixed tick count; then long enough for both holds to end and both clients to print (A waits 564 ticks
+# after B's body reaches it, B 504 after its join).
+wait_until 20000 assert.net_clients 2
+wait_until 20000 assert.entity_exists player_0
+wait_until 20000 assert.entity_exists player_1
+wait 800
 assert.net_clients 2
 net.bodies
 net.stats

@@ -2,6 +2,10 @@
 # held key into movement lines that the engine predicts and sends), then waits for the world to settle.
 # Join takes real time that a tick count cannot predict (a slow browser needs seconds): wait for it.
 wait_until 3000 assert.net_joined
+# Wait for the other client's body: a browser client B needs about 13 s to load and join, so with fixed
+# waits alone A printed before B joined or moved (the browser variant failed on 2026-12-08: A saw no
+# player_1, or player_1 still at its spawn). A's own hold and the wait after it start once B is here.
+wait_until 20000 assert.entity_exists player_1
 # A short hold: the players module accelerates faster than friction slows, so a long one (64 ticks)
 # can slide a cube off the ground, depending on timing (see CLAUDE.md, players tuning).
 input.key_down ArrowRight
