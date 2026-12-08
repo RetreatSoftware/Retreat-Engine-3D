@@ -27,18 +27,21 @@
 //
 // What it does:
 // 1. Serves target/web on a free localhost port (its own tiny static server).
-// 2. Starts the browser headless with SwiftShader (CPU WebGL2): same pixels on every machine,
-//    works without a GPU (CI).
+// 2. Starts the browser headless on the PC's GPU, or on SwiftShader (CPU WebGL2) when there is none
+//    (`browser_renderer.mjs`, the user's rule of 2026-12-08), and prints which renderer it uses
+//    (`run_in_browser: renderer gpu|swiftshader (<WebGL renderer>)`). `--renderer gpu|swiftshader`
+//    or `RETREAT_BROWSER_RENDERER` forces one. Pixels differ between renderers: compare pictures only
+//    within one renderer.
 // 3. Opens /?commands=<script>&seed=<n> and polls window.__retreat.status() through the
 //    Chrome DevTools Protocol until the script passed or failed.
 // 4. Saves every snapshot the script took to target/snapshots/web/<name>.png and prints the
 //    page's errors and `state.hash` lines.
 //
-// At most one browser runs at once on the PC (the user's rule): the run takes a slot of
-// `browser_slots.mjs` before starting its browser, waits (saying who holds the slots) while all are
-// taken, and ends its browser and frees the slot on every way out. A script that starts this
-// runner must end the runner's whole process tree (on Windows, killing the runner alone leaves its
-// browser running).
+// Any number of runs may have a browser open at once (the user's rule of 2026-12-08; the limit of one
+// browser at once, 2026-12-03, is gone). Each run ends its browser's whole process tree and deletes
+// its profile on every way out (pass, fail, timeout, an error or a signal: `endBrowser`). A script
+// that starts this runner must end the runner's whole process tree (on Windows, killing the runner
+// alone leaves its browser running).
 //
 // Each run's browser profile is a fresh temp folder that the run deletes when its browser has ended
 // (`browser_profiles.mjs`; before, every run left 0.1-0.6 GB behind).
@@ -49,18 +52,22 @@ import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 
 import { createBrowserProfile, removeBrowserProfile, removeStaleBrowserProfiles } from "./browser_profiles.mjs";
-import { acquireBrowserSlot } from "./browser_slots.mjs";
+import {
+  GPU_FLAGS,
+  RENDERER_PROBE_EXPRESSION,
+  SWIFTSHADER_FLAGS,
+  chooseRenderer,
+  requestedRenderer,
+} from "./browser_renderer.mjs";
 import { DownloadTally, browserMemory, groupLine, measureLine } from "./load_measure.mjs";
 
-// The browser this run started, its profile folder and its slot of the PC's browser limit
-// (`browser_slots.mjs`). All three are given back on every way out: pass, fail, timeout, an error or
-// a signal (`endBrowser`).
+// The browser this run started and its profile folder. Both are given back on every way out: pass,
+// fail, timeout, an error or a signal (`endBrowser`).
 let runningBrowser = null;
 let browserProfile = null;
-let browserSlot = null;
 
 /**
- * Ends the browser and every process it started, deletes its profile, then frees the slot.
+ * Ends the browser and every process it started, then deletes its profile.
  * Synchronous, so it also runs in the `exit` handler. On Windows only a tree kill ends Chrome's own
  * processes for sure, and the profile can be deleted only once they have ended.
  */
@@ -75,8 +82,6 @@ function endBrowser() {
   runningBrowser = null;
   removeBrowserProfile(browserProfile);
   browserProfile = null;
-  browserSlot?.release();
-  browserSlot = null;
 }
 process.on("exit", endBrowser);
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
@@ -104,12 +109,12 @@ const MIME_TYPES = {
 
 function usage(message) {
   console.error(`run_in_browser: ${message}`);
-  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>] [--measure]");
+  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>] [--measure] [--renderer auto|gpu|swiftshader]");
   process.exit(2);
 }
 
 function parseArguments(argv) {
-  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, typeIntoField: null, url: null, measure: false };
+  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, typeIntoField: null, url: null, measure: false, renderer: process.env.RETREAT_BROWSER_RENDERER };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--seed") options.seed = argv[++index] ?? usage("--seed needs a value");
@@ -124,6 +129,7 @@ function parseArguments(argv) {
     else if (argument === "--click-for-pointer-lock") options.clickForPointerLock = true;
     else if (argument === "--type-into-field") options.typeIntoField = argv[++index] ?? usage("--type-into-field needs a value");
     else if (argument === "--measure") options.measure = true;
+    else if (argument === "--renderer") options.renderer = argv[++index] ?? usage("--renderer needs auto, gpu or swiftshader");
     else if (argument === "--url") options.url = argv[++index] ?? usage("--url needs a value");
     else if (argument.startsWith("--")) usage(`unknown option ${argument}`);
     else options.script = argument.replaceAll("\\", "/");
@@ -166,7 +172,7 @@ function findBrowser() {
 }
 
 /** Starts the browser and resolves with its DevTools WebSocket URL. */
-function launchBrowser(binary, windowSize) {
+function launchBrowser(binary, windowSize, rendererFlags) {
   removeStaleBrowserProfiles();
   const profile = createBrowserProfile();
   browserProfile = profile;
@@ -174,15 +180,13 @@ function launchBrowser(binary, windowSize) {
     "--headless=new",
     "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
+    ...rendererFlags,
     `--window-size=${windowSize}`,
     "--no-first-run",
     "--no-default-browser-check",
     "about:blank",
   ]);
   runningBrowser = browser;
-  browserSlot?.setBrowser(browser.pid);
   return new Promise((resolveUrl, rejectUrl) => {
     let output = "";
     browser.stderr.on("data", (chunk) => {
@@ -264,13 +268,50 @@ async function passCertificateWarning(evaluate) {
   );
 }
 
+/** The page's WebGL2 renderer string in a blank tab (`null` without WebGL2). */
+async function probeRenderer(devtools) {
+  const { targetId } = await devtools.call("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await devtools.call("Target.attachToTarget", { targetId, flatten: true });
+  const { result } = await devtools.call(
+    "Runtime.evaluate",
+    { expression: RENDERER_PROBE_EXPRESSION, returnByValue: true },
+    sessionId,
+  );
+  await devtools.call("Target.closeTarget", { targetId });
+  return result?.value ?? null;
+}
+
+/**
+ * Starts the browser on the GPU, or on SwiftShader when the PC has none or it was asked for
+ * (`browser_renderer.mjs`), prints the renderer and resolves with the browser and its DevTools client.
+ */
+async function startBrowserWithRenderer(binary, options) {
+  const requested = requestedRenderer(options.renderer);
+  if (requested !== "swiftshader") {
+    const { browser, devtoolsUrl } = await launchBrowser(binary, options.size, GPU_FLAGS);
+    const devtools = await connectDevtools(devtoolsUrl);
+    const probed = await probeRenderer(devtools);
+    const choice = chooseRenderer(requested, probed);
+    if (choice.error) throw new Error(choice.error);
+    if (choice.use === "gpu") {
+      console.log(`run_in_browser: renderer gpu (${probed})`);
+      return { browser, devtools };
+    }
+    console.log(`run_in_browser: no GPU in the browser (${probed ?? "no WebGL2"}); starting again on SwiftShader`);
+    devtools.close();
+    endBrowser();
+  }
+  const { browser, devtoolsUrl } = await launchBrowser(binary, options.size, SWIFTSHADER_FLAGS);
+  const devtools = await connectDevtools(devtoolsUrl);
+  console.log(`run_in_browser: renderer swiftshader (${await probeRenderer(devtools)})`);
+  return { browser, devtools };
+}
+
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   const server = options.url ? null : await startStaticServer();
   const origin = options.url ? options.url.replace(/\/+$/, "") : `http://127.0.0.1:${server.address().port}`;
-  browserSlot = await acquireBrowserSlot({ script: options.script, timeoutMs: options.timeoutSeconds * 1000 });
-  const { browser, devtoolsUrl } = await launchBrowser(findBrowser(), options.size);
-  const devtools = await connectDevtools(devtoolsUrl);
+  const { browser, devtools } = await startBrowserWithRenderer(findBrowser(), options);
 
   const pageUrl = `${origin}/?commands=${encodeURIComponent(options.script)}&seed=${options.seed}${options.query ? `&${options.query}` : ""}`;
   const { targetId } = await devtools.call("Target.createTarget", { url: "about:blank" });

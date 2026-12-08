@@ -12,10 +12,6 @@ cd "$(dirname "$0")/../.."
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
 # Headless Chrome needs no sandbox in CI containers and no GPU.
 export WASM_BINDGEN_TEST_TIMEOUT="${WASM_BINDGEN_TEST_TIMEOUT:-300}"
-# Headless, the runner starts Chrome through chromedriver: it takes the PC's one browser
-# slot (scripts/web/browser_slots.mjs). With NO_HEADLESS=1 it only serves the tests (no browser).
-if [ -n "${NO_HEADLESS:-}" ]; then
-  cargo test -p retreat_engine --lib --target wasm32-unknown-unknown --profile web-dev "$@"
-else
-  node scripts/web/with_browser_slot.mjs test_wasm -- cargo test -p retreat_engine --lib --target wasm32-unknown-unknown --profile web-dev "$@"
-fi
+# Headless, the runner starts Chrome through chromedriver and ends it. With NO_HEADLESS=1 it only
+# serves the tests (no browser). Any number of browsers may run at once (the user's rule, 2026-12-08).
+cargo test -p retreat_engine --lib --target wasm32-unknown-unknown --profile web-dev "$@"

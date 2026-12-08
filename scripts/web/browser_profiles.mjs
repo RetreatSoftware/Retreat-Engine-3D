@@ -28,7 +28,10 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** The browser slot folder (`browser_slots.mjs`) shares the prefix and must never be removed. */
+/**
+ * The folder of the old browser slots (the one-browser limit, removed 2026-12-08) shares the prefix;
+ * it is not a profile, so the sweep leaves it alone.
+ */
 const KEPT_FOLDERS = new Set(["retreat-browser-slots"]);
 
 /** Makes a new empty profile folder and returns its path. */
