@@ -34,7 +34,6 @@ use crate::animation::AnimationRig;
 use crate::command_script::fail_running_script;
 use crate::entity_names::find_unique_entity_by_name;
 use crate::model::{MODEL_NODE_NAME_SEPARATOR, is_model_loading, spawn_model};
-use crate::pending_command_work::PendingCommandWork;
 use crate::platform::HAS_FILE_SYSTEM;
 use crate::visuals::visual_child_of;
 
@@ -98,17 +97,14 @@ fn drop_outfits_taken_off(world: &mut World) {
     }
 }
 
-/// Despawns pieces; a piece still loading gives back the script's wait it started (a script
-/// equipping items on consecutive lines replaces a piece before it has loaded).
+/// Despawns pieces; a piece still loading gives back the script's wait it started by its own
+/// despawn (`model.rs`, `LoadingModel`), as a script equipping items on consecutive lines replaces
+/// a piece before it has loaded.
 fn despawn_pieces(world: &mut World, pieces: &[Entity]) {
     for piece in pieces {
-        if world.get_entity(*piece).is_err() {
-            continue;
+        if world.get_entity(*piece).is_ok() {
+            world.despawn(*piece);
         }
-        if is_model_loading(world, *piece) {
-            world.resource_mut::<PendingCommandWork>().finish();
-        }
-        world.despawn(*piece);
     }
 }
 

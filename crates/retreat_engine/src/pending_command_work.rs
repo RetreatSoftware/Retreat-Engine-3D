@@ -46,6 +46,12 @@ impl PendingCommandWork {
         self.failures.push(message.into());
     }
 
+    /// Records a failure of work that ends by other means (a model load ends when its marker goes,
+    /// `model.rs`). The script fails with `message`; nothing is counted as finished here.
+    pub fn report_failure(&mut self, message: impl Into<String>) {
+        self.failures.push(message.into());
+    }
+
     /// True while some work has started and not finished.
     pub fn is_busy(&self) -> bool {
         self.in_flight > 0

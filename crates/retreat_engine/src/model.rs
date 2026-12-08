@@ -6,6 +6,8 @@
 //! the load error.
 
 use bevy::asset::RecursiveDependencyLoadState;
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::gltf::{Gltf, GltfAssetLabel};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
@@ -40,7 +42,15 @@ impl Plugin for ModelCommandsPlugin {
 pub(crate) struct ModelGltf(pub Handle<Gltf>);
 
 /// Marks a model entity whose file is still loading. Removed once the model is in the world.
+///
+/// Its load is one piece of `PendingCommandWork`, given back by the component's removal hook, so
+/// every way a load ends gives it back exactly once: the model arrives (the marker is removed), the
+/// load fails (the entity is despawned) or the entity goes before its file arrives (a character
+/// visual dropped or replaced, its owner despawned: a monster leaving a client's view). Before,
+/// only the first two did, and a despawned loading model held a running script's next line until
+/// the 30 s timeout (found by Dungeon-Crawler's browser network check, 2026-12-08).
 #[derive(Component, Debug)]
+#[component(on_remove = give_back_model_load)]
 struct LoadingModel {
     /// The path as written in the command, for error messages.
     path: String,
@@ -66,6 +76,13 @@ fn model_spawn_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     spawn_model(world, &name, &path, transform, HAS_FILE_SYSTEM)
         .map_err(|message| args.failure(message))?;
     Ok(CommandOutcome::Continue)
+}
+
+/// The removal hook of [`LoadingModel`]: its load no longer holds a script.
+fn give_back_model_load(mut world: DeferredWorld, _context: HookContext) {
+    if let Some(mut pending) = world.get_resource_mut::<PendingCommandWork>() {
+        pending.finish();
+    }
 }
 
 /// True while the model's file is still loading.
@@ -118,14 +135,13 @@ pub fn namespaced_node_name(model_name: &str, node_name: &str) -> String {
 }
 
 /// Runs when Bevy has spawned the model's entities under the model entity: prefixes their
-/// names (see [`namespaced_node_name`]) and finishes the pending load.
+/// names (see [`namespaced_node_name`]) and ends the pending load (removing [`LoadingModel`]).
 fn finish_model_load(
     ready: On<WorldInstanceReady>,
     loading: Query<&Name, With<LoadingModel>>,
     children: Query<&Children>,
     mut node_names: Query<&mut Name, Without<LoadingModel>>,
     mut commands: Commands,
-    mut pending: ResMut<PendingCommandWork>,
 ) {
     // A model can be re-spawned later (e.g. hot reload); only the first load was pending.
     let Ok(model_name) = loading.get(ready.entity) else {
@@ -138,11 +154,10 @@ fn finish_model_load(
         }
     }
     commands.entity(ready.entity).remove::<LoadingModel>();
-    pending.finish();
 }
 
 /// Fails the pending load of any model whose file (or a texture it uses) could not load,
-/// and removes the empty model entity.
+/// and removes the empty model entity (its despawn ends the pending load: [`LoadingModel`]).
 fn report_failed_model_loads(
     loading_models: Query<(Entity, &Name, &WorldAssetRoot, &LoadingModel)>,
     asset_server: Res<AssetServer>,
@@ -152,7 +167,7 @@ fn report_failed_model_loads(
     for (entity, name, root, loading) in &loading_models {
         let state = asset_server.recursive_dependency_load_state(root.0.id());
         if let RecursiveDependencyLoadState::Failed(error) = state {
-            pending.fail(format!(
+            pending.report_failure(format!(
                 "model `{name}` could not load `{}` (relative paths start in the app's assets folder): {error}",
                 loading.path
             ));
@@ -164,6 +179,63 @@ fn report_failed_model_loads(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn app_with_pending_work() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<WorldAsset>()
+            .init_asset::<Gltf>()
+            .init_resource::<PendingCommandWork>();
+        app
+    }
+
+    /// A model despawned before its file arrived (a character visual dropped, its owner gone) gives
+    /// its load back once; another piece of work stays in flight. Before, the load stayed and held a
+    /// running script's next line until the timeout.
+    #[test]
+    fn a_model_despawned_while_loading_gives_back_its_pending_work_once() {
+        let mut app = app_with_pending_work();
+        app.world_mut().resource_mut::<PendingCommandWork>().start();
+        let model = spawn_model(
+            app.world_mut(),
+            "fox",
+            "models/Fox.glb",
+            Transform::IDENTITY,
+            false,
+        )
+        .expect("the path is valid");
+        assert!(is_model_loading(app.world(), model));
+        app.world_mut().despawn(model);
+        app.update();
+        let mut pending = app.world_mut().resource_mut::<PendingCommandWork>();
+        assert!(pending.is_busy(), "the other piece must still be in flight");
+        pending.finish();
+        assert!(
+            !pending.is_busy(),
+            "the despawned load must have been given back"
+        );
+    }
+
+    /// Removing the marker (the model arrived) gives the load back once too.
+    #[test]
+    fn a_model_that_arrives_gives_back_its_pending_work_once() {
+        let mut app = app_with_pending_work();
+        app.world_mut().resource_mut::<PendingCommandWork>().start();
+        let model = spawn_model(
+            app.world_mut(),
+            "fox",
+            "models/Fox.glb",
+            Transform::IDENTITY,
+            false,
+        )
+        .expect("the path is valid");
+        app.world_mut().entity_mut(model).remove::<LoadingModel>();
+        app.world_mut().despawn(model);
+        let mut pending = app.world_mut().resource_mut::<PendingCommandWork>();
+        assert!(pending.is_busy(), "the other piece must still be in flight");
+        pending.finish();
+        assert!(!pending.is_busy());
+    }
 
     #[test]
     fn node_names_are_prefixed_with_the_model_name() {
