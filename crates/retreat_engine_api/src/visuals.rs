@@ -182,6 +182,40 @@ impl Default for CharacterVisual {
     }
 }
 
+/// What a character wears on its [`CharacterVisual`] model (equipment, 2026-12-08): extra models
+/// drawn with it and the model's own parts they replace. Render only, like the visual; a module
+/// derives it on every machine. The engine builds it once the model has loaded (and its rig, when
+/// its clips come from another file) and rebuilds it when it changes or the model is rebuilt.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct CharacterOutfit {
+    /// The extra models, drawn as children `<name>/outfit/<number>`; a piece whose attachment stays in the list is kept.
+    pub attachments: Vec<VisualAttachment>,
+    /// Nodes of the character's model (glTF names, `body_torso`) that are not drawn, so a piece
+    /// that replaces a body part never overlaps it. A name the model lacks fails the script.
+    pub hidden_parts: Vec<String>,
+}
+
+/// One model drawn on a character (see [`CharacterOutfit`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisualAttachment {
+    /// A glTF model path in the app's assets (`models/items/short_sword.glb`).
+    pub model: String,
+    /// How it follows the character.
+    pub mount: AttachmentMount,
+}
+
+/// How an attached model follows its character.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachmentMount {
+    /// Rigid on the model's node of this glTF name (a socket joint: `socket_hand_r`): the
+    /// attachment's origin and axes are the node's frame.
+    Joint(String),
+    /// Skinned: every skin of the attachment is bound by joint name to the character model's
+    /// joints, so it follows every animation (armor made on the same skeleton). A joint name the
+    /// model lacks fails the script.
+    Skinned,
+}
+
 /// Draws the entity (and its children) smoothly: between fixed ticks it is interpolated, and a jump
 /// caused by a client's correction fades out instead of snapping. Give it to **other** players'
 /// entities; the simulation `Transform` is untouched. The picture is up to one tick behind.

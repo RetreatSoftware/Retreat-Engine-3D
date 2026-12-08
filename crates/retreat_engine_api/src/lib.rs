@@ -24,7 +24,8 @@
 //!
 //! Readouts: [`UiHud`] text lines and a crosshair that a module changes while the game runs.
 //!
-//! Looks (render only): [`EntityColor`], [`CharacterVisual`], [`SphereVisual`],
+//! Looks (render only): [`EntityColor`], [`CharacterVisual`] and what it wears
+//! ([`CharacterOutfit`]), [`SphereVisual`],
 //! [`RenderSmoothing`], and one-shot [`VisualEffects`].
 //!
 //! Projectiles: [`spawn_predicted`] creates an entity on the shooter's client before the server
@@ -186,8 +187,9 @@ pub use ui_panel::{
 };
 pub use visual_effects::{EFFECT_MEMORY_TICKS, EffectTime, VisualEffect, VisualEffects};
 pub use visuals::{
-    BoxVisual, CharacterVisual, CrystalVisual, DiscVisual, DrawnPose, DrawnPoseSystems,
-    EntityColor, EntityColorFlat, GroundRectVisual, HIT_FLASH_RED_SECONDS, HIT_FLASH_WHITE_SECONDS,
-    HideVisuals, HitFlash, HitFlashPhase, MaterialGlow, MaterialGlowFactor, RemoteInterpolation,
-    RenderSmoothing, SphereVisual, VisualMotion,
+    AttachmentMount, BoxVisual, CharacterOutfit, CharacterVisual, CrystalVisual, DiscVisual,
+    DrawnPose, DrawnPoseSystems, EntityColor, EntityColorFlat, GroundRectVisual,
+    HIT_FLASH_RED_SECONDS, HIT_FLASH_WHITE_SECONDS, HideVisuals, HitFlash, HitFlashPhase,
+    MaterialGlow, MaterialGlowFactor, RemoteInterpolation, RenderSmoothing, SphereVisual,
+    VisualAttachment, VisualMotion,
 };

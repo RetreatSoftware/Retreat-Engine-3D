@@ -8,6 +8,7 @@
 //! - Colors are applied copy-on-write to every material at or below the entity, also to parts that
 //!   appear later (a model that finishes loading).
 //!
+//! - `CharacterOutfit` adds worn models and hides replaced parts (`character_outfit.rs`).
 //! - `HideVisuals` hides an entity and everything below it.
 //! - `CrystalVisual` is a child `<name>/crystal`, a pointed faceted shard (`crystal_visual.rs`).
 //! - `SphereVisual` is a child `<name>/sphere`, `BoxVisual` a child `<name>/box`, `DiscVisual` a
@@ -27,7 +28,7 @@
 //! `visual.set_disc <name> <radius> <inner_radius> <r> <g> <b> <opacity>`,
 //! `assert.disc <name> <shown|gone> [radius]`, `visual.material_glow <name> <material> <factor>`,
 //! `assert.material_glow <name> <material> <min> <max>`,
-//! `visual.play <name> <clip> <speed>`, `assert.visual_ready <name>`.
+//! `visual.play <name> <clip> <speed>`, `visual.use_clips <name> <path>`, `assert.visual_ready <name>`.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -73,7 +74,12 @@ impl Plugin for VisualsPlugin {
         app.add_systems(
             Update,
             (
-                (remove_dropped_character_visuals, build_character_visuals).chain(),
+                (
+                    remove_dropped_character_visuals,
+                    build_character_visuals,
+                    crate::character_outfit::build_character_outfits,
+                )
+                    .chain(),
                 build_sphere_visuals,
                 build_box_visuals,
                 crate::crystal_visual::build_crystal_visuals,
@@ -177,11 +183,49 @@ impl Plugin for VisualsPlugin {
             play_command,
         )
         .register_command(
+            "visual.use_clips",
+            "visual.use_clips <name> <path>",
+            use_clips_command,
+        )
+        .register_command(
             "assert.visual_ready",
             "assert.visual_ready <name>",
             assert_ready_command,
+        )
+        .register_command(
+            "visual.attach",
+            "visual.attach <name> <model> <joint|skinned>",
+            crate::character_outfit::attach_command,
+        )
+        .register_command(
+            "visual.hide_part",
+            "visual.hide_part <name> <part>",
+            crate::character_outfit::hide_part_command,
+        )
+        .register_command(
+            "visual.clear_outfit",
+            "visual.clear_outfit <name>",
+            crate::character_outfit::clear_outfit_command,
+        )
+        .register_command(
+            "assert.outfit_ready",
+            "assert.outfit_ready <name> <pieces>",
+            crate::character_outfit::assert_outfit_ready_command,
+        )
+        .register_command(
+            "assert.part_hidden",
+            "assert.part_hidden <name> <part> <true|false>",
+            crate::character_outfit::assert_part_hidden_command,
         );
     }
+}
+
+/// The built visual child of `owner` (its model entity), if any.
+pub(crate) fn visual_child_of(world: &World, owner: Entity) -> Option<Entity> {
+    world
+        .get::<BuiltVisual>(owner)
+        .map(|built| built.child)
+        .filter(|child| world.get_entity(*child).is_ok())
 }
 
 fn visual_transform(visual: &CharacterVisual) -> Transform {
@@ -658,6 +702,22 @@ fn set_character_command(world: &mut World, args: &CommandArgs) -> CommandResult
         clips,
         animation,
     });
+    Ok(CommandOutcome::Continue)
+}
+
+/// `visual.use_clips <name> <path>`: the character's model plays the clips of another glTF file
+/// (`CharacterVisual::animation.clips_from`), as a module's layered character does.
+fn use_clips_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(2)?;
+    let name: String = args.parse(0, "name")?;
+    let path: String = args.parse(1, "path")?;
+    let entity = find_unique_entity_by_name(world, args, &name)?;
+    let Some(mut visual) = world.get_mut::<CharacterVisual>(entity) else {
+        return Err(args.failure(format!(
+            "`{name}` has no character visual; run `visual.set_character` first"
+        )));
+    };
+    visual.animation.clips_from = Some(path);
     Ok(CommandOutcome::Continue)
 }
 

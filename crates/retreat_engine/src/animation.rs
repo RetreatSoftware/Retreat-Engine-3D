@@ -555,7 +555,11 @@ fn build_animation_rigs(world: &mut World) {
         Option<&AnimationRig>,
         Option<&AnimationSetup>,
         Has<RigFailureReported>,
-    ), With<ModelGltf>>();
+    ), (
+        With<ModelGltf>,
+        // A worn model has no clips of its own: it follows its character's joints.
+        Without<crate::character_outfit::OutfitPiece>,
+    )>();
     let waiting: Vec<Entity> = models
         .iter(world)
         .filter(|(_, rig, setup, reported)| {

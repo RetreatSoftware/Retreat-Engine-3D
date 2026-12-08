@@ -1,0 +1,42 @@
+# Models worn on a character (CharacterOutfit): a chain shirt skinned on the body's skeleton
+# replacing the torso, a short sword on the right hand's socket and a round shield on the left
+# forearm's socket, following the clips; then the outfit taken off again.
+# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/outfit.cmds
+# Expected pictures (the human, 1.8 m, seen from his front-left, close up):
+#   outfit_bare.png:   the body in its underclothes, nothing worn.
+#   outfit_worn.png:   the bind pose in a grey chain shirt (no skin of the torso showing through),
+#                      the sword in the right fist, the shield on the left forearm.
+#   outfit_slash.png:  the sword slash at its hit (0.2 s): shirt bent with the spine and arms,
+#                      sword and shield moved with the hands.
+#   outfit_off.png:    the outfit cleared: the bare torso back, no sword or shield.
+
+camera.set_position sandbox_camera 0.4 1.4 5.4
+camera.look_at sandbox_camera -1.5 0.8 2
+visual.spawn_prop hero -1.5 0 2
+# The body has no clips of its own: name the clip file before the model loads (a shape first,
+# since the clip file is part of the character's visual), so its rig is built with them.
+visual.set_character hero shape 1 0 0
+visual.use_clips hero models/character/animations/character_animations.glb
+visual.set_character hero models/character/body/character_skinned.glb 1 0 0
+wait_until 600 assert.visual_ready hero
+wait_until 600 assert.animation_ready hero/visual
+assert.outfit_ready hero 0
+snapshot outfit_bare
+visual.attach hero models/items/chain_shirt.glb skinned
+visual.attach hero models/items/short_sword.glb socket_hand_r
+visual.attach hero models/items/round_shield.glb socket_forearm_l
+visual.hide_part hero body_torso
+wait_until 600 assert.outfit_ready hero 3
+assert.part_hidden hero body_torso true
+assert.part_hidden hero body_legs false
+wait 2
+snapshot outfit_worn
+visual.play hero sword_slash 1
+wait 13
+snapshot outfit_slash
+visual.clear_outfit hero
+wait_until 60 assert.outfit_ready hero 0
+assert.part_hidden hero body_torso false
+wait 2
+snapshot outfit_off
+quit
