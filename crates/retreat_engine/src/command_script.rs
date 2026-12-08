@@ -37,6 +37,19 @@ pub const WAIT_UNTIL_REPORT_TICKS: u32 = 1920;
 /// The script-level `wait_until` keyword (see `run_wait_until_line`).
 const WAIT_UNTIL: &str = "wait_until";
 
+/// The script-level `repeat_until` keyword (see `run_repeat_until_line`).
+const REPEAT_UNTIL: &str = "repeat_until";
+
+/// Separates the condition from the action in a `repeat_until` line.
+const REPEAT_UNTIL_DO: &str = " do ";
+
+/// How far a `repeat_until` line has got: how often its action ran and the ticks since the last run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RepeatUntilState {
+    runs: u32,
+    ticks_since_run: u32,
+}
+
 /// A loaded script and how far it has run. Present as a resource only while the app
 /// was launched with `--commands`.
 #[derive(Resource, Debug, Clone)]
@@ -57,6 +70,8 @@ pub struct CommandScript {
     pending_work_timeout: Duration,
     /// Ticks left for the `wait_until` line being retried; `None` when no such line is retrying.
     wait_until_budget: Option<u32>,
+    /// The `repeat_until` line being repeated; `None` when no such line is running.
+    repeat_until: Option<RepeatUntilState>,
     /// The first error, with its `file:line` prefix. Once set, the script stops.
     failure: Option<String>,
 }
@@ -73,6 +88,7 @@ impl CommandScript {
             progress_seen: 0,
             pending_work_timeout: PENDING_WORK_TIMEOUT,
             wait_until_budget: None,
+            repeat_until: None,
             failure: None,
         }
     }
@@ -217,6 +233,10 @@ fn run_next_script_line(world: &mut World) {
             run_wait_until_line(world, &mut script, line_number, rest);
             return;
         }
+        if let Some(rest) = keyword_rest(&text, REPEAT_UNTIL) {
+            run_repeat_until_line(world, &mut script, line_number, rest);
+            return;
+        }
         match run_command_line(world, &text) {
             Ok(CommandOutcome::Continue) => {
                 if world.remove_resource::<QuitRequested>().is_some() {
@@ -231,9 +251,162 @@ fn run_next_script_line(world: &mut World) {
 
 /// The text after `wait_until` when `text` is a `wait_until` line.
 fn wait_until_rest(text: &str) -> Option<&str> {
+    keyword_rest(text, WAIT_UNTIL)
+}
+
+/// The text after `keyword` when `text` starts with that whole word.
+fn keyword_rest<'a>(text: &'a str, keyword: &str) -> Option<&'a str> {
     let trimmed = text.trim_start();
-    let rest = trimmed.strip_prefix(WAIT_UNTIL)?;
+    let rest = trimmed.strip_prefix(keyword)?;
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest.trim())
+}
+
+/// A parsed `repeat_until <max_runs> <every_ticks> <condition line...> do <action line...>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RepeatUntilLine<'a> {
+    max_runs: u32,
+    every_ticks: u32,
+    condition: &'a str,
+    action: &'a str,
+}
+
+/// Parses the text after `repeat_until`; the error says what is wrong and shows the usage.
+fn parse_repeat_until(rest: &str) -> Result<RepeatUntilLine<'_>, String> {
+    let usage =
+        "usage: repeat_until <max_runs> <every_ticks> <condition line...> do <action line...>";
+    let mut words = rest.splitn(3, char::is_whitespace);
+    let (Some(max_text), Some(every_text), Some(lines)) =
+        (words.next(), words.next(), words.next())
+    else {
+        return Err(format!(
+            "`repeat_until` needs a run limit, a tick spacing and two command lines; {usage}"
+        ));
+    };
+    let max_runs = max_text
+        .parse::<u32>()
+        .ok()
+        .filter(|runs| *runs > 0)
+        .ok_or_else(|| {
+            format!("`repeat_until` run limit `{max_text}` is not a whole number above 0; {usage}")
+        })?;
+    let every_ticks = every_text
+        .parse::<u32>()
+        .ok()
+        .filter(|ticks| *ticks > 0)
+        .ok_or_else(|| format!("`repeat_until` spacing `{every_text}` is not a whole number of ticks above 0; {usage}"))?;
+    let Some((condition, action)) = lines.split_once(REPEAT_UNTIL_DO) else {
+        return Err(format!(
+            "`repeat_until` needs ` do ` between the condition and the action; {usage}"
+        ));
+    };
+    let (condition, action) = (condition.trim(), action.trim());
+    if condition.is_empty() || action.is_empty() {
+        return Err(format!(
+            "`repeat_until` needs a condition before ` do ` and an action after it; {usage}"
+        ));
+    }
+    Ok(RepeatUntilLine {
+        max_runs,
+        every_ticks,
+        condition,
+        action,
+    })
+}
+
+/// What a `repeat_until` line does on one tick, decided from its state alone (pure, tested).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RepeatUntilStep {
+    /// The condition holds: the line is done.
+    Done,
+    /// Run the action now.
+    Run,
+    /// Wait: the last run is less than `every_ticks` ago.
+    Wait,
+    /// The action ran `max_runs` times, the last `every_ticks` ago, and the condition still fails.
+    GiveUp,
+}
+
+fn repeat_until_step(
+    condition_holds: bool,
+    state: Option<RepeatUntilState>,
+    max_runs: u32,
+    every_ticks: u32,
+) -> RepeatUntilStep {
+    if condition_holds {
+        return RepeatUntilStep::Done;
+    }
+    match state {
+        None => RepeatUntilStep::Run,
+        Some(state) if state.ticks_since_run < every_ticks => RepeatUntilStep::Wait,
+        Some(state) if state.runs >= max_runs => RepeatUntilStep::GiveUp,
+        Some(_) => RepeatUntilStep::Run,
+    }
+}
+
+/// A script-level construct like `wait_until`: `repeat_until <max_runs> <every_ticks> <condition>
+/// do <action>` checks the condition every tick and runs the action at once and then every
+/// `every_ticks` ticks until the condition succeeds, so a script acts like a player who stops when
+/// the goal is reached (swing until the monster is dead) instead of a fixed number of times. The
+/// action never runs once the condition holds. If the condition still fails `every_ticks` after
+/// the `max_runs`-th run, the script fails with the condition's own last error.
+fn run_repeat_until_line(
+    world: &mut World,
+    script: &mut CommandScript,
+    line_number: usize,
+    rest: &str,
+) {
+    let line = match parse_repeat_until(rest) {
+        Ok(line) => line,
+        Err(error) => {
+            script.repeat_until = None;
+            fail_script(world, script, line_number, error);
+            return;
+        }
+    };
+    let condition = run_command_line(world, line.condition);
+    let state = script.repeat_until;
+    match repeat_until_step(condition.is_ok(), state, line.max_runs, line.every_ticks) {
+        RepeatUntilStep::Done => {
+            script.repeat_until = None;
+        }
+        RepeatUntilStep::GiveUp => {
+            script.repeat_until = None;
+            let error = condition
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default();
+            fail_script(
+                world,
+                script,
+                line_number,
+                format!(
+                    "still failing after running `{}` {} times, {} ticks apart: {error}",
+                    line.action, line.max_runs, line.every_ticks
+                ),
+            );
+        }
+        RepeatUntilStep::Wait => {
+            let state = state.expect("a waiting repeat_until has run its action");
+            script.repeat_until = Some(RepeatUntilState {
+                runs: state.runs,
+                ticks_since_run: state.ticks_since_run + 1,
+            });
+            script.next_line_index -= 1;
+        }
+        RepeatUntilStep::Run => {
+            if let Err(error) = run_command_line(world, line.action) {
+                script.repeat_until = None;
+                fail_script(world, script, line_number, error);
+                return;
+            }
+            let runs = state.map_or(0, |state| state.runs) + 1;
+            script.repeat_until = Some(RepeatUntilState {
+                runs,
+                ticks_since_run: 1,
+            });
+            script.next_line_index -= 1;
+        }
+    }
 }
 
 /// A script-level construct (not a registered command, because a command cannot run another
@@ -413,6 +586,149 @@ mod tests {
         let mut world = World::new();
         fail_running_script(&mut world, "shader broke");
         assert!(!world.contains_resource::<CommandScript>());
+    }
+
+    #[test]
+    fn repeat_until_parses_its_numbers_and_both_lines() {
+        assert_eq!(
+            parse_repeat_until("3 106 assert.progress me 1 20 do net.send melee.swing 0 0 0"),
+            Ok(RepeatUntilLine {
+                max_runs: 3,
+                every_ticks: 106,
+                condition: "assert.progress me 1 20",
+                action: "net.send melee.swing 0 0 0",
+            })
+        );
+        for (bad, says) in [
+            ("3 106 assert.x", "needs ` do `"),
+            ("0 106 a do b", "run limit `0`"),
+            ("3 x a do b", "spacing `x`"),
+            ("3", "needs a run limit"),
+        ] {
+            let error = parse_repeat_until(bad).unwrap_err();
+            assert!(error.contains(says), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn repeat_until_runs_at_once_then_every_n_ticks_and_gives_up_after_the_last_wait() {
+        let mut state = None;
+        let mut ticks_with_a_run = Vec::new();
+        let mut gave_up_at = None;
+        for tick in 0..20 {
+            match repeat_until_step(false, state, 3, 4) {
+                RepeatUntilStep::Run => {
+                    ticks_with_a_run.push(tick);
+                    let runs = state.map_or(0, |s: RepeatUntilState| s.runs) + 1;
+                    state = Some(RepeatUntilState {
+                        runs,
+                        ticks_since_run: 1,
+                    });
+                }
+                RepeatUntilStep::Wait => {
+                    let s = state.unwrap();
+                    state = Some(RepeatUntilState {
+                        runs: s.runs,
+                        ticks_since_run: s.ticks_since_run + 1,
+                    });
+                }
+                RepeatUntilStep::GiveUp => {
+                    gave_up_at = Some(tick);
+                    break;
+                }
+                RepeatUntilStep::Done => unreachable!(),
+            }
+        }
+        assert_eq!(ticks_with_a_run, vec![0, 4, 8]);
+        assert_eq!(gave_up_at, Some(12));
+    }
+
+    #[test]
+    fn repeat_until_never_runs_the_action_once_the_condition_holds() {
+        let waiting = Some(RepeatUntilState {
+            runs: 1,
+            ticks_since_run: 9,
+        });
+        assert_eq!(repeat_until_step(true, None, 3, 4), RepeatUntilStep::Done);
+        assert_eq!(
+            repeat_until_step(true, waiting, 3, 4),
+            RepeatUntilStep::Done
+        );
+    }
+
+    #[test]
+    fn a_repeat_until_line_stops_when_its_condition_holds_and_fails_with_a_clear_message() {
+        // A world where `counter.add` counts and `counter.at_least N` holds once it reached N.
+        use retreat_engine_api::CommandRegistry;
+        #[derive(Resource, Default)]
+        struct Counter(u32);
+        fn world_with_counter() -> World {
+            let mut world = World::new();
+            world.init_resource::<Counter>();
+            world.init_resource::<PendingCommandWork>();
+            world.init_resource::<Messages<AppExit>>();
+            let mut registry = CommandRegistry::default();
+            registry.register(
+                "counter.add",
+                "adds one",
+                |world: &mut World, _args: &retreat_engine_api::CommandArgs| {
+                    world.resource_mut::<Counter>().0 += 1;
+                    Ok(CommandOutcome::Continue)
+                },
+            );
+            registry.register(
+                "counter.at_least",
+                "holds at N",
+                |world: &mut World, args: &retreat_engine_api::CommandArgs| {
+                    let wanted: u32 = args.rest(0)[0].parse().unwrap();
+                    let count = world.resource::<Counter>().0;
+                    if count >= wanted {
+                        Ok(CommandOutcome::Continue)
+                    } else {
+                        Err(args.failure(format!("counter at {count}, wanted {wanted}")))
+                    }
+                },
+            );
+            world.insert_resource(registry);
+            world
+        }
+        fn run(world: &mut World, ticks: u32) {
+            for _ in 0..ticks {
+                run_next_script_line(world);
+            }
+        }
+
+        let mut world = world_with_counter();
+        world.insert_resource(CommandScript::from_text(
+            "t.cmds",
+            "repeat_until 5 3 counter.at_least 2 do counter.add\n",
+        ));
+        run(&mut world, 30);
+        assert_eq!(
+            world.resource::<Counter>().0,
+            2,
+            "two runs reached the goal, no third"
+        );
+        assert_eq!(world.resource::<CommandScript>().failure(), None);
+
+        let mut world = world_with_counter();
+        world.insert_resource(CommandScript::from_text(
+            "t.cmds",
+            "repeat_until 2 3 counter.at_least 9 do counter.add\n",
+        ));
+        run(&mut world, 30);
+        assert_eq!(world.resource::<Counter>().0, 2);
+        let failure = world
+            .resource::<CommandScript>()
+            .failure()
+            .unwrap()
+            .to_string();
+        assert!(
+            failure.starts_with(
+                "t.cmds:1: still failing after running `counter.add` 2 times, 3 ticks apart: "
+            ) && failure.contains("counter at 2, wanted 9"),
+            "{failure}"
+        );
     }
 
     #[test]
