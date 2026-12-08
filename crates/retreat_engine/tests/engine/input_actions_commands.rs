@@ -280,3 +280,17 @@ fn an_action_may_name_a_command_registered_by_a_later_plugin() {
         });
     app.finish();
 }
+
+#[test]
+fn while_the_art_loading_hold_exists_no_action_runs_or_is_held() {
+    let mut app = test_app("input.key_down Space\nwait 3\nassert.input_not_held hit\nquit\n");
+    app.insert_resource(retreat_engine::ArtLoadingHold);
+    for _ in 0..MAX_UPDATES {
+        app.update();
+        if app.should_exit().is_some() {
+            break;
+        }
+    }
+    assert_eq!(app.world().resource::<CommandScript>().failure(), None);
+    assert_eq!(app.world().resource::<Hits>().0, 0, "no action ran");
+}

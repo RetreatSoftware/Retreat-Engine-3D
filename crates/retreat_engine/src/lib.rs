@@ -7,6 +7,7 @@
 
 mod analog_input;
 mod animation;
+mod art_zones;
 mod asset_paths;
 mod audio;
 mod bridge_status;
@@ -73,6 +74,11 @@ use bevy::winit::{WinitPlugin, WinitSettings};
 use retreat_engine_api::{CommandRegistry, SimulationRng, SimulationSeed};
 
 pub use animation::AnimationCommandsPlugin;
+pub use art_zones::{
+    ART_LOADING_SCREEN_NAME, AppArtZoneExt, ArtLoadingHold, ArtZoneFreed, ArtZonePlace,
+    ArtZonePlan, ArtZoneRegistry, ArtZoneStatus, ArtZonesPlugin, KeptArtZones, art_zone_status,
+    hold_needed, place_in_art_zone, plan_art_zones,
+};
 pub use asset_paths::{AssetLocation, resolve_asset_location};
 pub use audio::{
     AudioCommandsPlugin, SOUND_FILE_EXTENSIONS, add_sound_assets_without_audio_device,
@@ -119,7 +125,7 @@ pub use platform::launch;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::{WebTransportClient, WebTransportServer, parse_certificate_hash};
 pub use prefab::{
-    LICENSED_ASSET_FOLDER, LICENSED_ASSET_SOURCE, PREFAB_FILE_SUFFIX, PrefabCommandsPlugin,
+    LICENSED_ASSET_FOLDER, LICENSED_ASSET_SOURCE, PREFAB_FILE_SUFFIX, Prefab, PrefabCommandsPlugin,
     PrefabFile, PrefabInstance, PrefabState, parse_prefab_file, register_licensed_asset_source,
 };
 pub use records::{DEFAULT_RECORDS_DIRECTORY, RecordLocation, RecordsPlugin};
@@ -355,6 +361,7 @@ impl Plugin for RetreatEnginePlugin {
         app.add_plugins((
             PerfCommandsPlugin,
             PrefabCommandsPlugin,
+            ArtZonesPlugin,
             MipmappedImagePlugin,
             RenderSmoothingPlugin,
             VisualsPlugin,

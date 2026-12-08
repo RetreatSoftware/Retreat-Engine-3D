@@ -9,6 +9,7 @@
 //! new `.rs` file directly in `tests/`. Each module has its own scope, so helpers such as
 //! `run_script` and `MAX_UPDATES` can repeat across modules.
 
+mod art_zones;
 mod audio_commands;
 mod camera_commands;
 mod command_script_runner;

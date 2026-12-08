@@ -12,6 +12,10 @@
 //!   renderer; native headless on a GPU is much faster).
 //! - `perf.counts`: logs `perf-counts entities=<n> meshes=<n> visible_meshes=<n>`.
 //! - `assert.entities_below <n>`, `assert.visible_meshes_below <n>`: exact and deterministic.
+//! - `perf.assets` (scaling plan S2, 2026-12-07): logs `perf-assets prefabs=<n> scenes=<n> meshes=<n>
+//!   materials=<n> images=<n>`: the assets held in the main world. Freed art (engine art zones)
+//!   shows as these going down. Textures and materials a prefab keeps on the GPU only are not in the
+//!   main world, so they are not counted; they go with the scene that holds them.
 //!
 //! **Draw calls.** Bevy exposes no draw-call counter to the main world, so the engine reports
 //! *visible meshes*: entities with a `Mesh3d` that at least one camera sees this frame
@@ -84,6 +88,7 @@ impl Plugin for PerfCommandsPlugin {
             .add_systems(Last, record_frame_time)
             .register_command("perf.frame_time", "perf.frame_time", frame_time_command)
             .register_command("perf.counts", "perf.counts", counts_command)
+            .register_command("perf.assets", "perf.assets", assets_command)
             .register_command(
                 "assert.frame_time_below",
                 "assert.frame_time_below <milliseconds>",
@@ -162,6 +167,27 @@ fn counts_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     info!(
         "perf-counts entities={} meshes={} visible_meshes={}",
         counts.entities, counts.meshes, counts.visible_meshes
+    );
+    Ok(CommandOutcome::Continue)
+}
+
+/// How many assets of type `A` the main world holds (0 when the type is not set up).
+fn asset_count<A: Asset>(world: &World) -> usize {
+    world
+        .get_resource::<Assets<A>>()
+        .map_or(0, |assets| assets.len())
+}
+
+/// `perf.assets`.
+fn assets_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(0)?;
+    info!(
+        "perf-assets prefabs={} scenes={} meshes={} materials={} images={}",
+        asset_count::<crate::prefab::Prefab>(world),
+        asset_count::<WorldAsset>(world),
+        asset_count::<Mesh>(world),
+        asset_count::<StandardMaterial>(world),
+        asset_count::<Image>(world),
     );
     Ok(CommandOutcome::Continue)
 }

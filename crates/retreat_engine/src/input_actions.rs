@@ -15,7 +15,8 @@
 //! runs no action: the click belongs to the UI.
 //!
 //! While a text field has the keyboard focus (`UiTextFields::is_typing`), no action runs and none
-//! is held: the keys belong to the field.
+//! is held: the keys belong to the field. While `ArtLoadingHold` exists (the art of the player's
+//! place is loading, `art_zones.rs`) no action runs and none is held either.
 //!
 //! Mouse look, axes and cursor capture are in `analog_input.rs`.
 //!
@@ -245,9 +246,13 @@ fn update_held_actions(
     fields: Option<Res<UiTextFields>>,
     captured: Res<MouseButtonsCapturedByUi>,
     capture: Res<KeyCapture>,
+    art_hold: Option<Res<crate::ArtLoadingHold>>,
 ) {
-    // While a new binding is being captured the keys belong to the capture.
-    let typing = fields.is_some_and(|fields| fields.is_typing()) || capture.waiting_for().is_some();
+    // While a new binding is being captured the keys belong to the capture. While the art of the
+    // player's place is loading (`art_zones.rs`) nothing is held: nobody walks in an undrawn world.
+    let typing = fields.is_some_and(|fields| fields.is_typing())
+        || capture.waiting_for().is_some()
+        || art_hold.is_some();
     actions.update_held(|key| {
         if typing {
             return false;
@@ -264,6 +269,10 @@ fn update_held_actions(
 /// Runs the command of every action whose bound key went down this frame, once per action, in
 /// action-id order.
 fn dispatch_pressed_actions(world: &mut World) {
+    // While the art of the player's place is loading no action runs (`art_zones.rs`).
+    if world.contains_resource::<crate::ArtLoadingHold>() {
+        return;
+    }
     // Keys pressed while typing in a text field belong to the field (see `ui_panel.rs`).
     if world
         .get_resource::<UiTextFields>()

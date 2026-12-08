@@ -13,6 +13,7 @@ physics.spawn_box perf_box_a 0 3 0 1
 physics.spawn_box perf_box_b 2 3 0 1
 wait 30
 perf.counts
+perf.assets
 assert.visible_meshes_below 5
 snapshot perf_scene
 quit

@@ -618,6 +618,27 @@ fn count_ready_part(
     finish_load(&instance, &mut pending);
 }
 
+/// Called before a prefab entity is despawned on purpose (an art zone freed, `art_zones.rs`): a load
+/// the script waits for stops being waited for, and a placeholder the prefab hid is shown again (its
+/// box is all that is left of the look). Does nothing for an entity that is not a prefab.
+pub(crate) fn forget_prefab(world: &mut World, entity: Entity) {
+    let Some(instance) = world.get::<PrefabInstance>(entity) else {
+        return;
+    };
+    let finishes_hold = instance.holds_script && instance.state == PrefabState::Loading;
+    let shown_placeholder = (instance.state == PrefabState::Shown)
+        .then_some(instance.placeholder)
+        .flatten();
+    if finishes_hold {
+        world.resource_mut::<PendingCommandWork>().finish();
+    }
+    if let Some(placeholder) = shown_placeholder
+        && let Some(mut visibility) = world.get_mut::<Visibility>(placeholder)
+    {
+        *visibility = Visibility::Inherited;
+    }
+}
+
 /// A load ended well (shown, or a replacement's file missing): a held script goes on; a
 /// background load counts as progress for a `prefab.wait_loaded` that may be waiting.
 fn finish_load(instance: &PrefabInstance, pending: &mut PendingCommandWork) {

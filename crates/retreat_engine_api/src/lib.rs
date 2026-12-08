@@ -67,6 +67,7 @@
 
 mod analog_input;
 mod animation_playback;
+mod art_zones;
 mod character_motion;
 mod command_args;
 mod command_error;
@@ -101,6 +102,7 @@ pub use animation_playback::{
     AnimationPlayback, AnimationSetup, BoneMask, ClipPlayback, MAX_BONE_MASKS, MAX_CLIP_SPEED,
     masked_layer_weight,
 };
+pub use art_zones::{ArtZone, ArtZoneSystems, RequiredArtZones, WantedArtZones};
 pub use character_motion::{CharacterGround, CharacterStepping, PhysicsTeleport};
 pub use command_args::CommandArgs;
 pub use command_error::CommandError;

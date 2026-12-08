@@ -6,6 +6,12 @@
 //
 //   node scripts/web/run_in_browser.mjs scripts/verify/browser/text_field_page.cmds --type-into-field "Ada"
 //
+//   node scripts/web/run_in_browser.mjs <script.cmds> --measure
+//
+// `--measure` prints a `measure` line at every page `perf-counts` line (a mark the script
+// sets with `perf.counts`): seconds since the page opened, bytes downloaded so far by kind and the
+// private memory of the browser's GPU and renderer processes (`load_measure.mjs`; scaling plan S2).
+//
 // `--type-into-field <text>` types the text (as trusted input, like a keyboard or an IME) into the
 // page input over the game's text field once the script has given that field the focus.
 //
@@ -44,6 +50,7 @@ import { extname, join, normalize, resolve } from "node:path";
 
 import { createBrowserProfile, removeBrowserProfile, removeStaleBrowserProfiles } from "./browser_profiles.mjs";
 import { acquireBrowserSlot } from "./browser_slots.mjs";
+import { DownloadTally, browserMemory, measureLine } from "./load_measure.mjs";
 
 // The browser this run started, its profile folder and its slot of the PC's browser limit
 // (`browser_slots.mjs`). All three are given back on every way out: pass, fail, timeout, an error or
@@ -97,12 +104,12 @@ const MIME_TYPES = {
 
 function usage(message) {
   console.error(`run_in_browser: ${message}`);
-  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>]");
+  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>] [--measure]");
   process.exit(2);
 }
 
 function parseArguments(argv) {
-  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, typeIntoField: null, url: null };
+  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, typeIntoField: null, url: null, measure: false };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--seed") options.seed = argv[++index] ?? usage("--seed needs a value");
@@ -116,6 +123,7 @@ function parseArguments(argv) {
     }
     else if (argument === "--click-for-pointer-lock") options.clickForPointerLock = true;
     else if (argument === "--type-into-field") options.typeIntoField = argv[++index] ?? usage("--type-into-field needs a value");
+    else if (argument === "--measure") options.measure = true;
     else if (argument === "--url") options.url = argv[++index] ?? usage("--url needs a value");
     else if (argument.startsWith("--")) usage(`unknown option ${argument}`);
     else options.script = argument.replaceAll("\\", "/");
@@ -267,8 +275,19 @@ async function main() {
   const pageUrl = `${origin}/?commands=${encodeURIComponent(options.script)}&seed=${options.seed}${options.query ? `&${options.query}` : ""}`;
   const { targetId } = await devtools.call("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await devtools.call("Target.attachToTarget", { targetId, flatten: true });
+  const tally = new DownloadTally();
+  let marks = 0;
+  let openedAt = Date.now();
   devtools.onEvent((message) => {
     if (message.sessionId !== sessionId) return;
+    if (message.method === "Network.responseReceived") {
+      tally.responseReceived(message.params.requestId, message.params.response.url);
+      return;
+    }
+    if (message.method === "Network.loadingFinished") {
+      tally.loadingFinished(message.params.requestId, message.params.encodedDataLength);
+      return;
+    }
     // Uncaught exceptions and unhandled promise rejections (for example a WebTransport session that
     // failed) never reach console.error, so without this a failed connection is silent.
     if (message.method === "Runtime.exceptionThrown") {
@@ -279,8 +298,15 @@ async function main() {
     if (message.method !== "Runtime.consoleAPICalled") return;
     const text = message.params.args.map((arg) => arg.value ?? arg.description ?? "").join(" ");
     if (/ERROR|WARN|state\.hash|panicked|net-body|net-state|net-stats|net client|still waiting|prefab `|perf-/.test(text)) console.log(`[page] ${text.replace(/%c/g, "")}`);
+    if (options.measure && /perf-counts/.test(text)) {
+      marks += 1;
+      const seconds = (Date.now() - openedAt) / 1000;
+      console.log(`run_in_browser: ${measureLine(marks, seconds, tally, browserMemory(browserProfile))}`);
+    }
   });
   await devtools.call("Runtime.enable", {}, sessionId);
+  if (options.measure) await devtools.call("Network.enable", {}, sessionId);
+  openedAt = Date.now();
   await devtools.call("Page.navigate", { url: pageUrl }, sessionId);
   console.log(`run_in_browser: ${pageUrl}`);
 
