@@ -45,6 +45,29 @@ fn an_app_that_never_draws_builds_no_looks() {
     );
 }
 
+/// Scaling plan S2: taking `CharacterVisual` off an entity removes its visual child (so its model
+/// can be freed); putting it back builds a new one.
+#[test]
+fn a_removed_character_visual_takes_its_child_with_it() {
+    let mut app = app(true);
+    assert!(has_visual(&mut app));
+    let hero = app
+        .world_mut()
+        .query::<(Entity, &Name)>()
+        .iter(app.world())
+        .find(|(_, name)| name.as_str() == "hero")
+        .map(|(entity, _)| entity)
+        .expect("the hero exists");
+    app.world_mut().entity_mut(hero).remove::<CharacterVisual>();
+    app.update();
+    assert!(!has_visual(&mut app), "the visual child is gone");
+    app.world_mut()
+        .entity_mut(hero)
+        .insert(CharacterVisual::default());
+    app.update();
+    assert!(has_visual(&mut app), "a new visual is built");
+}
+
 /// A hit flashes the entity's parts red, then white, 0.1 s each, then gives their material back.
 #[test]
 fn a_hit_flash_is_red_then_white_then_the_own_material() {

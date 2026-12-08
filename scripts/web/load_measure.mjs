@@ -19,11 +19,26 @@ export function downloadKind(url) {
   return "other";
 }
 
-/** Sums finished downloads by kind. */
+/**
+ * The group a downloaded file counts in, for the per-folder breakdown: `code` (wasm, js, html),
+ * `models/<folder>` for files under `assets/models/<folder>/`, `<folder>` for other `assets/<folder>/`
+ * files, else `other`.
+ */
+export function downloadGroup(url) {
+  const path = new URL(url, "http://x").pathname.toLowerCase();
+  if (downloadKind(url) === "code") return "code";
+  const parts = path.split("/").filter((part) => part !== "");
+  if (parts[0] !== "assets" || parts.length < 3) return "other";
+  if (parts[1] === "models" && parts.length >= 4) return `models/${parts[2]}`;
+  return parts[1];
+}
+
+/** Sums finished downloads by kind and by group. */
 export class DownloadTally {
   constructor() {
     this.urls = new Map();
     this.bytes = { code: 0, models: 0, images: 0, sounds: 0, other: 0 };
+    this.groups = new Map();
     this.requests = 0;
   }
 
@@ -37,6 +52,8 @@ export class DownloadTally {
     const url = this.urls.get(requestId);
     if (url === undefined || url.startsWith("data:")) return;
     this.bytes[downloadKind(url)] += encodedDataLength;
+    const group = downloadGroup(url);
+    this.groups.set(group, (this.groups.get(group) ?? 0) + encodedDataLength);
     this.requests += 1;
   }
 
@@ -55,6 +72,15 @@ export function measureLine(mark, seconds, tally, memory) {
   const gpu = memory ? (memory.gpu / MB).toFixed(0) : "?";
   const renderer = memory ? (memory.renderer / MB).toFixed(0) : "?";
   return `measure mark=${mark} t=${seconds.toFixed(1)}s downloaded_mb=${(tally.total() / MB).toFixed(1)} requests=${tally.requests} (${kinds}) gpu_process_mb=${gpu} renderer_mb=${renderer}`;
+}
+
+/** One `measure-groups` line: bytes so far per group (`downloadGroup`), sorted by name. */
+export function groupLine(mark, tally) {
+  const groups = [...tally.groups.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([group, bytes]) => `${group}=${(bytes / MB).toFixed(1)}`)
+    .join(" ");
+  return `measure-groups mark=${mark} ${groups}`;
 }
 
 /**

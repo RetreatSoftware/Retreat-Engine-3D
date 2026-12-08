@@ -50,7 +50,7 @@ import { extname, join, normalize, resolve } from "node:path";
 
 import { createBrowserProfile, removeBrowserProfile, removeStaleBrowserProfiles } from "./browser_profiles.mjs";
 import { acquireBrowserSlot } from "./browser_slots.mjs";
-import { DownloadTally, browserMemory, measureLine } from "./load_measure.mjs";
+import { DownloadTally, browserMemory, groupLine, measureLine } from "./load_measure.mjs";
 
 // The browser this run started, its profile folder and its slot of the PC's browser limit
 // (`browser_slots.mjs`). All three are given back on every way out: pass, fail, timeout, an error or
@@ -302,6 +302,7 @@ async function main() {
       marks += 1;
       const seconds = (Date.now() - openedAt) / 1000;
       console.log(`run_in_browser: ${measureLine(marks, seconds, tally, browserMemory(browserProfile))}`);
+      console.log(`run_in_browser: ${groupLine(marks, tally)}`);
     }
   });
   await devtools.call("Runtime.enable", {}, sessionId);
@@ -392,6 +393,13 @@ async function main() {
   if (sending && sending.written > 0) {
     console.log(
       `run_in_browser: net-send written=${sending.written} done=${sending.done} most_waiting=${sending.mostWaiting} dropped=${sending.dropped}`,
+    );
+  }
+  // The page's art cache (`web/asset_cache.js`): asset files answered from it, downloaded, stored.
+  const cached = await evaluate("window.__retreatAssetCache?.() ?? null").catch(() => null);
+  if (cached) {
+    console.log(
+      `run_in_browser: asset-cache hits=${cached.hits} downloads=${cached.downloads} stored=${cached.stored} unavailable=${cached.unavailable}`,
     );
   }
 

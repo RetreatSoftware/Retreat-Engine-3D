@@ -73,7 +73,7 @@ impl Plugin for VisualsPlugin {
         app.add_systems(
             Update,
             (
-                build_character_visuals,
+                (remove_dropped_character_visuals, build_character_visuals).chain(),
                 build_sphere_visuals,
                 build_box_visuals,
                 crate::crystal_visual::build_crystal_visuals,
@@ -189,6 +189,22 @@ fn visual_transform(visual: &CharacterVisual) -> Transform {
         translation: visual.offset,
         rotation: Quat::from_rotation_y(visual.yaw),
         scale: Vec3::splat(visual.scale),
+    }
+}
+
+/// A `CharacterVisual` taken off its owner takes its visual child with it, so the model's assets
+/// can be freed (scaling plan S2: a module stops drawing a monster whose area's art is not wanted).
+fn remove_dropped_character_visuals(world: &mut World) {
+    let mut query = world.query_filtered::<(Entity, &BuiltVisual), Without<CharacterVisual>>();
+    let dropped: Vec<(Entity, Entity)> = query
+        .iter(world)
+        .map(|(owner, built)| (owner, built.child))
+        .collect();
+    for (owner, child) in dropped {
+        if world.get_entity(child).is_ok() {
+            world.despawn(child);
+        }
+        world.entity_mut(owner).remove::<BuiltVisual>();
     }
 }
 

@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- The page of every Retreat game's browser build. A template: scripts/web/build_web.mjs fills in
-     {{TITLE}}, {{WASM_NAME}} and {{WASM_BYTES}} and writes it as <output>/index.html.
+     {{TITLE}}, {{WASM_NAME}}, {{WASM_BYTES}} and {{ASSETS_VERSION}} and writes it as <output>/index.html.
      Launch options come from the URL: ?commands=scripts/verify/<name>.cmds&seed=<n>. A page served
      by a game server (--serve-web) joins that server by itself.
      Agents drive it through window.__retreat (see crates/retreat_engine/src/platform/wasm.rs). -->
@@ -219,6 +219,11 @@
         retreatSnapshotPng,
         retreatSnapshotNames,
       } from "./{{WASM_NAME}}.js";
+      import { installAssetCache } from "./asset_cache.js";
+
+      // Asset files are kept in the browser's Cache Storage under this build's asset version, so art
+      // a game frees and wants again is not downloaded again (asset_cache.js says why and what).
+      installAssetCache(window, "{{ASSETS_VERSION}}");
 
       // The agent-facing bridge. Every call goes through the engine's command registry.
       //   await __retreat.command("physics.spawn_box a 0 3 0 1")  -> "ok" (rejects with the error)

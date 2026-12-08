@@ -30,12 +30,15 @@
 // workspace. No npm packages.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants as zlibConstants, brotliCompressSync } from "node:zlib";
 import { COMPRESSED_SUFFIX, measureWebFolder, megabytes } from "./web_sizes.mjs";
 
 const TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "index.html");
+/** The page's art cache, copied beside index.html (which imports it). */
+const ASSET_CACHE_SCRIPT = join(dirname(TEMPLATE), "asset_cache.js");
 const USAGE =
   'usage: node build_web.mjs --bin <binary name> --title "<page title>" [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--out <dir>] [--release]';
 /** A compressed copy is kept only when it is at most this share of the file (PNG and OGG are not). */
@@ -135,12 +138,6 @@ if (flags.release) {
   runOrExplain("wasm-opt", [WASM_OPT_LEVEL, ...WASM_FEATURES, "--strip-debug", "--strip-producers", wasmFile, "-o", wasmFile], WASM_OPT_INSTALL);
 }
 
-const escaped = options.title.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-const page = readFileSync(TEMPLATE, "utf8")
-  .replaceAll("{{TITLE}}", () => escaped)
-  .replaceAll("{{WASM_NAME}}", () => options.bin)
-  .replaceAll("{{WASM_BYTES}}", () => String(statSync(wasmFile).size));
-writeFileSync(join(out, "index.html"), page);
 writeFileSync(join(out, SERVER_OFFER_FILE), "null\n");
 cpSync(options.assets, join(out, "assets"), { recursive: true });
 if (options.licensed) {
@@ -162,6 +159,26 @@ function listFiles(directory) {
     return entry.isDirectory() ? listFiles(path) : [path];
   });
 }
+
+// The page and its art cache (web/asset_cache.js), written once the art is in place: the cache's
+// name carries a hash of every asset file (path and bytes), so a build with other art never answers
+// from an older build's cache.
+const assetFolders = [join(out, "assets"), join(out, LICENSED_FOLDER)].filter((folder) => existsSync(folder));
+const assetHash = createHash("sha256");
+for (const file of assetFolders.flatMap(listFiles).sort()) {
+  assetHash.update(relative(out, file).replaceAll("\\", "/"));
+  assetHash.update("\0");
+  assetHash.update(readFileSync(file));
+}
+const assetsVersion = assetHash.digest("hex").slice(0, 16);
+const escaped = options.title.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const page = readFileSync(TEMPLATE, "utf8")
+  .replaceAll("{{TITLE}}", () => escaped)
+  .replaceAll("{{WASM_NAME}}", () => options.bin)
+  .replaceAll("{{WASM_BYTES}}", () => String(statSync(wasmFile).size))
+  .replaceAll("{{ASSETS_VERSION}}", () => assetsVersion);
+writeFileSync(join(out, "index.html"), page);
+cpSync(ASSET_CACHE_SCRIPT, join(out, "asset_cache.js"));
 
 if (flags.release) {
   for (const file of listFiles(out)) {
