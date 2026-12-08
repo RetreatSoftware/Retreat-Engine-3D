@@ -8,7 +8,7 @@
 use super::{ClientMessage, ServerMessage};
 
 /// The version of the wire format this build speaks. Bump it whenever a message type changes.
-pub const WIRE_VERSION: u8 = 12;
+pub const WIRE_VERSION: u8 = 13;
 
 /// Why bytes could not be turned into a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,10 +84,16 @@ pub fn decode_server_message(bytes: &[u8]) -> Result<ServerMessage, WireError> {
 mod tests {
     use super::*;
     use crate::net::body_state::BodyState;
+    use crate::net::quantize::quantize_body;
+    use crate::net::state_delta::{RemovedKey, SentBody};
     use bevy::prelude::*;
     use retreat_engine_api::{PhysicsBody, Replicated};
 
-    fn body(name: &str) -> BodyState {
+    fn body(name: &str) -> SentBody {
+        SentBody::of(&quantize_body(&body_state(name)), true)
+    }
+
+    fn body_state(name: &str) -> BodyState {
         BodyState {
             name: name.to_string(),
             description: PhysicsBody::dynamic_cube(1.0),
@@ -112,6 +118,7 @@ mod tests {
                     "physics.push a 1 0 0".to_string(),
                 ],
             }],
+            full_wanted: 77,
         }
     }
 
@@ -131,6 +138,15 @@ mod tests {
             inputs_received: 4,
             chunk: 1,
             chunks: 3,
+            roster: 7,
+            removed: vec![
+                RemovedKey::Entity("gone".to_string()),
+                RemovedKey::Value {
+                    entity: "match".to_string(),
+                    id: "match.old".to_string(),
+                },
+            ],
+            deferred: vec![3, 65535],
             full: true,
             tick: 99,
             bodies: vec![body("a"), body("b")],
@@ -180,6 +196,9 @@ mod tests {
             chunk: 0,
             full: true,
             chunks: 1,
+            roster: 7,
+            removed: Vec::new(),
+            deferred: Vec::new(),
             tick: 1,
             bodies: vec![body("a")],
             states: Vec::new(),
@@ -190,12 +209,15 @@ mod tests {
             chunk: 0,
             full: true,
             chunks: 1,
+            roster: 7,
+            removed: Vec::new(),
+            deferred: Vec::new(),
             tick: 1,
             bodies: vec![body("a"), body("b")],
             states: Vec::new(),
         });
         let per_body = two.len() - one.len();
-        assert!(per_body <= 90, "one body takes {per_body} bytes");
+        assert!(per_body <= 60, "one body takes {per_body} bytes");
     }
 
     #[test]
@@ -227,6 +249,9 @@ mod tests {
             chunk: 0,
             full: true,
             chunks: 1,
+            roster: 7,
+            removed: Vec::new(),
+            deferred: Vec::new(),
             tick: 7,
             bodies: vec![body("a")],
             states: Vec::new(),
@@ -250,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_full_chunk_of_bodies_fits_one_datagram() {
-        let bodies: Vec<BodyState> = (0..crate::net::MAX_BODIES_PER_STATE_MESSAGE)
+        let bodies: Vec<SentBody> = (0..crate::net::MAX_BODIES_PER_STATE_MESSAGE)
             .map(|index| body(&format!("a_longer_body_name_{index:03}")))
             .collect();
         let bytes = encode_server_message(&ServerMessage::State {
@@ -259,6 +284,9 @@ mod tests {
             chunk: 0,
             full: true,
             chunks: 1,
+            roster: 7,
+            removed: Vec::new(),
+            deferred: Vec::new(),
             tick: u64::MAX,
             bodies,
             states: Vec::new(),

@@ -41,6 +41,7 @@ fn two_clients_play_through_a_real_webtransport_server_and_converge() {
             allowed_commands: ALLOWED.iter().map(|id| id.to_string()).collect(),
             state_interval_ticks: 2,
             limits: Default::default(),
+            send_budget_bytes: retreat_engine::net::state_delta::DEFAULT_SEND_BUDGET_BYTES,
         },
         transport,
     );

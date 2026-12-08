@@ -34,6 +34,7 @@ pub mod lag_compensation;
 pub mod limits;
 pub mod link;
 pub mod module_state;
+pub mod quantize;
 pub mod server;
 pub mod state_delta;
 pub mod tick_pacing;
@@ -72,10 +73,15 @@ pub enum ClientMessage {
     /// again until a `State` says the server has it (`inputs_received`); the server runs each
     /// input once, in number order. (Who sent it is the connection, never a field the client
     /// could forge.)
+    ///
+    /// `full_wanted` is not 0 while the client's copy of the state is out of step with the server's
+    /// (`state_delta.rs` roster): the tick of the state that showed it. The server answers each new
+    /// value with one full state.
     Input {
         tick: u64,
         newest: u64,
         entries: Vec<InputEntry>,
+        full_wanted: u64,
     },
 }
 
@@ -101,14 +107,18 @@ pub enum ServerMessage {
     /// (input tick minus the server's next tick; negative is late) and the oldest input tick
     /// measured.
     Timing { slack: i64, oldest_tick: u64 },
-    /// The state of the physics bodies after the server simulated `tick`: every body when `full`,
-    /// otherwise only the bodies that are not resting (see `state_delta.rs`).
+    /// The state of the physics bodies after the server simulated `tick`: everything the client
+    /// should hold when `full`, otherwise what changed and fitted the client's send budget (see
+    /// `state_delta.rs`). Bodies are quantized (`quantize.rs`).
     ///
-    /// `states` is the module state (`NetState` components), full or delta like the bodies.
+    /// `states` is the module state (`NetState` components), listed like the bodies. `removed`
+    /// names keys that left the client's view, `deferred` tags entities whose changes were held
+    /// back, `roster` folds the hashes of everything the client should hold afterwards.
     ///
     /// A state is cut into chunks (at most [`MAX_BODIES_PER_STATE_MESSAGE`] bodies and about
-    /// [`state_delta::MAX_STATE_PAYLOAD_BYTES`] bytes each) so that every message fits one datagram: chunk `chunk` of `chunks` (both counted from 0 and 1). The client
-    /// uses a tick only when all of its chunks arrived.
+    /// [`state_delta::MAX_STATE_PAYLOAD_BYTES`] bytes each) so that every message fits one
+    /// datagram: chunk `chunk` of `chunks` (counted from 0 and 1). The client uses a tick only when
+    /// all of its chunks arrived.
     State {
         tick: u64,
         /// The highest tick of this client's inputs the server has run (0 before the first): a
@@ -118,10 +128,13 @@ pub enum ServerMessage {
         /// (0 before the first), so the client stops sending them (see `input_resend.rs`).
         inputs_received: u64,
         full: bool,
+        roster: u32,
         chunk: u16,
         chunks: u16,
-        bodies: Vec<BodyState>,
+        bodies: Vec<state_delta::SentBody>,
         states: Vec<ModuleState>,
+        removed: Vec<state_delta::RemovedKey>,
+        deferred: Vec<u16>,
     },
 }
 
@@ -150,6 +163,15 @@ pub fn simulate_tick(world: &mut World) {
     *world.resource_mut::<Time>() = virtual_time;
 }
 
+/// The angle (radians) between two rotations, exact for small angles. `Quat::angle_between` (an
+/// `acos` of a dot product in `f32`) cannot tell angles below about 7e-4 rad from 0 or from each
+/// other, which is the size of the 1e-3 tolerance: found by the quantization tests (scaling plan
+/// S3), where equal-within-1e-4 rotations measured up to 1.2e-3 apart.
+pub fn rotation_angle(left: Quat, right: Quat) -> f32 {
+    let difference = left.inverse() * right;
+    2.0 * difference.xyz().length().min(1.0).asin()
+}
+
 /// True when two body states are the same within the tolerances (name and description must match;
 /// sleeping is ignored: it follows from the motion).
 pub fn states_match(left: &BodyState, right: &BodyState) -> bool {
@@ -157,7 +179,7 @@ pub fn states_match(left: &BodyState, right: &BodyState) -> bool {
         && left.description == right.description
         && left.synced == right.synced
         && left.translation.distance(right.translation) <= POSITION_TOLERANCE
-        && left.rotation.angle_between(right.rotation) <= POSITION_TOLERANCE
+        && rotation_angle(left.rotation, right.rotation) <= POSITION_TOLERANCE
         && left.linear_velocity.distance(right.linear_velocity) <= VELOCITY_TOLERANCE
         && left.angular_velocity.distance(right.angular_velocity) <= VELOCITY_TOLERANCE
 }

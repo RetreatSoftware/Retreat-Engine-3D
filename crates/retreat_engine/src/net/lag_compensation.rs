@@ -9,10 +9,13 @@
 //!   tick, so other players do not slow down on screen).
 //! - Between two recorded ticks a pose is interpolated linearly; outside the history the nearest
 //!   record is used. History is not part of rewinds: it only ever holds the server's past.
+//! - An entity the server held back in a state (send budget, scaling plan S3: its values there are
+//!   older than the tick) is not recorded at that tick but marked *held*; it is drawn interpolated
+//!   between its records on either side of the held ticks, so it neither vanishes nor jumps back.
 //!
 //! Command: `assert.lag_ray_hit <name> <view_tick> <ox> <oy> <oz> <dx> <dy> <dz> <max>`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use retreat_engine_api::{
@@ -69,13 +72,29 @@ pub fn net_poses_in(states: &[ModuleState]) -> Vec<NamedPose> {
 #[derive(Resource, Debug, Default)]
 pub struct PoseHistory {
     ticks: BTreeMap<u64, BTreeMap<String, PastBody>>,
+    /// Per tick: the entities held back in that state (left out of `ticks`).
+    held: BTreeMap<u64, BTreeSet<String>>,
 }
 
 impl PoseHistory {
     /// Records the state after server tick `tick`, keeping `depth` ticks.
     pub fn record(&mut self, tick: u64, bodies: &[BodyState], poses: &[NamedPose], depth: u64) {
+        self.record_held(tick, bodies, poses, depth, &BTreeSet::new());
+    }
+
+    /// Records the state after server tick `tick` in which the server held back the entities
+    /// `held` (their poses there are older than the tick: not recorded, see the module docs).
+    pub fn record_held(
+        &mut self,
+        tick: u64,
+        bodies: &[BodyState],
+        poses: &[NamedPose],
+        depth: u64,
+        held: &BTreeSet<String>,
+    ) {
         let mut recorded: BTreeMap<String, PastBody> = bodies
             .iter()
+            .filter(|body| !held.contains(&body.name))
             .map(|body| {
                 let past = PastBody {
                     description: Some(body.description.clone()),
@@ -85,7 +104,7 @@ impl PoseHistory {
                 (body.name.clone(), past)
             })
             .collect();
-        for (name, pose) in poses {
+        for (name, pose) in poses.iter().filter(|(name, _)| !held.contains(name)) {
             recorded.entry(name.clone()).or_insert(PastBody {
                 description: None,
                 translation: pose.translation,
@@ -93,8 +112,54 @@ impl PoseHistory {
             });
         }
         self.ticks.insert(tick, recorded);
+        if held.is_empty() {
+            self.held.remove(&tick);
+        } else {
+            self.held.insert(tick, held.clone());
+        }
         let newest = self.newest().unwrap_or(tick);
         self.ticks.retain(|old, _| newest - old <= depth);
+        self.held
+            .retain(|old, _| newest.saturating_sub(*old) <= depth);
+    }
+
+    fn is_held(&self, tick: u64, name: &str) -> bool {
+        self.held.get(&tick).is_some_and(|held| held.contains(name))
+    }
+
+    /// Where `name` was at `view` (`before` is the newest recorded tick at or before it): between
+    /// its newest record at or before `before` and its next record, skipping ticks where it was
+    /// held back. `None` when it is not in the history there (gone, or not yet there).
+    fn pose_at(&self, name: &str, before: u64, view: f64) -> Option<PastBody> {
+        let mut earlier = None;
+        for (tick, recorded) in self.ticks.range(..=before).rev() {
+            if let Some(body) = recorded.get(name) {
+                earlier = Some((*tick, body));
+                break;
+            }
+            if !self.is_held(*tick, name) {
+                return None;
+            }
+        }
+        let (earlier_tick, earlier_body) = earlier?;
+        let mut later = None;
+        for (tick, recorded) in self.ticks.range(earlier_tick + 1..) {
+            if let Some(body) = recorded.get(name) {
+                later = Some((*tick, body));
+                break;
+            }
+            if !self.is_held(*tick, name) {
+                break;
+            }
+        }
+        let mut body = earlier_body.clone();
+        if let Some((later_tick, later_body)) = later {
+            let span = (later_tick - earlier_tick) as f64;
+            let fraction = ((view - earlier_tick as f64) / span).clamp(0.0, 1.0) as f32;
+            body.translation = body.translation.lerp(later_body.translation, fraction);
+            body.rotation = body.rotation.slerp(later_body.rotation, fraction);
+        }
+        Some(body)
     }
 
     pub fn newest(&self) -> Option<u64> {
@@ -107,19 +172,19 @@ impl PoseHistory {
         let (first, last) = (*self.ticks.keys().next()?, self.newest()?);
         let view = view.clamp(first as f64, last as f64);
         let (before, low) = self.ticks.range(..=view.floor() as u64).next_back()?;
-        let after = self.ticks.range(view.ceil() as u64..).next();
-        let Some((after, high)) = after.filter(|(after, _)| *after > before) else {
-            return Some(low.clone());
-        };
-        let fraction = ((view - *before as f64) / (after - before) as f64) as f32;
-        let mut bodies = low.clone();
-        for (name, body) in &mut bodies {
-            if let Some(next) = high.get(name) {
-                body.translation = body.translation.lerp(next.translation, fraction);
-                body.rotation = body.rotation.slerp(next.rotation, fraction);
-            }
+        let mut names: BTreeSet<&str> = low.keys().map(String::as_str).collect();
+        if let Some(held) = self.held.get(before) {
+            names.extend(held.iter().map(String::as_str));
         }
-        Some(bodies)
+        Some(
+            names
+                .into_iter()
+                .filter_map(|name| {
+                    let body = self.pose_at(name, *before, view)?;
+                    Some((name.to_string(), body))
+                })
+                .collect(),
+        )
     }
 }
 
@@ -198,6 +263,29 @@ mod tests {
         assert_eq!(x_at(&history, 25.5), 25.5);
         assert_eq!(x_at(&history, 99.0), 30.0);
         assert_eq!(x_at(&history, 1.0), 20.0, "older ticks are gone");
+    }
+
+    #[test]
+    fn a_held_back_body_is_drawn_between_its_records_not_at_its_old_value() {
+        let mut history = PoseHistory::default();
+        let held: BTreeSet<String> = ["a".to_string()].into();
+        history.record(10, &body(10.0), &[], 64);
+        // Ticks 12 and 14 carry an old value (10) of a held-back body: not recorded.
+        history.record_held(12, &body(10.0), &[], 64, &held);
+        history.record_held(14, &body(10.0), &[], 64, &held);
+        history.record(16, &body(16.0), &[], 64);
+        assert_eq!(
+            x_at(&history, 13.0),
+            13.0,
+            "between its records at 10 and 16"
+        );
+        assert_eq!(x_at(&history, 12.0), 12.0);
+        // Held at the newest tick: it stays at its last record, never vanishes.
+        history.record_held(18, &body(16.0), &[], 64, &held);
+        assert_eq!(x_at(&history, 18.0), 16.0);
+        // A body that is simply gone at a tick (not held) is gone there.
+        history.record(20, &[], &[], 64);
+        assert!(!history.at(20.0).expect("history").contains_key("a"));
     }
 
     #[test]

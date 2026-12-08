@@ -107,6 +107,7 @@ impl NetHarness {
                 allowed_commands: allowed_commands.iter().map(|id| id.to_string()).collect(),
                 state_interval_ticks: config.state_interval_ticks,
                 limits,
+                send_budget_bytes: super::state_delta::DEFAULT_SEND_BUDGET_BYTES,
             },
             network.server(),
         );

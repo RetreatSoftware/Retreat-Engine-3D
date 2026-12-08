@@ -41,7 +41,9 @@ use retreat_engine_api::{
     NetZoneWide, RetiredEntity, is_interesting, run_command_line,
 };
 
-use super::body_state::{BodyState, read_replicated_body_states};
+use super::body_state::{
+    BodyState, read_replicated_body_states, snap_replicated_bodies_to_wire_steps,
+};
 use super::input_resend::ReceivedInputs;
 use super::lag_compensation::{PoseHistory, read_net_poses};
 use super::limits::{
@@ -49,7 +51,9 @@ use super::limits::{
     check_input_shape,
 };
 use super::module_state::{MAX_MODULE_STATE_BYTES, ModuleState, encoded_size, read_module_states};
-use super::state_delta::{DeltaEncoder, ReplicatedState, StateView, split_into_chunks};
+use super::state_delta::{
+    DeltaEncoder, PreparedState, ReplicatedState, SendContext, StateView, split_into_chunks,
+};
 use super::tick_pacing::{InputWindow, TIMING_INTERVAL_TICKS, schedule_input};
 use super::tick_time::TickTimes;
 use super::transport::{ConnectionId, ServerEvent, ServerTransport};
@@ -66,6 +70,24 @@ pub struct ServerConfig {
     pub state_interval_ticks: u64,
     /// Rate limits, validation caps, connection cap and join timeout.
     pub limits: ServerLimits,
+    /// Bytes each broadcast may send one client beyond what must arrive (scaling plan S3,
+    /// `state_delta.rs`; `DEFAULT_SEND_BUDGET_BYTES` unless a game measured another).
+    pub send_budget_bytes: usize,
+}
+
+/// What the state broadcasts sent (scaling plan S3; `net.stats` prints it as `net-send`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SendStats {
+    /// Broadcasts encoded (one per client per state tick).
+    pub broadcasts: u64,
+    /// Of them full states (joins and requests after a client fell out of step).
+    pub full_states: u64,
+    /// Broadcasts whose must-arrive part alone was over the budget.
+    pub over_budget: u64,
+    /// Changed entities held back for a later broadcast (summed over broadcasts).
+    pub held_back: u64,
+    /// Bytes of the listed bodies, values and lists (without message headers).
+    pub payload_bytes: u64,
 }
 
 /// How often the server refused something. Every counter only grows.
@@ -170,6 +192,8 @@ struct ConnectionState {
     ran_input: u64,
     /// The inputs received so far (acknowledged with every state; `input_resend.rs`).
     received: ReceivedInputs,
+    /// The newest full-state request (`ClientMessage::Input::full_wanted`) already answered.
+    full_served: u64,
 }
 
 /// One input waiting to run: (client id, the client's tick of it, command lines).
@@ -201,6 +225,9 @@ pub struct NetServer {
     pub stats: ServerStats,
     /// How long each tick takes to simulate (`tick_time.rs`).
     pub tick_times: TickTimes,
+    /// What the state broadcasts sent.
+    pub send_stats: SendStats,
+    send_budget_bytes: usize,
     limits: ServerLimits,
     /// Every open connection, joined or not.
     connections: BTreeMap<ConnectionId, ConnectionState>,
@@ -257,6 +284,8 @@ pub fn install_server(
         undecodable_packets: 0,
         stats: ServerStats::default(),
         tick_times: TickTimes::default(),
+        send_stats: SendStats::default(),
+        send_budget_bytes: config.send_budget_bytes,
         limits: config.limits,
         connections: BTreeMap::new(),
         deltas: BTreeMap::new(),
@@ -296,6 +325,7 @@ fn server_before_tick(world: &mut World) {
                                 spread_end: 0,
                                 ran_input: 0,
                                 received: ReceivedInputs::default(),
+                                full_served: 0,
                             },
                         );
                     }
@@ -501,6 +531,7 @@ fn handle_packet(
             tick,
             newest,
             entries,
+            full_wanted,
         }) => {
             // Input from a connection that never said hello is ignored.
             if !server.known.contains(&from) {
@@ -541,6 +572,18 @@ fn handle_packet(
             // each message is its tick's input, with lines or not).
             if tick < next {
                 server.late_inputs += 1;
+            }
+            let Some(state) = server.connections.get_mut(&from) else {
+                return;
+            };
+            // A client out of step asks for a full state; each request is answered once (it
+            // repeats the request until a full state at or after it arrives).
+            let wants_full = full_wanted > state.full_served;
+            if wants_full {
+                state.full_served = full_wanted;
+            }
+            if wants_full && let Some(encoder) = server.deltas.get_mut(&from) {
+                encoder.request_full_state();
             }
             let Some(state) = server.connections.get_mut(&from) else {
                 return;
@@ -635,6 +678,8 @@ fn server_after_tick(world: &mut World) {
         return;
     };
     world.resource_mut::<NetServer>().tick_times.next_part();
+    // The simulation holds exactly what the wire carries (see the function's docs).
+    snap_replicated_bodies_to_wire_steps(world);
     let (due, tick, known) = {
         let mut server = world.resource_mut::<NetServer>();
         server.tick += 1;
@@ -658,16 +703,36 @@ fn server_after_tick(world: &mut World) {
             bodies,
             states: sendable_module_states(world),
         };
+        let prepared = PreparedState::of(&state);
         let interest = InterestPicture::read(world);
-        let audiences = Audiences::of(&state, &interest);
+        let audiences = Audiences::of(&prepared, &interest);
+        let positions = entity_positions(&state, &interest);
         for id in &known {
             let mut server = world.resource_mut::<NetServer>();
+            let server = &mut *server;
             let seen = server.seen.remove(id).unwrap_or_default();
-            let (view, now_seen) = audiences.view(&state, &interest, *id, &seen);
+            let (view, now_seen) = audiences.view(&prepared, &interest, *id, &seen);
             server.seen.insert(*id, now_seen);
-            let (full, listed) = server.deltas.entry(*id).or_default().encode_view(&view);
+            let context = SendContext {
+                budget: server.send_budget_bytes,
+                viewer: interest.viewers.get(id).map(|(_, position)| *position),
+                must: interest.must_for(*id),
+                positions: Some(&positions),
+            };
+            let encoded = server
+                .deltas
+                .entry(*id)
+                .or_default()
+                .encode_view(&view, &context);
+            server.send_stats.broadcasts += 1;
+            server.send_stats.full_states += u64::from(encoded.full);
+            server.send_stats.over_budget += u64::from(encoded.bytes > context.budget);
+            server.send_stats.held_back += encoded.deferred.len() as u64;
+            server.send_stats.payload_bytes += encoded.bytes as u64;
+            let full = encoded.full;
+            let roster = encoded.roster;
             // At least one message even when there is nothing to list, so the client hears the tick.
-            let pieces = split_into_chunks(listed);
+            let pieces = split_into_chunks(encoded);
             let chunks = pieces.len() as u16;
             let input_tick = server
                 .connections
@@ -684,10 +749,13 @@ fn server_after_tick(world: &mut World) {
                     input_tick,
                     inputs_received,
                     full,
+                    roster,
                     chunk: index as u16,
                     chunks,
                     bodies: piece.bodies,
                     states: piece.states,
+                    removed: piece.removed,
+                    deferred: piece.deferred,
                 });
                 server.stats.bytes_sent += bytes.len() as u64;
                 transport.0.send(*id, bytes);
@@ -709,6 +777,9 @@ struct InterestPicture {
     zoned: BTreeMap<String, (String, Vec3, bool)>,
     /// Each client's viewer: zone and position.
     viewers: BTreeMap<ConnectionId, (String, Vec3)>,
+    /// Per client: the entities that must arrive whenever they change, whatever the send budget
+    /// (its own character and its private entities).
+    must: BTreeMap<ConnectionId, BTreeSet<String>>,
     radius: Option<f32>,
 }
 
@@ -734,6 +805,16 @@ impl InterestPicture {
                 (viewer.client_id, (zone.0.clone(), transform.translation))
             })
             .collect();
+        let mut must: BTreeMap<ConnectionId, BTreeSet<String>> = BTreeMap::new();
+        let mut own_query = world.query_filtered::<(&NetViewer, &Name), Without<RetiredEntity>>();
+        for (viewer, name) in own_query.iter(world) {
+            must.entry(viewer.client_id)
+                .or_default()
+                .insert(name.as_str().to_string());
+        }
+        for (name, owner) in &private {
+            must.entry(*owner).or_default().insert(name.clone());
+        }
         let radius = world
             .get_resource::<NetInterestRadius>()
             .copied()
@@ -743,9 +824,32 @@ impl InterestPicture {
             private,
             zoned,
             viewers,
+            must,
             radius,
         }
     }
+
+    /// The entities that must reach client `id` whenever they change.
+    fn must_for(&self, id: ConnectionId) -> BTreeSet<&str> {
+        self.must
+            .get(&id)
+            .map(|names| names.iter().map(String::as_str).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Where each entity of a broadcast is, for priority by distance: bodies at their pose, other
+/// entities at their zoned position when they have one.
+fn entity_positions(state: &ReplicatedState, interest: &InterestPicture) -> BTreeMap<String, Vec3> {
+    let mut positions: BTreeMap<String, Vec3> = interest
+        .zoned
+        .iter()
+        .map(|(name, (_, position, _))| (name.clone(), *position))
+        .collect();
+    for body in &state.bodies {
+        positions.insert(body.name.clone(), body.translation);
+    }
+    positions
 }
 
 /// Who may get an entity of a broadcast (decided once per broadcast, not per client): only its
@@ -768,7 +872,7 @@ struct Audiences<'a> {
 }
 
 impl<'a> Audiences<'a> {
-    fn of(state: &'a ReplicatedState, interest: &'a InterestPicture) -> Self {
+    fn of(state: &'a PreparedState, interest: &'a InterestPicture) -> Self {
         let mut index: BTreeMap<&'a str, usize> = BTreeMap::new();
         let mut names = Vec::new();
         let mut entity_of = |name: &'a str| {
@@ -780,12 +884,12 @@ impl<'a> Audiences<'a> {
         let body_entity = state
             .bodies
             .iter()
-            .map(|body| entity_of(&body.name))
+            .map(|body| entity_of(&body.wire.name))
             .collect();
         let state_entity = state
             .states
             .iter()
-            .map(|value| entity_of(&value.entity))
+            .map(|value| entity_of(&value.value.entity))
             .collect();
         let audiences = names
             .iter()
@@ -809,7 +913,7 @@ impl<'a> Audiences<'a> {
     /// next time: an entity a client already sees stays a little beyond the radius).
     fn view(
         &self,
-        state: &'a ReplicatedState,
+        state: &'a PreparedState,
         interest: &InterestPicture,
         id: ConnectionId,
         seen: &BTreeSet<String>,

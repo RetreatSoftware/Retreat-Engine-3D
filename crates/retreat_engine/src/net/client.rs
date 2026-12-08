@@ -26,7 +26,9 @@ use retreat_engine_api::{
     Replicated, RetiredEntity, run_command_line,
 };
 
-use super::body_state::{BodyState, apply_body_states, read_replicated_body_states};
+use super::body_state::{
+    BodyState, apply_body_states, read_replicated_body_states, snap_replicated_bodies_to_wire_steps,
+};
 use super::input_resend::UnacknowledgedInputs;
 use super::lag_compensation::{
     CLIENT_HISTORY_TICKS, PoseHistory, ViewClock, advance_view, net_poses_in,
@@ -35,7 +37,7 @@ use super::module_state::{
     ModuleState, apply_driven_module_states, apply_module_states, module_state_lists_match,
     read_module_states, replace_stand_in, server_driven_names,
 };
-use super::state_delta::{ReplicatedState, StateAssembler};
+use super::state_delta::{ReceivedState, ReplicatedState, StateAssembler, StateChunk};
 use super::tick_pacing::{ClientPacing, TimingReport};
 use super::transport::{ClientEvent, ClientTransport};
 use super::wire;
@@ -48,6 +50,10 @@ use crate::retired_bodies::revive_retired_entities;
 
 /// A partly received state is kept for this many ticks while newer ones arrive.
 const PARTIAL_STATE_TICKS: u64 = 64;
+
+/// A client out of step (`state_delta.rs`, roster) repeats its full-state request this often
+/// (client ticks) until a full state arrives: the one the server sent may have been lost.
+pub const FULL_REQUEST_RETRY_TICKS: u64 = 32;
 
 /// The longest frame a client simulates in full.
 pub const CLIENT_MAX_FRAME_TIME: Duration = Duration::from_secs(1);
@@ -110,6 +116,11 @@ pub struct ClientStats {
     /// Module state values from the server that this client cannot use (type not registered,
     /// another version or damaged): the server and client builds differ.
     pub unusable_module_states: u64,
+    /// Entities held back by the server's send budget, summed over the states used (their values
+    /// in those states were older than the tick; scaling plan S3).
+    pub stale_entities: u64,
+    /// Full states asked for because the client fell out of step (lost every copy of a change).
+    pub full_requests: u64,
 }
 
 /// One tick of a client's history.
@@ -163,19 +174,29 @@ pub struct NetClient {
     /// True while pacing runs an extra tick.
     catching_up: bool,
     replay_lines: Vec<String>,
-    /// Server states received and not processed yet: (tick, input tick run, state).
-    pending_states: Vec<(u64, u64, ReplicatedState)>,
-    /// Whole states received since the last tick, for the pose history.
-    received: Vec<(u64, ReplicatedState)>,
+    /// Server states received and not processed yet: (tick, input tick run, state, entities the
+    /// server held back in it).
+    pending_states: Vec<(u64, u64, ReplicatedState, BTreeSet<String>)>,
+    /// Whole states received since the last tick, with their held-back entities, for the pose
+    /// history.
+    received: Vec<(u64, ReplicatedState, BTreeSet<String>)>,
     /// State chunks of ticks that are not complete yet: tick -> chunks received so far (by index).
-    partial_states: BTreeMap<u64, Vec<Option<ReplicatedState>>>,
+    partial_states: BTreeMap<u64, Vec<Option<StateChunk>>>,
     /// Rebuilds whole states from the deltas the server sends.
     assembler: StateAssembler,
     /// Complete states discarded because they were not usable (a delta before any full state, or
     /// not newer than the last one used).
     pub states_discarded: u64,
-    /// Whether each partial tick is a full state (the flag is the same on every chunk of a tick).
-    partial_full: BTreeMap<u64, bool>,
+    /// Whether each partial tick is a full state and its roster (the same on every chunk of a tick).
+    partial_meta: BTreeMap<u64, (bool, u32)>,
+    /// The full state this client asks for (sent in every `Input`; 0: none). Set when an assembled
+    /// state is out of step, raised every `FULL_REQUEST_RETRY_TICKS` while it stays so, cleared by
+    /// a state in step.
+    pub full_wanted: u64,
+    /// `steps` when `full_wanted` was last raised.
+    full_asked_at: u64,
+    /// The newest tick of an assembled state.
+    newest_state_tick: u64,
     /// The transport reported `Connected`. Hellos (and the round-trip clock) start only then.
     connected: bool,
     /// Keeps the lead over the server right (see `tick_pacing.rs`).
@@ -208,14 +229,16 @@ impl NetClient {
 
     /// Collects one chunk of a state; when every chunk of the tick has arrived, the whole state
     /// (chunks in order, so still sorted by name) becomes ready for `process_client_states`.
+    #[allow(clippy::too_many_arguments)]
     fn add_state_chunk(
         &mut self,
         tick: u64,
         input_tick: u64,
         full: bool,
+        roster: u32,
         chunk: u16,
         chunks: u16,
-        piece: ReplicatedState,
+        piece: StateChunk,
     ) {
         let (chunk, chunks) = (usize::from(chunk), usize::from(chunks));
         if chunks == 0 || chunk >= chunks {
@@ -232,7 +255,13 @@ impl NetClient {
         }
         slots[chunk] = Some(piece);
         if slots.iter().all(Option::is_some) {
-            let mut complete = ReplicatedState::default();
+            let (full, roster) = self.partial_meta.remove(&tick).unwrap_or((full, roster));
+            let mut received = ReceivedState {
+                tick,
+                full,
+                roster,
+                ..ReceivedState::default()
+            };
             for piece in self
                 .partial_states
                 .remove(&tick)
@@ -240,19 +269,32 @@ impl NetClient {
                 .flatten()
                 .flatten()
             {
-                complete.bodies.extend(piece.bodies);
-                complete.states.extend(piece.states);
+                received.bodies.extend(piece.bodies);
+                received.states.extend(piece.states);
+                received.removed.extend(piece.removed);
+                received.deferred.extend(piece.deferred);
             }
-            let full = self.partial_full.remove(&tick).unwrap_or(full);
-            match self.assembler.assemble(tick, full, complete) {
-                Some(whole) => {
-                    self.received.push((tick, whole.clone()));
-                    self.pending_states.push((tick, input_tick, whole));
+            match self.assembler.assemble(received) {
+                Some(assembled) => {
+                    self.newest_state_tick = self.newest_state_tick.max(tick);
+                    self.note_step(assembled.in_step, tick);
+                    self.stats.stale_entities += assembled.stale.len() as u64;
+                    self.received
+                        .push((tick, assembled.state.clone(), assembled.stale.clone()));
+                    self.pending_states
+                        .push((tick, input_tick, assembled.state, assembled.stale));
                 }
-                None => self.states_discarded += 1,
+                None => {
+                    self.states_discarded += 1;
+                    // The join's full state was lost: without asking, every later delta would be
+                    // discarded for good (there are no periodic full states).
+                    if !self.assembler.has_baseline() {
+                        self.note_step(false, tick);
+                    }
+                }
             }
         } else {
-            self.partial_full.insert(tick, full);
+            self.partial_meta.insert(tick, (full, roster));
         }
         // A tick whose chunks never all arrive is dropped once newer ticks are being assembled.
         let newest = self
@@ -263,8 +305,32 @@ impl NetClient {
             .unwrap_or(tick);
         self.partial_states
             .retain(|old, _| newest.saturating_sub(*old) <= PARTIAL_STATE_TICKS);
-        self.partial_full
+        self.partial_meta
             .retain(|old, _| newest.saturating_sub(*old) <= PARTIAL_STATE_TICKS);
+    }
+
+    /// Asks for a full state when an assembled state is out of step (it missed every copy of a
+    /// change or removal, `state_delta.rs` roster), and stops asking once one is in step.
+    fn note_step(&mut self, in_step: bool, tick: u64) {
+        if in_step {
+            self.full_wanted = 0;
+        } else if self.full_wanted == 0 {
+            self.full_wanted = tick.max(1);
+            self.full_asked_at = self.steps;
+            self.stats.full_requests += 1;
+        }
+    }
+
+    /// Raises an unanswered full-state request (the full state may have been lost); the server
+    /// answers each new value once.
+    fn repeat_full_request(&mut self) {
+        if self.full_wanted != 0
+            && self.steps.saturating_sub(self.full_asked_at) >= FULL_REQUEST_RETRY_TICKS
+        {
+            self.full_wanted = (self.full_wanted + 1).max(self.newest_state_tick);
+            self.full_asked_at = self.steps;
+            self.stats.full_requests += 1;
+        }
     }
 
     /// Starts counting at `tick` on joining: lines queued before the join are dropped (see
@@ -343,7 +409,10 @@ pub fn install_client(
         partial_states: BTreeMap::new(),
         assembler: StateAssembler::default(),
         states_discarded: 0,
-        partial_full: BTreeMap::new(),
+        partial_meta: BTreeMap::new(),
+        full_wanted: 0,
+        full_asked_at: 0,
+        newest_state_tick: 0,
         connected: false,
         pacing: ClientPacing::default(),
         latest_report: None,
@@ -406,19 +475,28 @@ fn pump_transport(world: &mut World) {
                 input_tick,
                 inputs_received,
                 full,
+                roster,
                 chunk,
                 chunks,
                 bodies,
                 states,
+                removed,
+                deferred,
             }) => {
                 client.unacknowledged.acknowledge(inputs_received);
                 client.add_state_chunk(
                     tick,
                     input_tick,
                     full,
+                    roster,
                     chunk,
                     chunks,
-                    ReplicatedState { bodies, states },
+                    StateChunk {
+                        bodies,
+                        states,
+                        removed,
+                        deferred,
+                    },
                 );
             }
             Ok(ServerMessage::Timing { slack, oldest_tick }) => {
@@ -451,11 +529,12 @@ fn pump_transport(world: &mut World) {
         }
     }
     client.steps += 1;
+    client.repeat_full_request();
     let received = std::mem::take(&mut client.received);
     let mut history = world.resource_mut::<PoseHistory>();
-    for (tick, state) in received {
+    for (tick, state, stale) in received {
         let poses = net_poses_in(&state.states);
-        history.record(tick, &state.bodies, &poses, CLIENT_HISTORY_TICKS);
+        history.record_held(tick, &state.bodies, &poses, CLIENT_HISTORY_TICKS, &stale);
     }
     if let Some(client_id) = joined_as {
         world.insert_resource(NetLocalClient(Some(client_id)));
@@ -513,6 +592,11 @@ fn client_after_tick(world: &mut World) {
     if world.resource::<NetClient>().phase != ClientPhase::Running {
         return;
     }
+    // A predicting client holds exactly what the wire carries, as the server does
+    // (`snap_replicated_bodies_to_wire_steps`), so a correction restores the server's very values.
+    if !world.resource::<NetClient>().takes_server_values {
+        snap_replicated_bodies_to_wire_steps(world);
+    }
     // The view time follows the clock: replayed and catch-up ticks pass no new time on screen
     // (a view moved by them made the other players leap).
     let client = world.resource::<NetClient>();
@@ -548,7 +632,11 @@ fn client_after_tick(world: &mut World) {
         if let Err(problem) = client.unacknowledged.push(tick, inputs) {
             error!("net client: {problem}");
         }
-        let message = wire::encode_client_message(&client.unacknowledged.message(tick));
+        let mut message = client.unacknowledged.message(tick);
+        if let ClientMessage::Input { full_wanted, .. } = &mut message {
+            *full_wanted = client.full_wanted;
+        }
+        let message = wire::encode_client_message(&message);
         if let Some(mut transport) = world.remove_non_send::<ClientTransportBox>() {
             world.resource_mut::<NetClient>().stats.bytes_sent += message.len() as u64;
             transport.0.send(message);
@@ -595,8 +683,8 @@ pub fn process_client_states(world: &mut World) {
     ready.sort_by_key(|(tick, ..)| *tick);
     let newest = ready.pop();
     world.resource_mut::<NetClient>().stats.states_superseded += ready.len() as u64;
-    if let Some((tick, input_tick, state)) = newest {
-        receive_state(world, tick, input_tick, state);
+    if let Some((tick, input_tick, state, stale)) = newest {
+        receive_state(world, tick, input_tick, state, &stale);
     }
     keep_pace(world);
 }
@@ -640,6 +728,7 @@ fn receive_state(
     server_tick: u64,
     input_tick: u64,
     mut server: ReplicatedState,
+    stale: &BTreeSet<String>,
 ) {
     let registry = world.resource::<NetStateRegistry>().clone();
     // Values this build cannot read are left out, or they would force a correction every time.
@@ -662,6 +751,11 @@ fn receive_state(
         client.stats.states_without_history += 1;
         return;
     };
+    // Entities the server held back (send budget) have older values in this state than its tick:
+    // they are taken from the client's own history, so they neither differ nor get applied.
+    if !stale.is_empty() {
+        substitute_stale(&mut server, &entry.state, stale);
+    }
     // Server-driven entities (`NetServerDriven`) are never a difference: their values are taken
     // as they come (`apply_server_driven`), whether the client still has them or not.
     let mut driven = server_driven_names(&server.states);
@@ -697,16 +791,57 @@ fn receive_state(
         client.stats.states_matching += 1;
         // Ticks before the confirmed one can never need a rollback again.
         client.history = client.history.split_off(&server_tick);
-        apply_server_driven(world, &server, &driven);
+        apply_server_driven(world, &server, &driven, stale);
         return;
     }
     correct(world, server_tick, &server, &awaited);
-    apply_server_driven(world, &server, &driven);
+    apply_server_driven(world, &server, &driven, stale);
+}
+
+/// Replaces the values of the held-back entities `stale` in `server` with the client's own at that
+/// tick (`own`), where it has the entity; one it lacks keeps the server's older values.
+fn substitute_stale(server: &mut ReplicatedState, own: &ReplicatedState, stale: &BTreeSet<String>) {
+    let own_has = own.names_ref();
+    let replaced = |name: &str| stale.contains(name) && own_has.contains(name);
+    server.bodies.retain(|body| !replaced(&body.name));
+    server.states.retain(|value| !replaced(&value.entity));
+    server.bodies.extend(
+        own.bodies
+            .iter()
+            .filter(|body| stale.contains(&body.name))
+            .cloned(),
+    );
+    server.states.extend(
+        own.states
+            .iter()
+            .filter(|value| stale.contains(&value.entity))
+            .cloned(),
+    );
+    server.bodies.sort_by(|a, b| a.name.cmp(&b.name));
+    server
+        .states
+        .sort_by(|a, b| (&a.entity, &a.id).cmp(&(&b.entity, &b.id)));
 }
 
 /// Puts the server's newest values of the server-driven entities `driven` into the present: their
 /// bodies (created or removed as needed) and module states. Nothing else changes, so no rewind.
-fn apply_server_driven(world: &mut World, server: &ReplicatedState, driven: &BTreeSet<String>) {
+/// Held-back entities (`stale`) are left as they are: their values are not the newest.
+fn apply_server_driven(
+    world: &mut World,
+    server: &ReplicatedState,
+    driven: &BTreeSet<String>,
+    stale: &BTreeSet<String>,
+) {
+    let fresh;
+    let driven = if stale.is_empty() {
+        driven
+    } else {
+        fresh = driven
+            .difference(stale)
+            .cloned()
+            .collect::<BTreeSet<String>>();
+        &fresh
+    };
     if driven.is_empty() {
         return;
     }

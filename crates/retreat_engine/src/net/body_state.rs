@@ -100,6 +100,78 @@ pub fn read_replicated_body_states(world: &mut World) -> Vec<BodyState> {
     states
 }
 
+/// Puts every replicated dynamic body's synced pose (position and rotation) on the wire's steps
+/// (`quantize.rs`), in the Rapier body set, without waking it; returns how many bodies moved.
+///
+/// **Why (scaling plan S3, decided 2026-12-08):** the wire carries values rounded to these steps. A
+/// correction applies them, so without snapping a corrected client stays up to 0.12 mm off the
+/// server for good, and any module value computed from positions (a ray's distance) then differs
+/// on every state and corrects forever (found by `net_character.rs`
+/// `lag_jitter_and_loss_are_corrected_and_converge`). The server and every predicting client call
+/// this after each tick, so both hold exactly the pose the wire carries and a correction restores
+/// the server's very pose. Velocities are not snapped: cutting or rounding a resting body's
+/// leftover velocity every tick disturbed Rapier's resting contacts (boxes crept or stacks
+/// drifted apart between server and client, `net_harness.rs`); a correction applies the wire's
+/// velocity, at most half a step (0.0005) from the server's, within `VELOCITY_TOLERANCE`, and the
+/// pose snapped every tick absorbs what that difference moves. Only networked apps snap (`server_after_tick`, `client_after_tick`), so
+/// single-player runs and recorded `state.hash` values do not change.
+pub fn snap_replicated_bodies_to_wire_steps(world: &mut World) -> usize {
+    use super::quantize::{
+        POSITION_STEP, dequantize_rotation, dequantize_vec3, quantize_rotation, quantize_vec3,
+    };
+    // Fixed bodies (most of a map) are skipped before anything else: this runs every tick.
+    let mut owners = world.query_filtered::<(
+        Entity,
+        &PhysicsBody,
+        &PhysicsProxy,
+        Option<&Replicated>,
+    ), Without<RetiredEntity>>();
+    let targets: Vec<(Entity, Entity)> = owners
+        .iter(world)
+        .filter(|(_, body, _, replicated)| {
+            body.kind != PhysicsBodyKind::Fixed
+                && replicated.is_none_or(|replicated| replicated.kinds.contains(&SyncedKind::Pose))
+        })
+        .map(|(owner, _, proxy, _)| (owner, proxy.entity()))
+        .collect();
+    let mut sets = world.query::<&mut RapierRigidBodySet>();
+    let Ok(mut set) = sets.single_mut(world) else {
+        return 0;
+    };
+    let mut moved: Vec<(Entity, Vec3, Quat)> = Vec::new();
+    for (owner, proxy) in targets {
+        let Some(handle) = set.entity2body().get(&proxy).copied() else {
+            continue;
+        };
+        let Some(body) = set.bodies.get_mut(handle) else {
+            continue;
+        };
+        if !body.is_dynamic() {
+            continue;
+        }
+        let translation = body.translation();
+        let snapped_translation =
+            dequantize_vec3(quantize_vec3(translation, POSITION_STEP), POSITION_STEP);
+        let rotation = *body.rotation();
+        let snapped_rotation = dequantize_rotation(quantize_rotation(rotation));
+        if snapped_translation == translation && snapped_rotation == rotation {
+            continue;
+        }
+        body.set_translation(snapped_translation, false);
+        body.set_rotation(snapped_rotation, false);
+        moved.push((owner, snapped_translation, snapped_rotation));
+    }
+    // The game entity reads the snapped pose at once (what `sync_body_readouts` does for every
+    // body; only the moved ones here).
+    for (owner, translation, rotation) in &moved {
+        if let Some(mut transform) = world.get_mut::<Transform>(*owner) {
+            transform.translation = *translation;
+            transform.rotation = *rotation;
+        }
+    }
+    moved.len()
+}
+
 /// Names in a state list that no body in the world has, and names in the world that the list lacks.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ApplyReport {

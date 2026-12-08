@@ -78,6 +78,7 @@ pub(crate) fn install_net(app: &mut App, options: &LaunchOptions) -> Result<(), 
                     allowed_commands: allowed,
                     state_interval_ticks: SERVER_STATE_INTERVAL_TICKS,
                     limits: Default::default(),
+                    send_budget_bytes: crate::net::state_delta::DEFAULT_SEND_BUDGET_BYTES,
                 },
                 transport,
             );

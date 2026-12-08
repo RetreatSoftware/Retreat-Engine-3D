@@ -142,6 +142,9 @@ impl UnacknowledgedInputs {
             tick,
             newest: self.newest,
             entries,
+            // Set by the client after (`NetClient::full_wanted`); the budget's margin to a
+            // datagram holds its few bytes.
+            full_wanted: 0,
         }
     }
 }
@@ -159,6 +162,7 @@ fn message_len(tick: u64, newest: u64, count: usize, entries_bytes: usize) -> us
         tick,
         newest,
         entries: Vec::new(),
+        full_wanted: 0,
     })
     .len();
     let length_bytes = (usize::BITS - count.max(1).leading_zeros()).div_ceil(7) as usize;
@@ -321,6 +325,7 @@ mod tests {
                         .take(run.len() + 1)
                         .map(|e| e.0.clone())
                         .collect(),
+                    full_wanted: 0,
                 };
                 assert!(
                     wire::encode_client_message(&longer).len() > INPUT_MESSAGE_BUDGET_BYTES,

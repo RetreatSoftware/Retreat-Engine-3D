@@ -365,6 +365,19 @@ fn stats_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     // The server's refusals by cause, so a nonzero total can be traced without a debugger.
     if let Some(server) = world.get_resource::<NetServer>() {
         info!("net-stats-detail {:?}", server.stats);
+        // What the state broadcasts sent under the per-client budget (scaling plan S3).
+        let send = server.send_stats;
+        info!(
+            "net-send broadcasts={} full_states={} over_budget={} held_back={} payload_bytes={}",
+            send.broadcasts, send.full_states, send.over_budget, send.held_back, send.payload_bytes,
+        );
+    }
+    // A client's view of the budget: entities it saw held back, full states it asked for.
+    if let Some(client) = world.get_resource::<NetClient>() {
+        info!(
+            "net-receive stale_entities={} full_requests={}",
+            client.stats.stale_entities, client.stats.full_requests,
+        );
     }
     Ok(CommandOutcome::Continue)
 }

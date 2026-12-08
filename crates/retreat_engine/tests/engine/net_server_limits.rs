@@ -73,6 +73,7 @@ fn input_bytes(tick: u64, lines: &[&str]) -> Vec<u8> {
             tick,
             lines: lines.iter().map(|line| line.to_string()).collect(),
         }],
+        full_wanted: 0,
     })
 }
 
@@ -192,6 +193,7 @@ fn repeated_inputs_ahead_of_their_message_out_of_order_or_misnumbered_are_refuse
             tick,
             newest,
             entries,
+            full_wanted: 0,
         })
     };
     raw.send(message(
