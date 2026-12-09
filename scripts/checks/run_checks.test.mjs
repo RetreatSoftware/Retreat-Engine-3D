@@ -8,6 +8,9 @@ import { test } from "node:test";
 
 import { defaultNativeJobs, parseCheckArguments, runChecks } from "./run_checks.mjs";
 
+// Its gates are timing-based sleepers: keep them at normal priority (see gate_priority.mjs).
+process.env.RETREAT_GATE_PRIORITY = "off";
+
 test("options: fast with verify names and test arguments; mistakes are refused", () => {
   const options = parseCheckArguments(["--fast", "--verify", "outfit,verify:audio", "--", "-p", "retreat_engine", "art_zones"]);
   assert.equal(options.fast, true);

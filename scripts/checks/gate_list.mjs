@@ -39,7 +39,7 @@
 // - timeoutSeconds: the gate is ended (with its whole process tree) after this long. Default 1800, cargo
 //   gates 7200 (CARGO_TIMEOUT_SECONDS: a build from nothing beside two others took over 30 minutes).
 
-/** The lanes a gate can run in. `timing` gates run last, one at a time, under the quiet-PC lock. */
+/** The lanes a gate can run in. `timing` gates run last, one at a time (normal CPU priority; every other lane runs below it). */
 export const POOLS = ["tool", "cargo", "native", "browser", "timing"];
 export const MODES = ["full", "fast", "both"];
 export const DEFAULT_TIMEOUT_SECONDS = 1800;

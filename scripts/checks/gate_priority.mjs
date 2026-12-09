@@ -1,5 +1,5 @@
-// CPU priority of a gate's process tree (decided 2026-12-09, the user's request: the quiet-PC lock made
-// sessions wait for each other; see CLAUDE.md "One check runner").
+// CPU priority of a gate's process tree (decided 2026-12-09, the user's request: a PC-wide lock made
+// sessions wait for each other and is gone; see CLAUDE.md "One check runner").
 //
 // Why: a timing gate (network scenarios, full loop, load run) plays in real time at 64 Hz, so it only
 // needs the CPU when it asks for it, not an empty PC. Every other gate (cargo, native scripts, browser
@@ -20,6 +20,9 @@ export function priorityFor(pool) {
 /** Sets the priority of process `pid` (and so of the children it starts later). Never throws: a failure only logs. */
 export function applyGatePriority(pid, pool, log = () => {}) {
   if (!Number.isInteger(pid)) return;
+  // `RETREAT_GATE_PRIORITY=off` leaves every gate at normal priority. `run_checks.test.mjs` sets it: its gates
+  // are timing-based sleepers, and on a busy PC a below-normal sleeper starts seconds late and the test misreads that.
+  if (process.env.RETREAT_GATE_PRIORITY === "off") return;
   const wanted = priorityFor(pool);
   const value = wanted === "below" ? os.constants.priority.PRIORITY_BELOW_NORMAL : os.constants.priority.PRIORITY_NORMAL;
   try {

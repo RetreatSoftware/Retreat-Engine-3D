@@ -9,7 +9,7 @@
 // Lanes: `cargo` gates share Cargo's lock on a target folder, named in `uses` (target/debug,
 // target/wasm32-unknown-unknown/debug, target/wasm32-unknown-unknown/web-dev); `native` verify
 // scripts run the built sandbox directly (no `cargo run` each); `browser` checks need the web build;
-// `timing` gates (the network scenarios) run last, one at a time, under the PC-wide quiet-PC lock.
+// `timing` gates (the network scenarios) run last, one at a time; other lanes run below them in CPU priority (gate_priority.mjs).
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";

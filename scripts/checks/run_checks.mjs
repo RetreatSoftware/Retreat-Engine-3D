@@ -12,14 +12,14 @@
 //   node scripts/verify/all.mjs --list                print the plan, run nothing
 //   --jobs-native <n> --jobs-browser <n>              lane sizes (defaults below)
 //   --keep-going                                      run the timing gates even after a failure
-//   --quiet-pc-wait <seconds>                         how long a timing gate waits for the quiet-PC lock
 //   --timing auto|all|none                            timing gates by what changed (default), all, or none
 //   --base <ref>                                      what "changed" is measured against (default origin/main)
 //
 // Logs: target/checks/<gate>.log (`:` becomes `-`), the summary in target/checks/summary.txt, each
 // passed gate's time in target/checks/durations.json (the next run starts the longest first).
-// How gates are chosen and ordered: `lane_plan.mjs`. The gate list format: `gate_list.mjs`. The lock of
-// the timing gates: `quiet_pc_lock.mjs`. Which timing gates run: `timing_selection.mjs`.
+// How gates are chosen and ordered: `lane_plan.mjs`. The gate list format: `gate_list.mjs`. CPU priority of
+// the gates (no lock: the OS serves timing gates first): `gate_priority.mjs`. Which timing gates run:
+// `timing_selection.mjs`.
 
 import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -29,12 +29,10 @@ import { join } from "node:path";
 import { expandGateList } from "./gate_list.mjs";
 import { applyGatePriority } from "./gate_priority.mjs";
 import { blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
-import { HOLDER_ENV, acquireQuietPc } from "./quiet_pc_lock.mjs";
 import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timing_selection.mjs";
 
 /** Browser checks at once (measured by Dungeon-Crawler on 2026-12-08: 4 as fast as 6, 8 failed). */
 export const DEFAULT_BROWSER_JOBS = 4;
-const DEFAULT_QUIET_PC_WAIT_SECONDS = 3600;
 const HEARTBEAT_MS = 60_000;
 
 /**
@@ -56,7 +54,6 @@ export function parseCheckArguments(argv) {
     keepGoing: false,
     jobsNative: defaultNativeJobs(),
     jobsBrowser: DEFAULT_BROWSER_JOBS,
-    quietPcWaitSeconds: DEFAULT_QUIET_PC_WAIT_SECONDS,
     timing: "auto",
     base: DEFAULT_BASE,
     passedArgs: null,
@@ -86,7 +83,6 @@ export function parseCheckArguments(argv) {
     else if (option === "--skip") options.skip = list(value(++index, option));
     else if (option === "--jobs-native") options.jobsNative = count(value(++index, option), option);
     else if (option === "--jobs-browser") options.jobsBrowser = count(value(++index, option), option);
-    else if (option === "--quiet-pc-wait") options.quietPcWaitSeconds = count(value(++index, option), option);
     else if (option === "--base") options.base = value(++index, option);
     else if (option === "--timing") {
       options.timing = value(++index, option);
@@ -237,7 +233,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       const extra = [gate.needs.length ? `needs ${gate.needs.join(",")}` : "", gate.uses.length ? `uses ${gate.uses.join(",")}` : ""].filter(Boolean).join("; ");
       print(`${gate.pool.padEnd(7)} ${gate.name.padEnd(34)} ${commandFor(gate, options).join(" ")}${extra ? `  (${extra})` : ""}`);
     }
-    print(`${gates.length} gates; lanes: native ${poolSizes.native}, browser ${poolSizes.browser}, timing 1 (quiet-PC lock)`);
+    print(`${gates.length} gates; lanes: native ${poolSizes.native}, browser ${poolSizes.browser}, timing 1`);
     for (const { name, reason } of coveredGates(gates)) print(`skip ${name}: ${reason}`);
     printTimingDecisions(evaluateConditions(gates, root, options), options, print);
     return 0;
@@ -267,7 +263,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       results.set(name, { status: "failed", seconds: 0, note: condition.error });
     }
   }
-  print(`${gates.length} gates; lanes: native ${poolSizes.native} at once, browser ${poolSizes.browser}, timing one at a time under the quiet-PC lock; logs in ${logDir}`);
+  print(`${gates.length} gates; lanes: native ${poolSizes.native} at once, browser ${poolSizes.browser}, timing one at a time at normal priority, the rest below normal; logs in ${logDir}`);
 
   const started = Date.now();
   const running = new Map();
@@ -276,25 +272,13 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
 
   const startGate = async (gate) => {
     states.set(gate.name, "running");
-    const entry = { child: null, startedAt: Date.now(), waited: 0 };
+    const entry = { child: null, startedAt: Date.now() };
     running.set(gate.name, entry);
     const logPath = join(logDir, logFileName(gate.name));
-    let lock = null;
-    if (gate.pool === "timing") {
-      const waitStart = Date.now();
-      try {
-        lock = await acquireQuietPc({ label: `${title} ${gate.name}`, timeoutMs: options.quietPcWaitSeconds * 1000, log: print });
-      } catch (error) {
-        return { status: "failed", seconds: 0, note: error.message };
-      }
-      entry.waited = Math.round((Date.now() - waitStart) / 1000);
-      entry.startedAt = Date.now();
-    }
     const [command, ...args] = commandFor(gate, options);
     const log = createWriteStream(logPath);
     log.write(`$ ${[command, ...args].join(" ")}\n`);
     const env = { ...process.env, ...gate.env };
-    if (lock) env[HOLDER_ENV] = String(process.pid);
     return new Promise((resolve) => {
       let timedOut = false;
       const child = spawn(resolveCommand(command), args, { cwd: root, env });
@@ -308,13 +292,12 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       }, gate.timeoutSeconds * 1000);
       const finish = (code, spawnError) => {
         clearTimeout(timer);
-        lock?.release();
         const seconds = Math.round((Date.now() - entry.startedAt) / 1000);
         log.end(() => {
-          if (code === 0 && !timedOut) resolve({ status: "passed", seconds, waited: entry.waited });
+          if (code === 0 && !timedOut) resolve({ status: "passed", seconds });
           else {
             const why = spawnError ? `could not start ${command}: ${spawnError.message}` : timedOut ? `timed out after ${gate.timeoutSeconds} s` : failureHint(logPath);
-            resolve({ status: "failed", seconds, waited: entry.waited, note: why, log: logPath });
+            resolve({ status: "failed", seconds, note: why, log: logPath });
           }
         });
       };
@@ -343,9 +326,8 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
           running.delete(gate.name);
           states.set(gate.name, result.status);
           results.set(gate.name, result);
-          const waited = result.waited ? `, waited ${result.waited} s for the quiet-PC lock` : "";
-          if (result.status === "passed") print(`PASS ${gate.name} ${formatSeconds(result.seconds)}${waited}`);
-          else print(`FAIL ${gate.name} ${formatSeconds(result.seconds)}${waited}: ${result.note}${result.log ? ` (log ${result.log})` : ""}`);
+          if (result.status === "passed") print(`PASS ${gate.name} ${formatSeconds(result.seconds)}`);
+          else print(`FAIL ${gate.name} ${formatSeconds(result.seconds)}: ${result.note}${result.log ? ` (log ${result.log})` : ""}`);
           advance();
         });
       }

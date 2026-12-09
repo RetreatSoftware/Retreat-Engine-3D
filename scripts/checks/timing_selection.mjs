@@ -1,4 +1,4 @@
-// Which timing gates (network, full loop, load: real-time checks that need the quiet-PC lock) run
+// Which timing gates (network, full loop, load: real-time checks, served first by CPU priority) run
 // this time. The user's rule (2026-12-08, root CLAUDE.md "When to run which checks"): a timing check
 // runs only when the change can affect what it proves. Each repository lists, per timing gate, the
 // paths that can (`whenChanged` in its `scripts/verify/all.mjs`: the one place for that mapping); the
