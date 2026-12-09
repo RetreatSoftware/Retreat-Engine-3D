@@ -27,8 +27,18 @@ use crate::platform::SCRIPT_END_EXITS_APP;
 /// the start of the wait or the last progress (a piece finished, `note_progress`), so waiting for
 /// many loads at once (`prefab.wait_loaded` over a whole city's art) fails only when nothing moves
 /// for this long, not when the sum takes longer. The timeout only decides when a stuck script
-/// gives up, so it does not affect what a passing script does.
+/// gives up, so it does not affect what a passing script does. The time is counted between frames,
+/// each gap at most [`MAX_COUNTED_FRAME_GAP`].
 pub const PENDING_WORK_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A gap between two frames counts towards [`PENDING_WORK_TIMEOUT`] as at most this long (decided
+/// 2026-12-08, the check runner's parallel browser stall). One long frame is the process working,
+/// not a stuck load: placing the mines' art spawns hundreds of meshes whose shaders compile
+/// synchronously under a script, and with four native checks and four browser pages on the PC that
+/// one frame took 30.6 s and failed the script (`2 frames ran meanwhile`). A load that is really
+/// stuck still fails after 30 s at any frame rate above one a second; a process that draws a frame
+/// every few seconds gets proportionally longer.
+pub const MAX_COUNTED_FRAME_GAP: Duration = Duration::from_secs(1);
 
 /// A `wait_until` line that keeps failing logs where it stands every this many ticks (30 s at
 /// 64 Hz): `<file>:<line>: still waiting after <n> of <max> ticks: <error>`.
@@ -61,11 +71,13 @@ pub struct CommandScript {
     frames_to_wait: u32,
     /// 1-based number of the last line that ran (0 before the first).
     last_line_number: usize,
-    /// When the script started waiting for [`PendingCommandWork`], or when that work last made
-    /// progress; `None` while not waiting.
-    waiting_for_work_since: Option<Instant>,
-    /// [`PendingCommandWork::progress`] when `waiting_for_work_since` was last set.
+    /// [`PendingCommandWork::progress`] when the current wait started or last made progress.
     progress_seen: u64,
+    /// The frames of the current wait for [`PendingCommandWork`] (since its start or its last
+    /// progress; empty while not waiting): the time counted towards the timeout, and the frame
+    /// count and longest gap the timeout message names, so a busy process (few long frames) is told
+    /// from a stuck load (many frames, nothing finishing).
+    wait_frames: WaitFrames,
     /// See [`PENDING_WORK_TIMEOUT`]; tests shorten it with [`Self::with_pending_work_timeout`].
     pending_work_timeout: Duration,
     /// Ticks left for the `wait_until` line being retried; `None` when no such line is retrying.
@@ -84,8 +96,8 @@ impl CommandScript {
             next_line_index: 0,
             frames_to_wait: 0,
             last_line_number: 0,
-            waiting_for_work_since: None,
             progress_seen: 0,
+            wait_frames: WaitFrames::default(),
             pending_work_timeout: PENDING_WORK_TIMEOUT,
             wait_until_budget: None,
             repeat_until: None,
@@ -492,24 +504,25 @@ fn hold_time_while_script_waits(world: &mut World) {
         let progress = pending.progress();
         if progress != script.progress_seen {
             script.progress_seen = progress;
-            script.waiting_for_work_since = None;
+            script.wait_frames = WaitFrames::default();
         }
         let mut virtual_time = world.resource_mut::<Time<Virtual>>();
         if !is_busy {
             virtual_time.unpause();
-            script.waiting_for_work_since = None;
+            script.wait_frames = WaitFrames::default();
             return;
         }
         virtual_time.pause();
-        let waiting_since = *script
-            .waiting_for_work_since
-            .get_or_insert_with(Instant::now);
-        if waiting_since.elapsed() > script.pending_work_timeout {
+        script.wait_frames.frame_at(Instant::now());
+        if script.wait_frames.counted > script.pending_work_timeout {
             let started_by_line = script.last_line_number;
             let message = format!(
                 "the work this line started did not finish within {:?} without progress \
+                 (gaps between frames counted as at most {:?}); {} \
                  (for `snapshot`: is a camera rendering to the window or offscreen image?)",
-                script.pending_work_timeout
+                script.pending_work_timeout,
+                MAX_COUNTED_FRAME_GAP,
+                script.wait_frames.describe()
             );
             fail_script(world, &mut script, started_by_line, message);
         }
@@ -737,6 +750,60 @@ mod tests {
         assert!(
             error.contains("cannot read command script `does/not/exist.cmds`"),
             "{error}"
+        );
+    }
+}
+
+/// Frames seen while a script waits for [`PendingCommandWork`], for the timeout message.
+#[derive(Debug, Clone, Default)]
+struct WaitFrames {
+    frames: u32,
+    last_frame: Option<Instant>,
+    longest_gap: Duration,
+    /// The time counted towards [`PENDING_WORK_TIMEOUT`]: every gap between two frames, each at
+    /// most [`MAX_COUNTED_FRAME_GAP`].
+    counted: Duration,
+}
+
+impl WaitFrames {
+    fn frame_at(&mut self, now: Instant) {
+        self.frames += 1;
+        if let Some(last) = self.last_frame {
+            let gap = now.saturating_duration_since(last);
+            self.longest_gap = self.longest_gap.max(gap);
+            self.counted += gap.min(MAX_COUNTED_FRAME_GAP);
+        }
+        self.last_frame = Some(now);
+    }
+
+    /// `"412 frames ran meanwhile, the longest gap between two 0.1 s"`.
+    fn describe(&self) -> String {
+        format!(
+            "{} frames ran meanwhile, the longest gap between two {:.1} s",
+            self.frames,
+            self.longest_gap.as_secs_f32()
+        )
+    }
+}
+
+#[cfg(test)]
+mod wait_frames_tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_counts_frames_and_the_longest_gap() {
+        let start = Instant::now();
+        let mut frames = WaitFrames::default();
+        frames.frame_at(start);
+        frames.frame_at(start + Duration::from_millis(100));
+        frames.frame_at(start + Duration::from_millis(2600));
+        assert_eq!(frames.frames, 3);
+        assert_eq!(frames.longest_gap, Duration::from_millis(2500));
+        // The 2.5 s frame counts as 1 s: one long frame is the process working.
+        assert_eq!(frames.counted, Duration::from_millis(1100));
+        assert_eq!(
+            frames.describe(),
+            "3 frames ran meanwhile, the longest gap between two 2.5 s"
         );
     }
 }

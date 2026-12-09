@@ -146,8 +146,10 @@ fn wait_loaded_holds_the_script_until_background_prefabs_are_done() {
 
 #[test]
 fn a_broken_background_prefab_still_fails_the_script() {
+    // `prefab.wait_loaded`, not a fixed `wait`: on a loaded PC the asset load outlasted `wait 100`
+    // (100 fast updates) and the script quit before the failure (2026-12-08, the full check).
     let (exit, failure, _) = run_script(
-        "prefab.spawn_in_background house prefabs/empty.prefab.json 0 0 0 0\nwait 100\nquit\n",
+        "prefab.spawn_in_background house prefabs/empty.prefab.json 0 0 0 0\nprefab.wait_loaded\nquit\n",
         true,
     );
     assert_eq!(exit, AppExit::error());
