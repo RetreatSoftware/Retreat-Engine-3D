@@ -8,7 +8,8 @@
 //! - `server_after_tick` (`FixedLast`): counts the tick and, every `state_interval_ticks`, broadcasts the
 //!   state of the physics bodies to every known client (full or delta, see `state_delta.rs`).
 //!
-//! **What each client gets** (`Audiences::view`): private entities only to their owner
+//! **What each client gets** (`Audiences::view`, looked up in a per-broadcast `InterestGrid`,
+//! scaling plan S4): private entities only to their owner
 //! (`NetPrivateTo`) and zoned entities only to clients whose viewer is in the same zone and near
 //! enough (`NetInterestZone`, `NetViewer`, `NetInterestRadius`; rule `is_interesting`, crawler plan
 //! CE3). So every client has its own `DeltaEncoder`: what one client stopped seeing is a removal for
@@ -38,13 +39,14 @@ use retreat_engine_api::{
     MAX_REWIND_TICKS, NetAllowedCommands, NetClientJoined, NetClientLeft, NetClientRejoined,
     NetCommandSender, NetIdentity, NetIdentityDecision, NetIdentityRequest, NetInputTick,
     NetInterestRadius, NetInterestZone, NetPlayerIds, NetPrivateTo, NetStateRegistry, NetViewer,
-    NetZoneWide, RetiredEntity, is_interesting, run_command_line,
+    NetZoneWide, RetiredEntity, run_command_line,
 };
 
 use super::body_state::{
     BodyState, read_replicated_body_states, snap_replicated_bodies_to_wire_steps,
 };
 use super::input_resend::ReceivedInputs;
+use super::interest_grid::{InterestEntity, InterestGrid};
 use super::lag_compensation::{PoseHistory, read_net_poses};
 use super::limits::{
     ConnectionGuard, Refusal, ServerLimits, Verdict, check_entry_ticks, check_input_content,
@@ -706,12 +708,13 @@ fn server_after_tick(world: &mut World) {
         let prepared = PreparedState::of(&state);
         let interest = InterestPicture::read(world);
         let audiences = Audiences::of(&prepared, &interest);
+        let grid = InterestGrid::build(&audiences.entities, interest.radius);
         let positions = entity_positions(&state, &interest);
         for id in &known {
             let mut server = world.resource_mut::<NetServer>();
             let server = &mut *server;
             let seen = server.seen.remove(id).unwrap_or_default();
-            let (view, now_seen) = audiences.view(&prepared, &interest, *id, &seen);
+            let (view, now_seen) = audiences.view(&prepared, &grid, &interest, *id, &seen);
             server.seen.insert(*id, now_seen);
             let context = SendContext {
                 budget: server.send_budget_bytes,
@@ -852,21 +855,14 @@ fn entity_positions(state: &ReplicatedState, interest: &InterestPicture) -> BTre
     positions
 }
 
-/// Who may get an entity of a broadcast (decided once per broadcast, not per client): only its
-/// owner when private (`NetPrivateTo`), and only viewers in its zone near it (or anywhere in it when
-/// zone-wide) when zoned; both rules apply to an entity that is both.
-struct Audience<'a> {
-    private: Option<ConnectionId>,
-    /// Zone, position, zone-wide.
-    zoned: Option<(&'a str, Vec3, bool)>,
-}
-
-/// Each entity of one broadcast with its audience, and which entity every body and module state
-/// belongs to (crawler phase 6: with 32 clients the per-client name lookups took about 8 ms a
-/// broadcast).
+/// Each entity of one broadcast with who may get it (only its owner when private, `NetPrivateTo`;
+/// only viewers in its zone near it, or anywhere in it when zone-wide, when zoned; both rules for an
+/// entity that is both), and which entity every body and module state belongs to (crawler phase 6:
+/// with 32 clients the per-client name lookups took about 8 ms a broadcast). Who sees what is looked
+/// up in the broadcast's `InterestGrid` (scaling plan S4).
 struct Audiences<'a> {
     names: Vec<&'a str>,
-    audiences: Vec<Audience<'a>>,
+    entities: Vec<InterestEntity<'a>>,
     body_entity: Vec<usize>,
     state_entity: Vec<usize>,
 }
@@ -891,9 +887,9 @@ impl<'a> Audiences<'a> {
             .iter()
             .map(|value| entity_of(&value.value.entity))
             .collect();
-        let audiences = names
+        let entities = names
             .iter()
-            .map(|name| Audience {
+            .map(|name| InterestEntity {
                 private: interest.private.get(*name).copied(),
                 zoned: interest
                     .zoned
@@ -903,7 +899,7 @@ impl<'a> Audiences<'a> {
             .collect();
         Self {
             names,
-            audiences,
+            entities,
             body_entity,
             state_entity,
         }
@@ -914,6 +910,7 @@ impl<'a> Audiences<'a> {
     fn view(
         &self,
         state: &'a PreparedState,
+        grid: &InterestGrid,
         interest: &InterestPicture,
         id: ConnectionId,
         seen: &BTreeSet<String>,
@@ -922,27 +919,13 @@ impl<'a> Audiences<'a> {
             .viewers
             .get(&id)
             .map(|(zone, position)| (zone.as_str(), *position));
-        let mut now_seen = BTreeSet::new();
-        let visible: Vec<bool> = self
-            .audiences
+        let audience = grid.audience(id, viewer, |index| seen.contains(self.names[index]));
+        let now_seen = audience
+            .zoned_visible
             .iter()
-            .zip(&self.names)
-            .map(|(audience, name)| {
-                if audience.private.is_some_and(|owner| owner != id) {
-                    return false;
-                }
-                let Some((zone, position, zone_wide)) = audience.zoned else {
-                    return true;
-                };
-                let radius = if zone_wide { None } else { interest.radius };
-                let shown =
-                    is_interesting(Some((zone, position)), viewer, radius, seen.contains(*name));
-                if shown {
-                    now_seen.insert((*name).to_string());
-                }
-                shown
-            })
+            .map(|index| self.names[*index].to_string())
             .collect();
+        let visible = audience.visible;
         let view = StateView {
             bodies: state
                 .bodies

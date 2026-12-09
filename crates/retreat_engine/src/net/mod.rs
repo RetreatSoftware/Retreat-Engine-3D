@@ -30,6 +30,7 @@ pub mod client;
 pub mod commands;
 pub mod harness;
 pub mod input_resend;
+pub mod interest_grid;
 pub mod lag_compensation;
 pub mod limits;
 pub mod link;
