@@ -9,8 +9,8 @@
 
 use bevy::prelude::*;
 use retreat_engine_api::{
-    AppCommandExt, CommandArgs, CommandError, CommandOutcome, CommandResult, HudMap, HudMapMarker,
-    HudMapRect, HudState, PanelRect, UiHud, UiTheme,
+    AppCommandExt, CommandArgs, CommandError, CommandOutcome, CommandResult, HUD_STACK_GAP,
+    HUD_STACK_INSET, HudMap, HudMapMarker, HudMapRect, HudState, PanelRect, UiHud, UiTheme,
 };
 
 use crate::ui_theme::{
@@ -71,16 +71,22 @@ pub(crate) fn spawn_bar(
     parent: &mut ChildSpawnerCommands,
     name: Name,
     state: &HudState,
-    width: f32,
-    height: f32,
+    size: Vec2,
     theme: &UiTheme,
     fonts: &UiThemeFonts,
+    in_stack: bool,
 ) {
+    let (width, height) = (size.x, size.y);
     let look = &theme.hud;
-    let border = look.bar_border_width;
+    // A bar in a stack has no border, edge or round corners: the stack's frame is its border.
+    let (border, radius) = if in_stack {
+        (0.0, 0.0)
+    } else {
+        (look.bar_border_width, look.bar_radius)
+    };
     // Children are placed inside the border.
     let inner = Vec2::new(width - 2.0 * border, height - 2.0 * border).max(Vec2::ZERO);
-    let inner_radius = (look.bar_radius - border).max(0.0);
+    let inner_radius = (radius - border).max(0.0);
     let mut frame = parent.spawn((
         name,
         with_border(
@@ -93,7 +99,7 @@ pub(crate) fn spawn_bar(
                 ..default()
             },
             border,
-            look.bar_radius,
+            radius,
         ),
         BackgroundColor(state.style.panel.unwrap_or(look.box_background)),
         Pickable::IGNORE,
@@ -101,7 +107,9 @@ pub(crate) fn spawn_bar(
     if border > 0.0 {
         frame.insert(BorderColor::all(look.bar_border));
     }
-    insert_outline(&mut frame, look.box_outline, look.box_outline_width);
+    if !in_stack {
+        insert_outline(&mut frame, look.box_outline, look.box_outline_width);
+    }
     frame.with_children(|bar| {
         let filled = inner.x * state.fill;
         bar.spawn((
@@ -150,6 +158,93 @@ pub(crate) fn spawn_bar(
             insert_text_shadow(&mut text, theme);
         }
     });
+}
+
+/// The frame of a stack of bars (`HudBlock::stack`), `size` its outer size: the theme's bar
+/// border inside the layout's inset over the box background; the bars go in it with the
+/// contract's gap. Returns the frame for the bars.
+pub(crate) fn stack_frame(size: Vec2, theme: &UiTheme) -> impl Bundle {
+    let look = &theme.hud;
+    let border = look.bar_border_width.min(HUD_STACK_INSET);
+    (
+        with_border(
+            Node {
+                width: px(size.x),
+                height: px(size.y),
+                flex_shrink: 0.0,
+                flex_direction: FlexDirection::Column,
+                row_gap: px(HUD_STACK_GAP),
+                padding: UiRect::all(px(HUD_STACK_INSET - border)),
+                ..default()
+            },
+            border,
+            look.bar_radius,
+        ),
+        BackgroundColor(look.box_background),
+        BorderColor::all(if border > 0.0 {
+            look.bar_border
+        } else {
+            Color::NONE
+        }),
+        Pickable::IGNORE,
+    )
+}
+
+/// A badge: a diamond (a square turned 45 degrees, its corners on the box's edges) in the theme's
+/// badge colors, the widget's text centered on it in the title font and the widget's color.
+pub(crate) fn spawn_badge(
+    parent: &mut ChildSpawnerCommands,
+    name: Name,
+    state: &HudState,
+    size: f32,
+    theme: &UiTheme,
+    fonts: &UiThemeFonts,
+) {
+    let look = &theme.hud;
+    let side = size / std::f32::consts::SQRT_2;
+    parent
+        .spawn((
+            name,
+            Node {
+                width: px(size),
+                height: px(size),
+                flex_shrink: 0.0,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|badge| {
+            let offset = (size - side) / 2.0;
+            let mut diamond = badge.spawn((
+                with_border(
+                    absolute(PanelRect {
+                        left: offset,
+                        top: offset,
+                        width: side,
+                        height: side,
+                    }),
+                    look.badge_border_width,
+                    0.0,
+                ),
+                BackgroundColor(look.badge_fill),
+                BorderColor::all(look.badge_border),
+                UiTransform::from_rotation(Rot2::degrees(45.0)),
+                Pickable::IGNORE,
+            ));
+            insert_outline(&mut diamond, look.box_outline, look.box_outline_width);
+            if !state.text.is_empty() {
+                let mut text = badge.spawn((
+                    Text::new(state.text.clone()),
+                    theme_font(theme, fonts, FontRole::Title, size * look.badge_text_share),
+                    TextColor(state.style.color),
+                    TextLayout::no_wrap(),
+                    Pickable::IGNORE,
+                ));
+                insert_text_shadow(&mut text, theme);
+            }
+        });
 }
 
 /// A map: its background, the rectangles, then the markers (see the contract's module docs).

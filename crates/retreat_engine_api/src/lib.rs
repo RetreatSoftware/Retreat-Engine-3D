@@ -176,9 +176,10 @@ pub use ui_grid::{
     ui_text_width,
 };
 pub use ui_hud::{
-    AppHudExt, HUD_LINE_HEIGHT, HUD_PANEL_PADDING, HUD_TEXT_WIDTH, HudAnchor, HudBlock, HudKind,
-    HudMap, HudMapMarker, HudMapRect, HudOccupied, HudState, HudStyle, HudWidget, UiHud,
-    bottom_area_height, compute_hud_layout, hud_occupied_by_panels, top_area_bottom,
+    AppHudExt, HUD_BADGE_GAP, HUD_LINE_HEIGHT, HUD_PANEL_PADDING, HUD_STACK_GAP, HUD_STACK_INSET,
+    HUD_TEXT_WIDTH, HudAnchor, HudBlock, HudKind, HudMap, HudMapMarker, HudMapRect, HudOccupied,
+    HudState, HudStyle, HudWidget, UiHud, bottom_area_height, compute_hud_layout,
+    hud_occupied_by_panels, top_area_bottom,
 };
 pub use ui_panel::{
     AppUiExt, BUTTON_HEIGHT, ButtonRect, COLUMN_BUTTON_WIDTH, FieldRect, MIN_BUTTON_HEIGHT,

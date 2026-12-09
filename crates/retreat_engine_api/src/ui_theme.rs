@@ -139,6 +139,14 @@ pub struct UiHudLook {
     /// A dark edge outside a bar's or map's border (0: none).
     pub box_outline: Color,
     pub box_outline_width: f32,
+    /// A stack of bars (`HudKind::Bar::stack`): one frame of `bar_border` around the bars over
+    /// `box_background`; each bar inside draws no border of its own.
+    /// A badge (`HudKind::Badge`): the diamond's fill, border and its text's size as a share of the
+    /// badge's size (the text is in the title font, in the widget's style color).
+    pub badge_fill: Color,
+    pub badge_border: Color,
+    pub badge_border_width: f32,
+    pub badge_text_share: f32,
 }
 
 /// The art loading screen.
@@ -250,6 +258,10 @@ impl Default for UiTheme {
                 map_border_width: 0.0,
                 box_outline: Color::NONE,
                 box_outline_width: 0.0,
+                badge_fill: Color::srgba(0.05, 0.05, 0.08, 0.85),
+                badge_border: Color::srgb(0.6, 0.6, 0.65),
+                badge_border_width: 2.0,
+                badge_text_share: 0.42,
             },
             loading: UiLoadingLook {
                 fill: Color::srgb(0.05, 0.05, 0.07),
@@ -305,6 +317,12 @@ impl UiTheme {
             if !(size.is_finite() && size > 0.0) {
                 problems.push(format!("UiTheme::{field} must be more than 0, got {size}"));
             }
+        }
+        if !(self.hud.badge_text_share > 0.0 && self.hud.badge_text_share <= 1.0) {
+            problems.push(format!(
+                "UiTheme::hud.badge_text_share must be more than 0 and at most 1, got {}",
+                self.hud.badge_text_share
+            ));
         }
         if !(0.0..=1.0).contains(&self.grid.item_fill_alpha) {
             problems.push(format!(

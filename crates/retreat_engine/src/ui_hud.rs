@@ -158,6 +158,30 @@ fn spawn_block(
         },
         Pickable::IGNORE,
     ));
+    if block.stack {
+        let size = Vec2::new(block.rect.width, block.rect.height);
+        root.with_children(|root| {
+            let mut frame = root.spawn(crate::ui_hud_boxes::stack_frame(size, theme));
+            insert_outline(&mut frame, look.box_outline, look.box_outline_width);
+            frame.with_children(|frame| {
+                for &(id, rect) in &block.lines {
+                    let Some(state) = hud.widget(id) else {
+                        continue;
+                    };
+                    crate::ui_hud_boxes::spawn_bar(
+                        frame,
+                        Name::new(format!("hud/{id}")),
+                        state,
+                        Vec2::new(rect.width, rect.height),
+                        theme,
+                        fonts,
+                        true,
+                    );
+                }
+            });
+        });
+        return;
+    }
     root.with_children(|root| {
         let padding = if block.panel.is_some() {
             HUD_PANEL_PADDING
@@ -211,15 +235,20 @@ fn spawn_block(
                                 insert_text_shadow(&mut text, theme);
                             });
                     }
-                    HudKind::Bar { width, height } => {
+                    HudKind::Bar { width, height, .. } => {
                         crate::ui_hud_boxes::spawn_bar(
                             background,
                             name,
                             state,
-                            width.min(rect.width),
-                            height,
+                            Vec2::new(width.min(rect.width), height),
                             theme,
                             fonts,
+                            false,
+                        );
+                    }
+                    HudKind::Badge { size, .. } => {
+                        crate::ui_hud_boxes::spawn_badge(
+                            background, name, state, size, theme, fonts,
                         );
                     }
                     HudKind::Map { size } => {

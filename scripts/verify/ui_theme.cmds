@@ -13,8 +13,10 @@
 #   ui_theme_tooltip.png: the shield's tooltip, its border in the shield's blue, "shield" in the
 #                         title font.
 #   ui_theme_hud.png:     bottom center two framed bars with a lighter top half, their text in cream
-#                         with a shadow; bottom right the map in a thick bronze frame.
-#   ui_theme_default.png: the same bars and map in the engine's default look (no frames).
+#                         with a shadow; bottom right the map in a thick bronze frame; bottom left a
+#                         wood diamond with a gold edge and a gold "7", beside it one bronze frame
+#                         holding a thick red bar "75 / 100", a thinner blue and a thin violet bar.
+#   ui_theme_default.png: the same bars, stack and map in the engine's default look (no frames).
 
 sandbox.ui_theme demo
 wait_until 600 assert.ui_fonts_loaded
@@ -50,6 +52,19 @@ ui.set_text_color demo_bar_b 0.24 0.5 0.85
 ui.set_fill demo_bar_b 0.25
 ui.map_rect demo_map 0.2 0.48 0.8 0.52 0.5 0.5 0.5
 ui.map_marker demo_map 0.25 0.6 10 1 1 1
+ui.show_widget demo_stack_0_level
+ui.show_widget demo_stack_1_xp
+ui.show_widget demo_stack_2_mana
+ui.show_widget demo_stack_3_health
+ui.set_text demo_stack_0_level 7
+ui.set_text_color demo_stack_0_level 0.91 0.78 0.47
+ui.set_text demo_stack_3_health 75 / 100
+ui.set_text_color demo_stack_3_health 0.82 0.24 0.18
+ui.set_fill demo_stack_3_health 0.75
+ui.set_text_color demo_stack_2_mana 0.24 0.5 0.85
+ui.set_fill demo_stack_2_mana 0.25
+ui.set_text_color demo_stack_1_xp 0.65 0.48 0.91
+ui.set_fill demo_stack_1_xp 0.5
 wait 3
 snapshot ui_theme_hud
 

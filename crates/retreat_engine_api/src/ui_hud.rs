@@ -14,6 +14,13 @@
 //! coordinates from 0 to 1 (x to the right, y downwards). Bars and maps stack at their anchor like
 //! text lines (each is its own block) and are drawn even without text.
 //!
+//! **Stacks and badges (2026-12-09, Dungeon-Crawler's compact vitals):** bars that name the same
+//! `stack` at one anchor are one block: [`HUD_STACK_GAP`] apart inside one frame
+//! ([`HUD_STACK_INSET`] around them), in id order away from the anchor's edge (at the bottom the
+//! first id is lowest, as single lines are). A [`HudKind::Badge`] (a diamond emblem with its short
+//! text, a level) sits [`HUD_BADGE_GAP`] to the left of its stack, centered on it; the two are
+//! placed at the anchor together. A badge whose stack shows no bar is not drawn; one badge per stack.
+//!
 //! **Layout is computed from what is shown** ([`compute_hud_layout`], pure): widgets at one anchor
 //! stack in id order, hidden ones and text widgets with no text leave no gap, button panels at a top
 //! corner push the text below them, a crosshair sits at the exact center and centered text goes below
@@ -41,6 +48,12 @@ pub const HUD_TEXT_WIDTH: f32 = 420.0;
 pub const HUD_LINE_HEIGHT: f32 = 1.3;
 /// Space between a panel's edge and its text: left and right, and top and bottom.
 pub const HUD_PANEL_PADDING: Vec2 = Vec2::new(10.0, 4.0);
+/// Space between two bars of one stack.
+pub const HUD_STACK_GAP: f32 = 3.0;
+/// Space between a stack's frame and its bars (the frame's border is drawn inside it).
+pub const HUD_STACK_INSET: f32 = 3.0;
+/// Space between a badge and its stack.
+pub const HUD_BADGE_GAP: f32 = 4.0;
 
 /// Where a widget sits in the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,18 +74,26 @@ pub enum HudKind {
     Text { font_size: f32 },
     /// A cross `size` pixels wide at the center of the view (its anchor is ignored).
     Crosshair { size: f32 },
-    /// A bar `width` x `height` pixels, filled to [`UiHud::set_fill`] (see the module docs).
-    Bar { width: f32, height: f32 },
+    /// A bar `width` x `height` pixels, filled to [`UiHud::set_fill`] (see the module docs); bars
+    /// naming one `stack` are drawn together in one frame (`None`: a bar of its own).
+    Bar {
+        width: f32,
+        height: f32,
+        stack: Option<&'static str>,
+    },
+    /// A diamond emblem `size` pixels wide and high with the widget's text in it, left of the bars
+    /// of `stack` (see the module docs).
+    Badge { size: f32, stack: &'static str },
     /// A square map `size` pixels wide showing [`UiHud::set_map`] (see the module docs).
     Map { size: f32 },
 }
 
 impl HudKind {
-    /// The box a bar or map takes (`None` for text and the crosshair).
+    /// The box a bar, map or badge takes (`None` for text and the crosshair).
     pub fn box_size(&self) -> Option<Vec2> {
         match *self {
-            HudKind::Bar { width, height } => Some(Vec2::new(width, height)),
-            HudKind::Map { size } => Some(Vec2::splat(size)),
+            HudKind::Bar { width, height, .. } => Some(Vec2::new(width, height)),
+            HudKind::Map { size } | HudKind::Badge { size, .. } => Some(Vec2::splat(size)),
             HudKind::Text { .. } | HudKind::Crosshair { .. } => None,
         }
     }
@@ -159,13 +180,25 @@ pub struct UiHud {
 
 impl UiHud {
     /// # Panics
-    /// If the id is empty, has spaces or is registered twice.
+    /// If the id is empty, has spaces or is registered twice, or a second badge names one stack.
     pub fn register(&mut self, widget: HudWidget) {
         assert!(
             !widget.id.is_empty() && !widget.id.contains(char::is_whitespace),
             "UiHud::register: invalid widget id `{}`; an id is one word like `health`",
             widget.id
         );
+        if let HudKind::Badge { stack, .. } = widget.kind {
+            let other = self.widgets.values().find(|state| {
+                matches!(state.widget.kind, HudKind::Badge { stack: taken, .. } if taken == stack)
+            });
+            if let Some(other) = other {
+                panic!(
+                    "UiHud::register: badges `{}` and `{}` both name the stack `{stack}`; a stack \
+                     has one badge",
+                    other.widget.id, widget.id
+                );
+            }
+        }
         let state = HudState {
             widget,
             text: String::new(),
@@ -225,9 +258,7 @@ impl UiHud {
     /// Sets how full a bar is (clamped to 0..1; a NaN counts as 0).
     pub fn set_fill(&mut self, id: &str, fill: f32) -> Result<(), String> {
         let state = self.state_mut(id)?;
-        if state.widget.kind.box_size().is_none()
-            || matches!(state.widget.kind, HudKind::Map { .. })
-        {
+        if !matches!(state.widget.kind, HudKind::Bar { .. }) {
             return Err(format!("HUD widget `{id}` is not a bar"));
         }
         state.fill = if fill.is_nan() {
@@ -352,14 +383,35 @@ pub struct HudBlock {
     pub panel: Option<Color>,
     /// Each widget's line inside `rect`, from top to bottom.
     pub lines: Vec<(&'static str, PanelRect)>,
+    /// Whether it is a stack of bars: one frame around `rect`, its lines the bars inside it.
+    pub stack: bool,
 }
 
-/// Text widgets that go into one block.
+/// Widgets that go into one block.
 struct TextGroup {
     anchor: HudAnchor,
     panel: Option<Color>,
     /// (widget id, line height), in id order.
     lines: Vec<(&'static str, f32)>,
+    /// The stack the group's bars name (`None`: text lines, or a bar or map of its own).
+    stack: Option<&'static str>,
+    /// A stack's widest bar.
+    stack_width: f32,
+    /// The stack's badge: (widget id, size).
+    badge: Option<(&'static str, f32)>,
+}
+
+impl TextGroup {
+    fn new(anchor: HudAnchor, panel: Option<Color>, line: (&'static str, f32)) -> Self {
+        Self {
+            anchor,
+            panel,
+            lines: vec![line],
+            stack: None,
+            stack_width: 0.0,
+            badge: None,
+        }
+    }
 }
 
 /// Where every drawn widget ([`HudState::is_drawn`]) goes, in blocks. Pure: from the widgets (in id
@@ -373,6 +425,8 @@ pub fn compute_hud_layout(
     let mut crosshair = 0.0f32;
     let mut blocks = Vec::new();
     let mut groups: Vec<TextGroup> = Vec::new();
+    // (anchor, stack, widget id, size) of each drawn badge.
+    let mut badges = Vec::new();
     for state in widgets.iter().filter(|state| state.is_drawn()) {
         let id = state.widget.id;
         match state.widget.kind {
@@ -390,36 +444,62 @@ pub fn compute_hud_layout(
                     rect,
                     panel: None,
                     lines: vec![(id, rect)],
+                    stack: false,
                 });
             }
-            HudKind::Bar { .. } | HudKind::Map { .. } => {
+            HudKind::Bar {
+                width: bar_width,
+                height,
+                stack: Some(stack),
+            } => {
+                let anchor = state.widget.anchor;
+                let joined = groups
+                    .iter_mut()
+                    .find(|group| group.anchor == anchor && group.stack == Some(stack));
+                match joined {
+                    Some(group) => {
+                        group.lines.push((id, height));
+                        group.stack_width = group.stack_width.max(bar_width);
+                    }
+                    None => groups.push(TextGroup {
+                        stack: Some(stack),
+                        stack_width: bar_width,
+                        ..TextGroup::new(anchor, None, (id, height))
+                    }),
+                }
+            }
+            HudKind::Badge { size, stack } => badges.push((state.widget.anchor, stack, id, size)),
+            HudKind::Bar { stack: None, .. } | HudKind::Map { .. } => {
                 // Its own block: nothing joins it (its panel color is its background).
                 let size = state
                     .widget
                     .kind
                     .box_size()
                     .expect("a bar or map has a box");
-                groups.push(TextGroup {
-                    anchor: state.widget.anchor,
-                    panel: None,
-                    lines: vec![(id, size.y)],
-                });
+                groups.push(TextGroup::new(state.widget.anchor, None, (id, size.y)));
             }
             HudKind::Text { font_size } => {
                 let (anchor, panel) = (state.widget.anchor, state.style.panel);
                 let line = (id, font_size * HUD_LINE_HEIGHT);
                 let neighbor = groups.iter_mut().rev().find(|group| group.anchor == anchor);
                 match neighbor {
-                    Some(group) if panel.is_some() && group.panel == panel => {
+                    Some(group)
+                        if panel.is_some() && group.panel == panel && group.stack.is_none() =>
+                    {
                         group.lines.push(line)
                     }
-                    _ => groups.push(TextGroup {
-                        anchor,
-                        panel,
-                        lines: vec![line],
-                    }),
+                    _ => groups.push(TextGroup::new(anchor, panel, line)),
                 }
             }
+        }
+    }
+    // Each badge joins its stack (one per stack: `UiHud::register`); without bars it is not drawn.
+    for (anchor, stack, id, size) in badges {
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|group| group.anchor == anchor && group.stack == Some(stack))
+        {
+            group.badge = Some((id, size));
         }
     }
     // The next free y of each anchor: downwards from the top, upwards from the bottom.
@@ -450,13 +530,27 @@ pub fn compute_hud_layout(
             anchor,
             panel,
             mut lines,
+            stack,
+            stack_width,
+            badge,
         } = group;
         let padding = if panel.is_some() {
             HUD_PANEL_PADDING.y
         } else {
             0.0
         };
-        let tall = lines.iter().map(|(_, height)| height).sum::<f32>() + 2.0 * padding;
+        let heights = lines.iter().map(|(_, height)| height).sum::<f32>();
+        // A stack: its frame (bars, gaps, inset) and its badge beside it.
+        let frame = Vec2::new(
+            stack_width + 2.0 * HUD_STACK_INSET,
+            heights + HUD_STACK_GAP * (lines.len() as f32 - 1.0) + 2.0 * HUD_STACK_INSET,
+        );
+        let badge_size = badge.map_or(0.0, |(_, size)| size);
+        let tall = if stack.is_some() {
+            frame.y.max(badge_size)
+        } else {
+            heights + 2.0 * padding
+        };
         let down = |cursor: &mut f32| {
             let top = *cursor;
             *cursor += tall + PANEL_GAP;
@@ -484,6 +578,61 @@ pub fn compute_hud_layout(
         ) {
             lines.reverse();
         }
+        if stack.is_some() {
+            // Badge and frame side by side, placed at the anchor together.
+            let badge_room = badge.map_or(0.0, |(_, size)| size + HUD_BADGE_GAP);
+            let total = badge_room + frame.x;
+            let x = match anchor {
+                HudAnchor::TopLeft | HudAnchor::BottomLeft => PANEL_MARGIN,
+                HudAnchor::TopCenter | HudAnchor::Center | HudAnchor::BottomCenter => {
+                    (viewport.x - total) / 2.0
+                }
+                HudAnchor::TopRight | HudAnchor::BottomRight => viewport.x - PANEL_MARGIN - total,
+            };
+            if let Some((id, size)) = badge {
+                let rect = PanelRect {
+                    left: x,
+                    top: y + (tall - size) / 2.0,
+                    width: size,
+                    height: size,
+                };
+                blocks.push(HudBlock {
+                    anchor,
+                    rect,
+                    panel: None,
+                    lines: vec![(id, rect)],
+                    stack: false,
+                });
+            }
+            let rect = PanelRect {
+                left: x + badge_room,
+                top: y + (tall - frame.y) / 2.0,
+                width: frame.x,
+                height: frame.y,
+            };
+            let mut line_top = rect.top + HUD_STACK_INSET;
+            let lines = lines
+                .into_iter()
+                .map(|(id, height)| {
+                    let line = PanelRect {
+                        left: rect.left + HUD_STACK_INSET,
+                        top: line_top,
+                        width: stack_width,
+                        height,
+                    };
+                    line_top += height + HUD_STACK_GAP;
+                    (id, line)
+                })
+                .collect();
+            blocks.push(HudBlock {
+                anchor,
+                rect,
+                panel: None,
+                lines,
+                stack: true,
+            });
+            continue;
+        }
         let mut line_top = y + padding;
         let lines = lines
             .into_iter()
@@ -509,6 +658,7 @@ pub fn compute_hud_layout(
             rect,
             panel,
             lines,
+            stack: false,
         });
     }
     blocks
@@ -561,6 +711,7 @@ mod tests {
         let bar = HudKind::Bar {
             width: 300.0,
             height: 14.0,
+            stack: None,
         };
         let widgets = [
             boxed("a_health", HudAnchor::BottomCenter, bar),
@@ -593,6 +744,108 @@ mod tests {
         assert_eq!(rect(&blocks, "b_mana").top, health.top);
     }
 
+    fn stacked(width: f32, height: f32) -> HudKind {
+        HudKind::Bar {
+            width,
+            height,
+            stack: Some("vitals"),
+        }
+    }
+
+    #[test]
+    fn a_stack_is_one_framed_block_beside_its_badge_centered_at_the_anchor() {
+        let badge = HudKind::Badge {
+            size: 44.0,
+            stack: "vitals",
+        };
+        let widgets = [
+            boxed("v0_level", HudAnchor::BottomCenter, badge),
+            boxed("v1_xp", HudAnchor::BottomCenter, stacked(240.0, 5.0)),
+            boxed("v2_mana", HudAnchor::BottomCenter, stacked(240.0, 9.0)),
+            boxed("v4_health", HudAnchor::BottomCenter, stacked(240.0, 16.0)),
+            boxed(
+                "v9_channel",
+                HudAnchor::BottomCenter,
+                HudKind::Bar {
+                    width: 200.0,
+                    height: 20.0,
+                    stack: None,
+                },
+            ),
+        ];
+        let blocks = layout(&widgets, VIEW, HudOccupied::default());
+        assert_eq!(blocks.len(), 3, "badge, the stack and the lone bar");
+        let frame = blocks.iter().find(|block| block.stack).unwrap();
+        let inner = 5.0 + 9.0 + 16.0 + 2.0 * HUD_STACK_GAP;
+        assert_eq!(frame.rect.height, inner + 2.0 * HUD_STACK_INSET);
+        assert_eq!(frame.rect.width, 240.0 + 2.0 * HUD_STACK_INSET);
+        // In id order away from the bottom edge: experience lowest, health on top.
+        let (xp, mana, health) = (
+            rect(&blocks, "v1_xp"),
+            rect(&blocks, "v2_mana"),
+            rect(&blocks, "v4_health"),
+        );
+        assert_eq!(health.top, frame.rect.top + HUD_STACK_INSET);
+        assert_eq!(mana.top, health.top + 16.0 + HUD_STACK_GAP);
+        assert_eq!(xp.top, mana.top + 9.0 + HUD_STACK_GAP);
+        assert_eq!(xp.left, frame.rect.left + HUD_STACK_INSET);
+        // The badge is left of the frame, centered on it; the pair is centered in the view.
+        let level = rect(&blocks, "v0_level");
+        assert_eq!(level.left + level.width + HUD_BADGE_GAP, frame.rect.left);
+        let middle = |rect: PanelRect| rect.top + rect.height / 2.0;
+        assert_eq!(middle(level), middle(frame.rect));
+        let total = level.width + HUD_BADGE_GAP + frame.rect.width;
+        assert_eq!(level.left, (VIEW.x - total) / 2.0);
+        // The block is as tall as its badge or frame, at the margin; the lone bar goes above it.
+        let tall = frame.rect.height.max(44.0);
+        assert_eq!(level.top + (44.0 + tall) / 2.0, VIEW.y - PANEL_MARGIN);
+        let channel = rect(&blocks, "v9_channel");
+        assert_eq!(
+            channel.top + channel.height,
+            VIEW.y - PANEL_MARGIN - tall - PANEL_GAP
+        );
+    }
+
+    #[test]
+    fn a_hidden_bar_leaves_no_gap_in_its_stack_and_a_badge_needs_a_bar() {
+        let badge = HudKind::Badge {
+            size: 30.0,
+            stack: "vitals",
+        };
+        let mut widgets = [
+            boxed("a_level", HudAnchor::TopLeft, badge),
+            boxed("b_health", HudAnchor::TopLeft, stacked(200.0, 16.0)),
+            boxed("c_mana", HudAnchor::TopLeft, stacked(200.0, 9.0)),
+        ];
+        widgets[1].visible = false;
+        let blocks = layout(&widgets, VIEW, HudOccupied::default());
+        let frame = blocks.iter().find(|block| block.stack).unwrap();
+        assert_eq!(frame.lines.len(), 1);
+        assert_eq!(frame.rect.height, 9.0 + 2.0 * HUD_STACK_INSET);
+        // At the left anchor the badge starts at the margin, the frame after it.
+        assert_eq!(rect(&blocks, "a_level").left, PANEL_MARGIN);
+        widgets[2].visible = false;
+        let blocks = layout(&widgets, VIEW, HudOccupied::default());
+        assert!(blocks.is_empty(), "no bar of its stack shown: no badge");
+    }
+
+    #[test]
+    #[should_panic(expected = "both name the stack `vitals`")]
+    fn two_badges_cannot_name_one_stack() {
+        let mut hud = UiHud::default();
+        for id in ["one", "two"] {
+            hud.register(HudWidget {
+                id,
+                anchor: HudAnchor::BottomCenter,
+                kind: HudKind::Badge {
+                    size: 30.0,
+                    stack: "vitals",
+                },
+                visible: true,
+            });
+        }
+    }
+
     #[test]
     fn fills_are_clamped_and_only_bars_take_them() {
         let mut hud = UiHud::default();
@@ -602,6 +855,7 @@ mod tests {
             kind: HudKind::Bar {
                 width: 100.0,
                 height: 10.0,
+                stack: None,
             },
             visible: true,
         });

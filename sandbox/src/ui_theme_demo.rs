@@ -128,6 +128,10 @@ pub fn demo_theme() -> UiTheme {
             map_border_width: 3.0,
             box_outline: dark,
             box_outline_width: 1.0,
+            badge_fill: hex(0x2A2119),
+            badge_border: hex(0xC9A35A),
+            badge_border_width: 2.0,
+            badge_text_share: 0.42,
         },
         loading: UiLoadingLook {
             fill: hex(0x120D09),
