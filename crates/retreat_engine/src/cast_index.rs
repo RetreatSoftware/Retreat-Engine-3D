@@ -64,6 +64,9 @@ pub(crate) struct CastIndex {
     everywhere: Vec<usize>,
     /// Moving (dynamic and character) bodies.
     moving: Vec<CastEntry>,
+    /// Name to the indices in `moving` of that name, in `moving` order (a lag-compensated cast
+    /// finds a past body's entity by name without walking every moving body, scaling plan S5).
+    moving_names: HashMap<String, Vec<usize>>,
     /// Proxies already indexed, so a body is never indexed twice.
     indexed: HashSet<Entity>,
     /// New proxies `(proxy, owner)` whose physics body may not exist yet.
@@ -106,6 +109,10 @@ impl CastIndex {
             return;
         }
         if entry.description.kind != PhysicsBodyKind::Fixed {
+            self.moving_names
+                .entry(entry.name.clone())
+                .or_default()
+                .push(self.moving.len());
             self.moving.push(entry);
             return;
         }
@@ -131,7 +138,17 @@ impl CastIndex {
 
     /// Drops the entries of proxies that no longer exist.
     fn prune(&mut self, proxy_alive: impl Fn(Entity) -> bool) {
+        let moving_before = self.moving.len();
         self.moving.retain(|entry| proxy_alive(entry.proxy));
+        if self.moving.len() != moving_before {
+            self.moving_names.clear();
+            for (index, entry) in self.moving.iter().enumerate() {
+                self.moving_names
+                    .entry(entry.name.clone())
+                    .or_default()
+                    .push(index);
+            }
+        }
         self.pending.retain(|(proxy, _)| proxy_alive(*proxy));
         self.indexed.retain(|proxy| proxy_alive(*proxy));
         let mut gone = Vec::new();
@@ -197,6 +214,16 @@ impl CastIndex {
 
     pub(crate) fn moving(&self) -> &[CastEntry] {
         &self.moving
+    }
+
+    /// The moving entries named `name`, in `moving` order (a retired body and a new one may share
+    /// a name for a moment).
+    pub(crate) fn moving_named(&self, name: &str) -> impl Iterator<Item = &CastEntry> {
+        self.moving_names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(|index| &self.moving[*index])
     }
 }
 

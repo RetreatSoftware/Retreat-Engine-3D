@@ -68,12 +68,57 @@ pub fn net_poses_in(states: &[ModuleState]) -> Vec<NamedPose> {
         .collect()
 }
 
+/// A recorded step longer than this (metres, from an entity's previous record to its next) is a
+/// *jump* (a teleport, a respawn, a travel, a long held-back gap): the entity is then rewound by
+/// every cast until the jump leaves the rewound ticks, and the step does not widen the reach of
+/// every other entity (scaling plan S5). Only a speed choice: any value gives the same hits.
+pub const MAX_ORDINARY_STEP: f32 = 1.0;
+
+/// Rounding room added to a near-only reach (metres, plus a relative part), so an entity whose
+/// interpolated pose just touches a cast is never skipped by `f32` rounding.
+const NEAR_REACH_SLACK: f32 = 1e-3;
+const NEAR_REACH_RELATIVE_SLACK: f32 = 1e-5;
+
+/// An entity's newest record and what bounds how far it can have been from it (scaling plan S5).
+#[derive(Clone, Debug, PartialEq)]
+struct Anchor {
+    /// The tick of its newest record.
+    tick: u64,
+    translation: Vec3,
+    /// The largest bounding radius plus shape offset of any of its body records since it appeared:
+    /// its shape's bounding sphere around `translation` always fits in this.
+    reach: f32,
+    /// The newest tick with a step of it longer than [`MAX_ORDINARY_STEP`] (or not finite).
+    jumped_at: Option<u64>,
+}
+
 /// Where the moving bodies were, by server tick.
+///
+/// **Near-only rewind (decided 2026-12-09, scaling plan S5).** Besides the records it keeps, per
+/// entity, its newest record ([`Anchor`]) and, per tick, the longest ordinary step any entity made
+/// into that tick. An entity's pose at a view tick lies on the segments between its records from
+/// there to its newest one, so it is within the sum of those steps of its anchor. [`Self::near`]
+/// interpolates only the entities whose anchor, grown by that sum, its shape and the entity's own
+/// jumps, may reach a cast; [`Self::at`] (the full rewind) interpolates every entity. The same
+/// casts hit the same bodies with both (seeded property tests in this file and in
+/// `physics_queries/near_rewind_tests.rs`).
 #[derive(Resource, Debug, Default)]
 pub struct PoseHistory {
     ticks: BTreeMap<u64, BTreeMap<String, PastBody>>,
     /// Per tick: the entities held back in that state (left out of `ticks`).
     held: BTreeMap<u64, BTreeSet<String>>,
+    /// Per entity name with a record in `ticks`: its newest record.
+    anchors: BTreeMap<String, Anchor>,
+    /// Per tick: the longest ordinary step (at most [`MAX_ORDINARY_STEP`]) any entity made from its
+    /// previous record to its record at that tick.
+    steps: BTreeMap<u64, f32>,
+}
+
+/// The radius of a recorded entity's shape around its translation (0 for a bodyless pose).
+fn record_reach(body: &PastBody) -> f32 {
+    body.description.as_ref().map_or(0.0, |description| {
+        crate::cast_index::bounding_radius(description.shape) + description.shape_offset.length()
+    })
 }
 
 impl PoseHistory {
@@ -111,6 +156,10 @@ impl PoseHistory {
                 rotation: pose.rotation,
             });
         }
+        let in_order = self.newest().is_none_or(|newest| tick > newest);
+        if in_order {
+            self.note_anchors(tick, &recorded);
+        }
         self.ticks.insert(tick, recorded);
         if held.is_empty() {
             self.held.remove(&tick);
@@ -121,6 +170,68 @@ impl PoseHistory {
         self.ticks.retain(|old, _| newest - old <= depth);
         self.held
             .retain(|old, _| newest.saturating_sub(*old) <= depth);
+        if in_order {
+            let oldest = self.ticks.keys().next().copied().unwrap_or(newest);
+            self.steps.retain(|step_tick, _| *step_tick >= oldest);
+            self.anchors.retain(|_, anchor| anchor.tick >= oldest);
+        } else {
+            // A tick recorded again or out of order (not done by the server or client today):
+            // the anchors and steps are rebuilt from the records, so they never go stale.
+            self.rebuild_anchors();
+        }
+    }
+
+    /// Moves the anchors to the records of `tick` (newer than every recorded tick) and notes the
+    /// longest ordinary step made into it.
+    fn note_anchors(&mut self, tick: u64, recorded: &BTreeMap<String, PastBody>) {
+        let mut longest = 0.0_f32;
+        let mut appeared: Vec<(String, Anchor)> = Vec::new();
+        // Both are sorted by name: one walk side by side instead of a search per entity.
+        let mut anchors = self.anchors.iter_mut().peekable();
+        for (name, body) in recorded {
+            while anchors
+                .peek()
+                .is_some_and(|(anchored, _)| anchored.as_str() < name.as_str())
+            {
+                anchors.next();
+            }
+            let reach = record_reach(body);
+            match anchors.peek_mut() {
+                Some((anchored, anchor)) if anchored.as_str() == name.as_str() => {
+                    let step = anchor.translation.distance(body.translation);
+                    if step.is_finite() && step <= MAX_ORDINARY_STEP {
+                        longest = longest.max(step);
+                    } else {
+                        anchor.jumped_at = Some(tick);
+                    }
+                    anchor.tick = tick;
+                    anchor.translation = body.translation;
+                    anchor.reach = anchor.reach.max(reach);
+                }
+                _ => appeared.push((
+                    name.clone(),
+                    Anchor {
+                        tick,
+                        translation: body.translation,
+                        reach,
+                        jumped_at: None,
+                    },
+                )),
+            }
+        }
+        self.anchors.extend(appeared);
+        self.steps.insert(tick, longest);
+    }
+
+    /// Rebuilds the anchors and steps from the kept records, oldest tick first.
+    fn rebuild_anchors(&mut self) {
+        self.anchors.clear();
+        self.steps.clear();
+        let ticks = std::mem::take(&mut self.ticks);
+        for (tick, recorded) in &ticks {
+            self.note_anchors(*tick, recorded);
+        }
+        self.ticks = ticks;
     }
 
     fn is_held(&self, tick: u64, name: &str) -> bool {
@@ -166,12 +277,60 @@ impl PoseHistory {
         self.ticks.keys().next_back().copied()
     }
 
+    /// `view` clamped to the recorded ticks and the newest recorded tick at or before it.
+    fn clamp_view(&self, view: f64) -> Option<(f64, u64)> {
+        let (first, last) = (*self.ticks.keys().next()?, self.newest()?);
+        let view = view.clamp(first as f64, last as f64);
+        let (before, _) = self.ticks.range(..=view.floor() as u64).next_back()?;
+        Some((view, *before))
+    }
+
+    /// Whether `name` has a pose at `view` in [`Self::at`]. `false` with no history.
+    pub fn is_at(&self, name: &str, view: f64) -> bool {
+        self.clamp_view(view)
+            .is_some_and(|(view, before)| self.pose_at(name, before, view).is_some())
+    }
+
+    /// The near-only rewind (see the type docs): exactly the entries of [`Self::at`] whose entity
+    /// may lie within reach, in name order, for every entity that `may_reach(translation, reach)`
+    /// does not rule out. `may_reach` must answer true for every translation whose sphere of
+    /// radius `reach` may touch what is cast (a swept box test). Entities it rules out are not
+    /// interpolated at all; an entry it keeps is identical to the one in [`Self::at`]. Empty with
+    /// no history.
+    pub fn near(
+        &self,
+        view: f64,
+        may_reach: impl Fn(Vec3, f32) -> bool,
+    ) -> Vec<(String, PastBody)> {
+        let Some((view, before)) = self.clamp_view(view) else {
+            return Vec::new();
+        };
+        // The longest an entity's ordinary steps after `before` can carry it from its pose at the
+        // view to its anchor: steps are attributed to the tick of the record they end at.
+        let travel: f32 = self.steps.range(before + 1..).map(|(_, step)| *step).sum();
+        let mut near = Vec::new();
+        for (name, anchor) in &self.anchors {
+            let jumped = anchor.jumped_at.is_some_and(|tick| tick > before);
+            let grow = anchor.reach + travel;
+            let slack = NEAR_REACH_SLACK
+                + NEAR_REACH_RELATIVE_SLACK * (anchor.translation.abs().max_element() + grow);
+            let reach = grow + slack;
+            let unbounded = !anchor.translation.is_finite() || !reach.is_finite();
+            if !jumped && !unbounded && !may_reach(anchor.translation, reach) {
+                continue;
+            }
+            if let Some(body) = self.pose_at(name, before, view) {
+                near.push((name.clone(), body));
+            }
+        }
+        near
+    }
+
     /// Every body at `view` (clamped to the recorded ticks), or `None` with no history. A body
     /// recorded on only one side of `view` is where that record has it.
     pub fn at(&self, view: f64) -> Option<BTreeMap<String, PastBody>> {
-        let (first, last) = (*self.ticks.keys().next()?, self.newest()?);
-        let view = view.clamp(first as f64, last as f64);
-        let (before, low) = self.ticks.range(..=view.floor() as u64).next_back()?;
+        let (view, before) = self.clamp_view(view)?;
+        let (before, low) = self.ticks.get_key_value(&before)?;
         let mut names: BTreeSet<&str> = low.keys().map(String::as_str).collect();
         if let Some(held) = self.held.get(before) {
             names.extend(held.iter().map(String::as_str));
@@ -286,6 +445,51 @@ mod tests {
         // A body that is simply gone at a tick (not held) is gone there.
         history.record(20, &[], &[], 64);
         assert!(!history.at(20.0).expect("history").contains_key("a"));
+    }
+
+    #[test]
+    fn the_near_only_rewind_skips_far_entities_but_never_a_jump_inside_the_window() {
+        let mut history = PoseHistory::default();
+        for tick in 10..=20 {
+            // Walks 0.5 m a tick, then jumps 100 m at tick 16.
+            let x = if tick < 16 {
+                tick as f32 * 0.5
+            } else {
+                100.0 + tick as f32 * 0.5
+            };
+            history.record(tick, &body(x), &[], 64);
+        }
+        let names = |history: &PoseHistory, view: f64, may_reach: &dyn Fn(Vec3, f32) -> bool| {
+            history
+                .near(view, may_reach)
+                .into_iter()
+                .map(|(name, body)| (name, body.translation.x))
+                .collect::<Vec<_>>()
+        };
+        let nothing_near = |_: Vec3, _: f32| false;
+        // Before the jump the view must rewind it even though its anchor is far.
+        assert_eq!(
+            names(&history, 12.5, &nothing_near),
+            vec![("a".to_string(), 6.25)]
+        );
+        assert_eq!(history.near(12.5, |_, _| true), {
+            let at = history.at(12.5).expect("history");
+            at.into_iter().collect::<Vec<_>>()
+        });
+        // After the jump only ordinary steps remain: a far cast skips it.
+        assert!(names(&history, 17.0, &nothing_near).is_empty());
+        // The reach grows by the steps since the view: 3 ticks of 0.5 m from 17 to 20.
+        let reach_from_18 = std::cell::Cell::new(0.0);
+        history.near(17.0, |_, reach| {
+            reach_from_18.set(reach);
+            true
+        });
+        let shape = crate::cast_index::bounding_radius(PhysicsBody::dynamic_cube(1.0).shape);
+        assert!((reach_from_18.get() - (shape + 1.5)).abs() < 0.01);
+        // A tick recorded again rebuilds the bookkeeping: same answers.
+        history.record(20, &body(110.0), &[], 64);
+        assert_eq!(history.near(17.0, |_, _| true).len(), 1);
+        assert!(names(&history, 12.5, &nothing_near).len() == 1);
     }
 
     #[test]
