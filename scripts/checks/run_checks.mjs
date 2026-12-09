@@ -33,7 +33,8 @@ import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timi
 
 /** Browser checks at once (measured by Dungeon-Crawler on 2026-12-08: 4 as fast as 6, 8 failed). */
 export const DEFAULT_BROWSER_JOBS = 4;
-const DEFAULT_QUIET_PC_WAIT_SECONDS = 3600;
+// Long enough to queue behind several whole runs (one takes 30+ min): the lock is held for a whole run now.
+const DEFAULT_QUIET_PC_WAIT_SECONDS = 4 * 3600;
 const HEARTBEAT_MS = 60_000;
 
 /**
@@ -242,6 +243,21 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
     return 0;
   }
 
+  // One whole check at a time on the PC (the user's rule, 2026-12-09): a full or partial run uses every
+  // thread (cargo, 4 native scripts, 4 browsers), so two runs at once each take twice as long and
+  // disturb each other's timing gates. The run takes the quiet-PC lock before it touches any file and
+  // holds it to the end; its timing gates find it held by their own parent and pass through. `--fast`
+  // runs (tests while working) take nothing.
+  let wholeRunLock = null;
+  if (!options.fast) {
+    try {
+      wholeRunLock = await acquireQuietPc({ label: `${title} (whole run)`, timeoutMs: options.quietPcWaitSeconds * 1000, log: print });
+    } catch (error) {
+      console.error(error.message);
+      return 1;
+    }
+  }
+
   mkdirSync(logDir, { recursive: true });
   for (const file of readdirSync(logDir)) if (file.endsWith(".log")) unlinkSync(join(logDir, file));
   const fullRun = !options.fast && !options.only && options.skip.length === 0;
@@ -293,7 +309,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
     const log = createWriteStream(logPath);
     log.write(`$ ${[command, ...args].join(" ")}\n`);
     const env = { ...process.env, ...gate.env };
-    if (lock) env[HOLDER_ENV] = String(process.pid);
+    if (lock || wholeRunLock) env[HOLDER_ENV] = String(process.pid);
     return new Promise((resolve) => {
       let timedOut = false;
       const child = spawn(resolveCommand(command), args, { cwd: root, env });
@@ -385,5 +401,6 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
   }
   writeFileSync(join(logDir, "summary.txt"), `${lines.join("\n")}\n`);
   lines.forEach(print);
+  wholeRunLock?.release();
   return failed.length === 0 ? 0 : 1;
 }
