@@ -21,9 +21,19 @@
 //!   than `PENDING_WORK_TIMEOUT` (a network client then failed before it ever logged in). A
 //!   broken file or part still fails the running script.
 //! - `prefab.wait_loaded`: holds the script (no tick runs) until no prefab is loading. Its
-//!   timeout restarts each time one of them is shown, so it fails only when loading stalls. A
-//!   script whose pictures should show the art waits with it first.
+//!   timeout restarts each time one of them is shown or one of their part files arrives, so it
+//!   fails only when loading stalls. A script whose pictures should show the art waits with it
+//!   first.
 //! - `assert.prefab <name> <shown|missing|not_drawn>`.
+//!
+//! Progress is counted per part file, not only per shown prefab (fixed 2026-12-09, the crawler's
+//! browser checks failing on `mines_art.place` + `prefab.wait_loaded`). Every model of an art kit
+//! points at the kit's one palette texture, and a model's textures are requested only once the
+//! model file is read. So the palette's request waits behind every model's (113 for the mines),
+//! no prefab of the kit is shown before the last model has downloaded and loaded, and then all in
+//! the same frame. While downloads are slow (a busy PC; the mines took 78.5 s) the page keeps
+//! drawing frames, so counting only shown prefabs saw no progress for the whole download and failed
+//! after 30 s while the model files were still arriving (reproduced with a slowed file server).
 //!
 //! Prefabs are only looks: an app that never draws (`NothingDrawn`: servers, bots) loads nothing
 //! and records `not_drawn`. Textures are kept on the GPU only (`RenderAssetUsages::RENDER_WORLD`),
@@ -36,6 +46,7 @@ use bevy::asset::{
 use bevy::asset::{LoadState, RecursiveDependencyLoadState};
 use bevy::gltf::{GltfAssetLabel, GltfLoaderSettings};
 use bevy::image::{ImageAddressMode, ImageSamplerDescriptor};
+use bevy::platform::collections::HashSet;
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
@@ -292,6 +303,9 @@ pub struct PrefabInstance {
     /// Parts spawned whose scene is not in the world yet.
     parts_waiting: usize,
     parts_spawned: bool,
+    /// How many distinct part files (models) of this prefab had arrived when last counted
+    /// ([`count_arrived_part_files`]); each new one is progress for a waiting script.
+    part_files_arrived: usize,
     started: Instant,
     /// Whether this load is `PendingCommandWork` (the script waits for it: `prefab.spawn`,
     /// `prefab.replace`) or loads in the background (`*_in_background`).
@@ -479,6 +493,7 @@ fn place_prefab(
             placeholder,
             parts_waiting: 0,
             parts_spawned: false,
+            part_files_arrived: 0,
             started: Instant::now(),
             holds_script,
         },
@@ -580,9 +595,30 @@ fn advance_prefab_loads(
                 instance.parts_waiting = prefab.parts.len();
                 instance.parts_spawned = true;
             }
-            RecursiveDependencyLoadState::NotLoaded | RecursiveDependencyLoadState::Loading => {}
+            RecursiveDependencyLoadState::NotLoaded | RecursiveDependencyLoadState::Loading => {
+                let Some(prefab) = prefabs.get(&handle) else {
+                    continue;
+                };
+                let arrived = count_arrived_part_files(prefab, &asset_server);
+                if arrived > instance.part_files_arrived {
+                    instance.part_files_arrived = arrived;
+                    pending.note_progress();
+                }
+            }
         }
     }
+}
+
+/// How many distinct part files of `prefab` have loaded themselves, whether or not their own
+/// dependencies (textures) have. A part file arriving is progress even while a texture shared by
+/// every part is still queued behind the other downloads (see the module documentation).
+fn count_arrived_part_files(prefab: &Prefab, asset_server: &AssetServer) -> usize {
+    let part_files: HashSet<AssetId<WorldAsset>> =
+        prefab.parts.iter().map(|(scene, _)| scene.id()).collect();
+    part_files
+        .into_iter()
+        .filter(|part_file| matches!(asset_server.load_state(*part_file), LoadState::Loaded))
+        .count()
 }
 
 /// Counts a part whose scene is in the world; the last one shows the prefab, hides the
