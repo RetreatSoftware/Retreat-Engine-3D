@@ -39,10 +39,10 @@ use bevy::text::EditableText;
 use retreat_engine_api::AppInputExt;
 
 use crate::ui_theme::{
-    FontRole, ThemeLook, ensure_ui_theme, framed_node, insert_fill, insert_frame,
+    FontRole, ThemeLook, UiThemeAssets, ensure_ui_theme, framed_node, insert_fill, insert_frame,
     insert_text_shadow, theme_font, with_border,
 };
-use retreat_engine_api::{UiButtonLook, UiTheme};
+use retreat_engine_api::{UiArt, UiButtonLook, UiFrameArt, UiTheme};
 
 /// Adds panel drawing and the `ui.*` commands.
 pub struct UiPanelsPlugin;
@@ -289,9 +289,9 @@ fn rebuild_panels_when_needed(
                         framed_node(&theme.menu, node_at(backdrop)),
                         Pickable::IGNORE,
                     ));
-                    insert_frame(&mut frame, &theme.menu);
+                    insert_frame(&mut frame, &theme.menu, fonts.art(theme.art.menu));
                     if let (Some(band), Some(title)) = (theme.menu.header, layout.title) {
-                        spawn_header_band(root, theme, band, backdrop, title);
+                        spawn_header_band(root, theme, fonts, band, backdrop, title);
                     }
                 }
                 if let (Some(title), Some(rect)) = (panel.title, layout.title) {
@@ -315,6 +315,7 @@ fn rebuild_panels_when_needed(
                             BackgroundColor(band),
                             BorderColor::all(theme.menu.border),
                         ));
+                        fonts.insert_art(&mut title_box, theme.art.header);
                     }
                     title_box.with_children(|title_box| {
                         let mut text = title_box.spawn((
@@ -354,6 +355,7 @@ fn rebuild_panels_when_needed(
                         Hovered::default(),
                     ));
                     insert_fill(&mut button_entity, look.fill, look.fill_bottom);
+                    fonts.insert_art(&mut button_entity, theme.art.button);
                     if look.border_width > 0.0 {
                         button_entity.insert(BorderColor::all(look.border));
                     }
@@ -421,6 +423,7 @@ struct PanelTargets<'w, 's> {
 fn spawn_header_band(
     root: &mut ChildSpawnerCommands,
     theme: &UiTheme,
+    assets: &UiThemeAssets,
     band: Color,
     backdrop: PanelRect,
     title: PanelRect,
@@ -433,7 +436,12 @@ fn spawn_header_band(
         width: backdrop.width - 2.0 * inset,
         height: (title.top + title.height + PANEL_GAP / 2.0 - top).max(0.0),
     };
-    root.spawn((node_at(rect), BackgroundColor(band), Pickable::IGNORE));
+    let mut band_entity = root.spawn((node_at(rect), BackgroundColor(band), Pickable::IGNORE));
+    if theme.art.header.is_some() {
+        // The art draws the band's edges itself.
+        assets.insert_art(&mut band_entity, theme.art.header);
+        return;
+    }
     root.spawn((
         node_at(PanelRect {
             top: rect.top + rect.height,
@@ -461,10 +469,22 @@ fn button_state_look(
     }
 }
 
+/// The art of a button in one state: the hovered or pressed image, else the normal one.
+fn button_state_art(art: &UiArt, pressed: bool, hovered: bool) -> Option<UiFrameArt> {
+    if pressed {
+        art.button_pressed.or(art.button)
+    } else if hovered {
+        art.button_hovered.or(art.button)
+    } else {
+        art.button
+    }
+}
+
 /// Hover and press feedback (a handful of buttons: cheap enough to set every frame).
 #[allow(clippy::type_complexity)]
 fn color_buttons(
     theme: Res<UiTheme>,
+    assets: Res<UiThemeAssets>,
     mut buttons: Query<
         (
             Has<Pressed>,
@@ -472,13 +492,22 @@ fn color_buttons(
             Option<&mut BackgroundColor>,
             Option<&mut BackgroundGradient>,
             Option<&mut BorderColor>,
+            Option<&mut ImageNode>,
         ),
         With<PanelButton>,
     >,
 ) {
     let look = &theme.button;
-    for (is_pressed, hovered, color, gradient, border) in &mut buttons {
+    for (is_pressed, hovered, color, gradient, border, image) in &mut buttons {
         let (fill, bottom, edge) = button_state_look(look, is_pressed, hovered.get());
+        if let Some(mut image) = image {
+            let art = button_state_art(&theme.art, is_pressed, hovered.get());
+            if let Some(wanted) = assets.art(art)
+                && image.image != wanted.image
+            {
+                image.image = wanted.image;
+            }
+        }
         if let Some(mut color) = color {
             color.0 = fill;
         }
@@ -687,5 +716,30 @@ fn assert_debug_command(world: &mut World, args: &CommandArgs) -> CommandResult 
             "debug panels are {}, expected {word}",
             if shown { "shown" } else { "hidden" }
         )))
+    }
+}
+
+#[cfg(test)]
+mod button_art_tests {
+    use super::*;
+
+    #[test]
+    fn a_button_wears_its_state_art_or_else_the_normal_art() {
+        let normal = UiFrameArt::new("ui/button.png", 8.0);
+        let hovered = UiFrameArt::new("ui/button_hovered.png", 8.0);
+        let only_normal = UiArt {
+            button: Some(normal),
+            ..UiArt::default()
+        };
+        assert_eq!(button_state_art(&only_normal, true, true), Some(normal));
+        assert_eq!(button_state_art(&only_normal, false, true), Some(normal));
+        let with_hover = UiArt {
+            button_hovered: Some(hovered),
+            ..only_normal
+        };
+        assert_eq!(button_state_art(&with_hover, false, true), Some(hovered));
+        assert_eq!(button_state_art(&with_hover, true, true), Some(normal));
+        assert_eq!(button_state_art(&with_hover, false, false), Some(normal));
+        assert_eq!(button_state_art(&UiArt::default(), true, false), None);
     }
 }

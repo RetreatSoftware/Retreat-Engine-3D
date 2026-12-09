@@ -13,9 +13,12 @@
 //!
 //! Fonts are asset paths (`fonts/<file>.ttf`, in the game's assets); `None` keeps Bevy's built-in
 //! monospaced font. Snapshots wait until a theme's fonts are loaded (engine `ui_theme.rs`), so a
-//! picture never shows text in the wrong font or no text.
+//! picture never shows text in the wrong font or no text. Frame art (images over the frames:
+//! carved corners, rims, recessed cells) is [`UiArt`] in `ui_art.rs`.
 
 use bevy::prelude::*;
+
+use crate::UiArt;
 
 /// A box drawn behind content: its fill (flat, or a top-to-bottom gradient), its border, a thin
 /// outline outside the border, rounded corners and a drop shadow. Zero widths and `None` draw
@@ -187,6 +190,8 @@ pub struct UiTheme {
     pub grid: UiGridLook,
     pub hud: UiHudLook,
     pub loading: UiLoadingLook,
+    /// Images over the frames (`ui_art.rs`); all `None` by default.
+    pub art: UiArt,
 }
 
 impl Default for UiTheme {
@@ -268,6 +273,7 @@ impl Default for UiTheme {
                 text: Color::WHITE,
                 text_size: 28.0,
             },
+            art: UiArt::default(),
         }
     }
 }
@@ -330,6 +336,7 @@ impl UiTheme {
                 self.grid.item_fill_alpha
             ));
         }
+        problems.extend(self.art.problems());
         problems
     }
 }

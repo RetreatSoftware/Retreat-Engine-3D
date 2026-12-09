@@ -31,7 +31,7 @@ use crate::command_dispatch::dispatch_command_line;
 use crate::platform::HAS_FILE_SYSTEM;
 use crate::ui_panels::UiClickTarget;
 use crate::ui_theme::{
-    FontRole, UiThemeFonts, ensure_ui_theme, framed_node, insert_frame, theme_font, with_border,
+    FontRole, UiThemeAssets, ensure_ui_theme, framed_node, insert_frame, theme_font, with_border,
 };
 use retreat_engine_api::{UiTheme, item_tile_colors, tooltip_border};
 
@@ -39,7 +39,7 @@ use retreat_engine_api::{UiTheme, item_tile_colors, tooltip_border};
 #[derive(Clone, Copy)]
 struct Look<'a> {
     theme: &'a UiTheme,
-    fonts: &'a UiThemeFonts,
+    fonts: &'a UiThemeAssets,
 }
 
 /// `rect` moved by `-by` on both axes: children of a node with a border are placed inside the
@@ -70,6 +70,13 @@ const TOOLTIP_TEXT_SIZE: f32 = 15.0;
 const CELL_INSET: f32 = 1.0;
 /// Space around an equipment slot, so neighboring slots read as separate boxes.
 const SLOT_INSET: f32 = 3.0;
+
+/// How far a slot's label sits inside the slot's own border when the slot has frame art: the
+/// art's slice, the part of the image that is its rim and corner marks (Dungeon-Crawler's slot
+/// marks reach 7.5 px of its 8 px slice), so the label never sits on them.
+fn slot_label_inset(art: retreat_engine_api::UiFrameArt) -> f32 {
+    art.slice.max(0.0)
+}
 
 /// Adds grid drawing, the pointer handling and the `ui.*` grid commands.
 pub struct UiGridsPlugin;
@@ -431,7 +438,7 @@ fn rebuild_windows_when_needed(
     mut images: ResMut<GridImages>,
     mut last: Local<Option<WindowsShown>>,
     theme: Res<UiTheme>,
-    fonts: Res<UiThemeFonts>,
+    fonts: Res<UiThemeAssets>,
 ) {
     let look = Look {
         theme: &theme,
@@ -525,7 +532,7 @@ fn spawn_window(
         // The window takes clicks: a press on it runs no input action (no cursor capture).
         UiClickTarget,
     ));
-    insert_frame(&mut window_entity, frame_look);
+    insert_frame(&mut window_entity, frame_look, fonts.art(theme.art.window));
     window_entity.with_children(|frame| {
         // Layout rects are relative to the window's outer corner; children sit inside the border.
         let border = frame_look.border_width;
@@ -627,11 +634,12 @@ fn spawn_window(
                             for column in 0..view.columns {
                                 let rect =
                                     cells_rect(window, cell, scroll, column, row, UVec2::ONE);
-                                cells.spawn((
+                                let mut cell_entity = cells.spawn((
                                     node_at(inset(inside(rect), CELL_INSET)),
                                     BackgroundColor(theme.grid.cell),
                                     Pickable::IGNORE,
                                 ));
+                                fonts.insert_art(&mut cell_entity, theme.art.cell);
                             }
                         }
                     }
@@ -651,7 +659,16 @@ fn spawn_window(
                             if slot_border > 0.0 {
                                 slot_entity.insert(BorderColor::all(theme.grid.slot_border));
                             }
+                            fonts.insert_art(&mut slot_entity, theme.art.slot);
+                            // With art the label sits inside the art's slice, clear of its corner
+                            // marks (a margin on the label: padding on the slot would move the
+                            // art inward too); without art it keeps its place at the border.
+                            let label_inset = theme.art.slot.map_or(0.0, slot_label_inset);
                             slot_entity.with_child((
+                                Node {
+                                    margin: UiRect::all(px(label_inset)),
+                                    ..default()
+                                },
                                 Text::new(slot.label.clone()),
                                 theme_font(theme, fonts, FontRole::Body, LABEL_TEXT_SIZE),
                                 TextColor(theme.grid.slot_label),
@@ -695,7 +712,7 @@ fn rebuild_overlay_when_needed(
     mut images: ResMut<GridImages>,
     mut last: Local<Option<OverlayShown>>,
     theme: Res<UiTheme>,
-    fonts: Res<UiThemeFonts>,
+    fonts: Res<UiThemeAssets>,
 ) {
     let look = Look {
         theme: &theme,
@@ -841,7 +858,11 @@ fn rebuild_overlay_when_needed(
             framed_node(&frame_look, node_at(rect)),
             Pickable::IGNORE,
         ));
-        insert_frame(&mut tooltip_entity, &frame_look);
+        insert_frame(
+            &mut tooltip_entity,
+            &frame_look,
+            look.fonts.art(theme.art.tooltip),
+        );
         tooltip_entity.with_children(|tooltip| {
             for (index, line) in item.tooltip.iter().enumerate() {
                 let line_rect = inside_border(
@@ -1490,6 +1511,13 @@ pub(crate) fn configure_ui_grid_sets(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_slot_label_sits_inside_the_slot_arts_slice() {
+        let art = |slice| retreat_engine_api::UiFrameArt::new("ui/slot.png", slice);
+        assert_eq!(super::slot_label_inset(art(8.0)), 8.0);
+        assert_eq!(super::slot_label_inset(art(0.0)), 0.0);
+    }
+
     use super::*;
 
     #[test]

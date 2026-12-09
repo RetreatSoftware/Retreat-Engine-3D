@@ -14,7 +14,7 @@ use retreat_engine_api::{
 };
 
 use crate::ui_theme::{
-    FontRole, UiThemeFonts, insert_outline, insert_text_shadow, theme_font, with_border,
+    FontRole, UiThemeAssets, insert_outline, insert_text_shadow, theme_font, with_border,
 };
 /// How near (map units) `assert.ui_map_marker` accepts a marker.
 const MAP_MARKER_TOLERANCE: f32 = 0.02;
@@ -73,7 +73,7 @@ pub(crate) fn spawn_bar(
     state: &HudState,
     size: Vec2,
     theme: &UiTheme,
-    fonts: &UiThemeFonts,
+    fonts: &UiThemeAssets,
     in_stack: bool,
 ) {
     let (width, height) = (size.x, size.y);
@@ -112,7 +112,7 @@ pub(crate) fn spawn_bar(
     }
     frame.with_children(|bar| {
         let filled = inner.x * state.fill;
-        bar.spawn((
+        let mut fill = bar.spawn((
             with_border(
                 absolute(PanelRect {
                     left: 0.0,
@@ -126,6 +126,10 @@ pub(crate) fn spawn_bar(
             BackgroundColor(state.style.color),
             Pickable::IGNORE,
         ));
+        // The art shades the fill in the bar's own color.
+        if let Some(image) = fonts.art(theme.art.bar_fill) {
+            fill.insert(image.with_color(state.style.color));
+        }
         if let (Some(shine), true) = (look.bar_shine, filled > 0.0) {
             bar.spawn((
                 with_border(
@@ -198,7 +202,7 @@ pub(crate) fn spawn_badge(
     state: &HudState,
     size: f32,
     theme: &UiTheme,
-    fonts: &UiThemeFonts,
+    fonts: &UiThemeAssets,
 ) {
     let look = &theme.hud;
     let side = size / std::f32::consts::SQRT_2;
@@ -234,6 +238,7 @@ pub(crate) fn spawn_badge(
                 Pickable::IGNORE,
             ));
             insert_outline(&mut diamond, look.box_outline, look.box_outline_width);
+            fonts.insert_art(&mut diamond, theme.art.badge);
             if !state.text.is_empty() {
                 let mut text = badge.spawn((
                     Text::new(state.text.clone()),
@@ -247,13 +252,15 @@ pub(crate) fn spawn_badge(
         });
 }
 
-/// A map: its background, the rectangles, then the markers (see the contract's module docs).
+/// A map: its background, the rectangles, the markers (see the contract's module docs), then the
+/// theme's map art over them all (a frame with a transparent middle).
 pub(crate) fn spawn_map(
     parent: &mut ChildSpawnerCommands,
     name: Name,
     state: &HudState,
     outer_size: f32,
     theme: &UiTheme,
+    assets: &UiThemeAssets,
 ) {
     let look = &theme.hud;
     let border = look.map_border_width;
@@ -305,6 +312,18 @@ pub(crate) fn spawn_map(
                     height: marker.size,
                 }),
                 BackgroundColor(marker.color),
+                Pickable::IGNORE,
+            ));
+        }
+        if let Some(image) = assets.art(theme.art.map) {
+            map.spawn((
+                absolute(PanelRect {
+                    left: 0.0,
+                    top: 0.0,
+                    width: size,
+                    height: size,
+                }),
+                image,
                 Pickable::IGNORE,
             ));
         }

@@ -386,7 +386,7 @@ fn spawn_loading_screen(world: &mut World) {
     let theme = world.resource::<retreat_engine_api::UiTheme>().clone();
     let font = crate::ui_theme::theme_font(
         &theme,
-        world.resource::<crate::ui_theme::UiThemeFonts>(),
+        world.resource::<crate::ui_theme::UiThemeAssets>(),
         crate::ui_theme::FontRole::Title,
         theme.loading.text_size,
     );

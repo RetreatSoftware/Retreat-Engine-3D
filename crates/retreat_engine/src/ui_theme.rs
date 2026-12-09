@@ -1,20 +1,23 @@
 //! Draws with the contract's `UiTheme` (`retreat_engine_api/src/ui_theme.rs`): loads its fonts
 //! and gives every UI file the same helpers, so the same kind of thing is always framed the same
 //! way: [`theme_font`] (a text's font and size by role), [`framed_node`] and [`insert_frame`] (a
-//! box's border, corners, fill or gradient, outline and shadow), [`insert_text_shadow`].
+//! box's border, corners, fill or gradient, outline and shadow), [`insert_text_shadow`], and
+//! [`UiThemeAssets::art`] (a frame art image, the contract's `ui_art.rs`).
 //!
 //! The helpers add nothing for a look that draws nothing (zero widths, `None`), so the default
 //! theme builds exactly the entities and pixels the engine drew before themes (checked by
 //! comparing the engine's verify pictures before and after, 2026-12-09).
 //!
-//! Fonts: `UiThemeFonts` holds the loaded handles; they are loaded again when the theme changes.
-//! A snapshot waits until they are loaded (`snapshot.rs`, [`theme_fonts_status`]), so a picture
-//! never shows text in Bevy's fallback font. Commands: `assert.ui_fonts_loaded`.
+//! Fonts and art: `UiThemeAssets` holds the loaded handles; they are loaded again when the theme
+//! changes. A snapshot waits until they are loaded (`snapshot.rs`, [`theme_assets_status`]), so a
+//! picture never shows text in Bevy's fallback font or a frame without its art. Commands:
+//! `assert.ui_fonts_loaded` (fonts and art).
 
 use bevy::prelude::*;
 use bevy::text::FontWeight;
+use bevy::ui::widget::NodeImageMode;
 use retreat_engine_api::{
-    AppCommandExt, CommandArgs, CommandOutcome, CommandResult, UiFrameLook, UiTheme,
+    AppCommandExt, CommandArgs, CommandOutcome, CommandResult, UiFrameArt, UiFrameLook, UiTheme,
 };
 
 use crate::asset_paths::{load_asset, resolve_asset_location};
@@ -29,29 +32,59 @@ pub(crate) enum FontRole {
     Body,
 }
 
-/// The loaded fonts of the current theme (`None`: Bevy's built-in font).
+/// The loaded fonts (`None`: Bevy's built-in font) and art images of the current theme.
 /// Every UI that draws text rebuilds when this changes as well as when [`UiTheme`] changes: a
 /// command sets the theme in `FixedUpdate`, after this frame's `load_theme_fonts` (`PreUpdate`), so
 /// the fonts follow one frame later (found 2026-12-09: switching back to the default theme kept the
 /// old font).
 #[derive(Resource, Default, Debug)]
-pub(crate) struct UiThemeFonts {
+pub(crate) struct UiThemeAssets {
     /// The theme the handles were loaded for (reloaded when it changes).
     loaded_for: Option<(Option<&'static str>, Option<&'static str>)>,
     title: Option<(&'static str, Handle<Font>)>,
     body: Option<(&'static str, Handle<Font>)>,
+    /// The art paths the images were loaded for (reloaded when the theme names others).
+    art_for: Option<Vec<&'static str>>,
+    art: Vec<(&'static str, Handle<Image>)>,
+}
+
+impl UiThemeAssets {
+    /// The image node that draws `art` (a 9-slice, or the whole image stretched for slice 0), or
+    /// `None` without art or before the theme's images were asked for (an app without images).
+    pub(crate) fn art(&self, art: Option<UiFrameArt>) -> Option<ImageNode> {
+        let art = art?;
+        let (_, handle) = self.art.iter().find(|(path, _)| *path == art.image)?;
+        let mode = if art.slice > 0.0 {
+            NodeImageMode::Sliced(TextureSlicer {
+                border: BorderRect::all(art.slice),
+                center_scale_mode: SliceScaleMode::Stretch,
+                sides_scale_mode: SliceScaleMode::Stretch,
+                max_corner_scale: 1.0,
+            })
+        } else {
+            NodeImageMode::Stretch
+        };
+        Some(ImageNode::new(handle.clone()).with_mode(mode))
+    }
+
+    /// Adds `art`'s image node to a node (nothing without art).
+    pub(crate) fn insert_art(&self, entity: &mut EntityCommands, art: Option<UiFrameArt>) {
+        if let Some(image) = self.art(art) {
+            entity.insert(image);
+        }
+    }
 }
 
 /// The theme and its loaded fonts, for a system that draws UI.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ThemeLook<'w> {
     pub(crate) theme: Res<'w, UiTheme>,
-    pub(crate) fonts: Res<'w, UiThemeFonts>,
+    pub(crate) fonts: Res<'w, UiThemeAssets>,
 }
 
 impl ThemeLook<'_> {
     /// Whether the theme or its loaded fonts changed since the system last ran: what must be drawn
-    /// again (see [`UiThemeFonts`] for why both).
+    /// again (see [`UiThemeAssets`] for why both).
     pub(crate) fn changed(&self) -> bool {
         self.theme.is_changed() || self.fonts.is_changed()
     }
@@ -63,14 +96,14 @@ pub(crate) struct UiThemePlugin;
 impl Plugin for UiThemePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UiTheme>()
-            .init_resource::<UiThemeFonts>()
+            .init_resource::<UiThemeAssets>()
             .register_command(
                 "assert.ui_fonts_loaded",
                 "assert.ui_fonts_loaded",
                 assert_fonts_loaded_command,
             )
             // Before `Update`, where every UI is built, so new text gets the theme's font.
-            .add_systems(PreUpdate, load_theme_fonts);
+            .add_systems(PreUpdate, (load_theme_fonts, load_theme_art));
     }
 
     /// A theme a game inserted while adding its plugins is checked once they are all added.
@@ -94,7 +127,7 @@ pub(crate) fn ensure_ui_theme(app: &mut App) {
 /// Loads the theme's fonts when the theme names other fonts than those loaded.
 fn load_theme_fonts(
     theme: Res<UiTheme>,
-    mut fonts: ResMut<UiThemeFonts>,
+    mut fonts: ResMut<UiThemeAssets>,
     asset_server: Option<Res<AssetServer>>,
     font_store: Option<Res<Assets<Font>>>,
 ) {
@@ -129,10 +162,43 @@ fn load_theme_fonts(
     fonts.body = load(theme.body_font);
 }
 
-/// Whether the theme's fonts can be drawn: `Ok(true)` loaded (or none asked for), `Ok(false)` still
+/// Loads the theme's art images when the theme names other images than those loaded.
+fn load_theme_art(
+    theme: Res<UiTheme>,
+    mut assets: ResMut<UiThemeAssets>,
+    asset_server: Option<Res<AssetServer>>,
+    image_store: Option<Res<Assets<Image>>>,
+) {
+    let wanted = theme.art.image_paths();
+    if assets.art_for.as_ref() == Some(&wanted) {
+        return;
+    }
+    // Like fonts: an app that draws nothing loads nothing.
+    let (Some(asset_server), Some(_)) = (asset_server, image_store) else {
+        assets.art_for = Some(wanted);
+        return;
+    };
+    let mut loaded = Vec::new();
+    for path in &wanted {
+        match resolve_asset_location(path, "image", &["png"], HAS_FILE_SYSTEM) {
+            Ok(location) => {
+                let outside = location.is_outside_asset_folder();
+                loaded.push((
+                    *path,
+                    load_asset::<Image>(&asset_server, location.into_asset_path(), outside),
+                ));
+            }
+            Err(problem) => error!("UiTheme art: {problem}"),
+        }
+    }
+    assets.art = loaded;
+    assets.art_for = Some(wanted);
+}
+
+/// Whether the theme's fonts and art can be drawn: `Ok(true)` loaded (or none asked for), `Ok(false)` still
 /// loading, `Err` a font failed, naming it.
-pub(crate) fn theme_fonts_status(world: &World) -> Result<bool, String> {
-    let Some(fonts) = world.get_resource::<UiThemeFonts>() else {
+pub(crate) fn theme_assets_status(world: &World) -> Result<bool, String> {
+    let Some(fonts) = world.get_resource::<UiThemeAssets>() else {
         return Ok(true);
     };
     let Some(asset_server) = world.get_resource::<AssetServer>() else {
@@ -143,17 +209,28 @@ pub(crate) fn theme_fonts_status(world: &World) -> Result<bool, String> {
         return Ok(true);
     }
     let theme = world.resource::<UiTheme>();
-    if fonts.loaded_for != Some((theme.title_font, theme.body_font)) {
-        // `load_theme_fonts` has not run for this theme yet.
-        return Ok(theme.font_paths().is_empty());
+    if fonts.loaded_for != Some((theme.title_font, theme.body_font))
+        || fonts.art_for.as_ref() != Some(&theme.art.image_paths())
+    {
+        // `load_theme_fonts` or `load_theme_art` has not run for this theme yet.
+        return Ok(theme.font_paths().is_empty() && theme.art.image_paths().is_empty());
     }
     let mut all_loaded = true;
-    for (path, handle) in fonts.title.iter().chain(fonts.body.iter()) {
-        match asset_server.load_state(handle) {
+    let font_handles = fonts.title.iter().chain(fonts.body.iter());
+    let handles = font_handles
+        .map(|(path, handle)| ("font", *path, handle.id().untyped()))
+        .chain(
+            fonts
+                .art
+                .iter()
+                .map(|(path, handle)| ("art image", *path, handle.id().untyped())),
+        );
+    for (kind, path, id) in handles {
+        match asset_server.load_state(id) {
             bevy::asset::LoadState::Loaded => {}
             bevy::asset::LoadState::Failed(error) => {
                 return Err(format!(
-                    "the UI theme's font `{path}` failed to load ({error}); put the file in the \
+                    "the UI theme's {kind} `{path}` failed to load ({error}); put the file in the \
                      game's assets folder or fix UiTheme"
                 ));
             }
@@ -163,12 +240,12 @@ pub(crate) fn theme_fonts_status(world: &World) -> Result<bool, String> {
     Ok(all_loaded)
 }
 
-/// `assert.ui_fonts_loaded`: the theme's fonts are loaded.
+/// `assert.ui_fonts_loaded`: the theme's fonts and art are loaded.
 fn assert_fonts_loaded_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     args.expect_count(0)?;
-    match theme_fonts_status(world) {
+    match theme_assets_status(world) {
         Ok(true) => Ok(CommandOutcome::Continue),
-        Ok(false) => Err(args.failure("the UI theme's fonts are still loading")),
+        Ok(false) => Err(args.failure("the UI theme's fonts or art are still loading")),
         Err(message) => Err(args.failure(message)),
     }
 }
@@ -177,7 +254,7 @@ fn assert_fonts_loaded_command(world: &mut World, args: &CommandArgs) -> Command
 /// `TextFont::from_font_size(size)`, the font the engine always used.
 pub(crate) fn theme_font(
     theme: &UiTheme,
-    fonts: &UiThemeFonts,
+    fonts: &UiThemeAssets,
     role: FontRole,
     size: f32,
 ) -> TextFont {
@@ -212,10 +289,18 @@ pub(crate) fn with_border(mut node: Node, width: f32, radius: f32) -> Node {
     node
 }
 
-/// Adds the frame's fill (flat or gradient), border color, outline and shadow to a node built
-/// with [`framed_node`]. A flat look adds only its `BackgroundColor`.
-pub(crate) fn insert_frame(entity: &mut EntityCommands, look: &UiFrameLook) {
+/// Adds the frame's fill (flat or gradient), border color, outline, shadow and art (`image`, from
+/// [`UiThemeAssets::art`]) to a node built with [`framed_node`]. A flat look without art adds
+/// only its `BackgroundColor`.
+pub(crate) fn insert_frame(
+    entity: &mut EntityCommands,
+    look: &UiFrameLook,
+    image: Option<ImageNode>,
+) {
     insert_fill(entity, look.fill, look.fill_bottom);
+    if let Some(image) = image {
+        entity.insert(image);
+    }
     if look.border_width > 0.0 {
         entity.insert(BorderColor::all(look.border));
     }

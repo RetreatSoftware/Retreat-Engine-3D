@@ -11,7 +11,7 @@ use retreat_engine_api::{
 };
 
 use crate::ui_theme::{
-    FontRole, ThemeLook, UiThemeFonts, ensure_ui_theme, insert_outline, insert_text_shadow,
+    FontRole, ThemeLook, UiThemeAssets, ensure_ui_theme, insert_outline, insert_text_shadow,
     theme_font, with_border,
 };
 
@@ -143,7 +143,7 @@ fn spawn_block(
     hud: &UiHud,
     block: &HudBlock,
     theme: &UiTheme,
-    fonts: &UiThemeFonts,
+    fonts: &UiThemeAssets,
 ) {
     let look = &theme.hud;
     let Some(&(first, _)) = block.lines.first() else {
@@ -163,6 +163,7 @@ fn spawn_block(
         root.with_children(|root| {
             let mut frame = root.spawn(crate::ui_hud_boxes::stack_frame(size, theme));
             insert_outline(&mut frame, look.box_outline, look.box_outline_width);
+            fonts.insert_art(&mut frame, theme.art.stack);
             frame.with_children(|frame| {
                 for &(id, rect) in &block.lines {
                     let Some(state) = hud.widget(id) else {
@@ -203,6 +204,7 @@ fn spawn_block(
         let mut background = root.spawn((node, Pickable::IGNORE));
         if let Some(color) = block.panel {
             background.insert(BackgroundColor(hud_panel_fill(color, look)));
+            fonts.insert_art(&mut background, theme.art.hud_panel);
             if look.panel_border_width > 0.0 {
                 background.insert(BorderColor::all(look.panel_border));
             }
@@ -258,6 +260,7 @@ fn spawn_block(
                             state,
                             size.min(rect.width),
                             theme,
+                            fonts,
                         );
                     }
                     HudKind::Crosshair { size } => {

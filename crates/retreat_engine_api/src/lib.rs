@@ -92,6 +92,7 @@ mod save_store;
 mod simulation_rng;
 mod sound_events;
 mod sound_playback;
+mod ui_art;
 mod ui_grid;
 mod ui_hud;
 mod ui_panel;
@@ -166,6 +167,7 @@ pub use sound_events::{
     SoundMix, SoundPosition, spatial_mix,
 };
 pub use sound_playback::{MAX_SOUND_VOLUME, SoundKind, SoundPlayback};
+pub use ui_art::{UiArt, UiFrameArt};
 pub use ui_grid::{
     GRID_CELL, GRID_FOOTER_HEIGHT, GRID_FOOTER_TEXT_SIZE, GRID_PADDING, GRID_SCROLLBAR_WIDTH,
     GRID_TITLE_HEIGHT, GRID_TITLE_TEXT_SIZE, GRID_WINDOW_GAP, GridLayout, GridWindowRect,

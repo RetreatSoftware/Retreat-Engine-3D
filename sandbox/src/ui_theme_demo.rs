@@ -1,14 +1,16 @@
 //! A demo of UI themes (2026-12-09): `sandbox.ui_theme demo` inserts a theme that uses every part of
 //! [`UiTheme`] (two fonts, gradient and bordered frames with shadows and header bands, bordered
 //! buttons and fields, bordered items and a tooltip framed in the item's color, tinted HUD panels,
-//! framed bars with a shine, a framed map); `sandbox.ui_theme default` puts the engine's default back.
-//! Checked by `scripts/verify/ui_theme.cmds`. The fonts are copies of Dungeon-Crawler's
-//! (`sandbox/assets/fonts/`, OFL, credited in `sandbox/assets/CREDITS.md`).
+//! framed bars with a shine, a framed map); `sandbox.ui_theme art` the same with frame art on every
+//! part ([`UiArt`]); `sandbox.ui_theme default` puts the engine's default back. Checked by
+//! `scripts/verify/ui_theme.cmds`. The fonts and the art are copies of Dungeon-Crawler's
+//! (`sandbox/assets/fonts/`, OFL; `sandbox/assets/ui/`, CC0; both credited in
+//! `sandbox/assets/CREDITS.md`).
 
 use bevy::prelude::*;
 use retreat_engine_api::{
-    AppCommandExt, CommandArgs, CommandOutcome, CommandResult, UiButtonLook, UiFieldLook,
-    UiFrameLook, UiGridLook, UiHudLook, UiLoadingLook, UiTheme,
+    AppCommandExt, CommandArgs, CommandOutcome, CommandResult, UiArt, UiButtonLook, UiFieldLook,
+    UiFrameArt, UiFrameLook, UiGridLook, UiHudLook, UiLoadingLook, UiTheme,
 };
 
 pub struct UiThemeDemoPlugin;
@@ -17,21 +19,24 @@ impl Plugin for UiThemeDemoPlugin {
     fn build(&self, app: &mut App) {
         app.register_command(
             "sandbox.ui_theme",
-            "sandbox.ui_theme <demo|default>",
+            "sandbox.ui_theme <demo|art|default>",
             ui_theme_command,
         );
     }
 }
 
-/// `sandbox.ui_theme <demo|default>`: replaces the UI theme.
+/// `sandbox.ui_theme <demo|art|default>`: replaces the UI theme.
 fn ui_theme_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     args.expect_count(1)?;
     let name: String = args.parse(0, "theme")?;
     let theme = match name.as_str() {
         "demo" => demo_theme(),
+        "art" => art_theme(),
         "default" => UiTheme::default(),
         other => {
-            return Err(args.failure(format!("unknown theme `{other}`: use `demo` or `default`")));
+            return Err(args.failure(format!(
+                "unknown theme `{other}`: use `demo`, `art` or `default`"
+            )));
         }
     };
     world.insert_resource(theme);
@@ -138,7 +143,33 @@ pub fn demo_theme() -> UiTheme {
             text: hex(0xE8C877),
             text_size: 30.0,
         },
+        art: UiArt::default(),
     }
+}
+
+/// The demo theme with frame art on every part (the images and slices of Dungeon-Crawler's
+/// `assets/ui/ui_art.json`). Button corners match the art's round silhouette (3 px).
+pub fn art_theme() -> UiTheme {
+    let art = |name: &'static str, slice: f32| Some(UiFrameArt::new(name, slice));
+    let mut theme = demo_theme();
+    theme.button.radius = 3.0;
+    theme.art = UiArt {
+        menu: art("ui/window.png", 12.0),
+        header: art("ui/header.png", 12.0),
+        window: art("ui/window.png", 12.0),
+        tooltip: art("ui/tooltip.png", 10.0),
+        button: art("ui/button.png", 8.0),
+        button_hovered: art("ui/button_hovered.png", 8.0),
+        button_pressed: art("ui/button_pressed.png", 8.0),
+        cell: art("ui/cell.png", 5.0),
+        slot: art("ui/slot.png", 8.0),
+        hud_panel: art("ui/hud_panel.png", 8.0),
+        stack: art("ui/stack.png", 6.0),
+        bar_fill: art("ui/bar_fill.png", 0.0),
+        badge: art("ui/badge.png", 9.0),
+        map: art("ui/map.png", 22.0),
+    };
+    theme
 }
 
 #[cfg(test)]
@@ -146,12 +177,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_demo_theme_is_valid_and_its_fonts_are_in_the_assets() {
-        let theme = demo_theme();
-        assert!(theme.problems().is_empty(), "{:?}", theme.problems());
-        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        for path in theme.font_paths() {
-            assert!(assets.join(path).is_file(), "missing font {path}");
+    fn the_demo_themes_are_valid_and_their_files_are_in_the_assets() {
+        for theme in [demo_theme(), art_theme()] {
+            assert!(theme.problems().is_empty(), "{:?}", theme.problems());
+            let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+            for path in theme
+                .font_paths()
+                .into_iter()
+                .chain(theme.art.image_paths())
+            {
+                assert!(assets.join(path).is_file(), "missing file {path}");
+            }
         }
+        assert_eq!(art_theme().art.image_paths().len(), 13);
     }
 }

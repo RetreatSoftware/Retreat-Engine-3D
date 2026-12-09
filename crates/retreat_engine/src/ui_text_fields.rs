@@ -32,7 +32,7 @@
 //! `ui.submit_field <panel> <field>`, `assert.ui_field <panel> <field> [text...]`,
 //! `assert.ui_focused <panel> <field>`, `assert.ui_not_focused`.
 
-use crate::ui_theme::{FontRole, UiThemeFonts, theme_font, with_border};
+use crate::ui_theme::{FontRole, UiThemeAssets, theme_font, with_border};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{FocusCause, FocusedInput, InputFocus};
@@ -140,7 +140,7 @@ pub(crate) fn spawn_text_field(
     rect: PanelRect,
     text: &str,
     theme: &UiTheme,
-    fonts: &UiThemeFonts,
+    fonts: &UiThemeAssets,
 ) -> Entity {
     let look = &theme.field;
     let mut editable = EditableText::new(fit_text_field(&field, text));

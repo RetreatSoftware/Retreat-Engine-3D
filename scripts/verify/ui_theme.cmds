@@ -17,6 +17,12 @@
 #                         wood diamond with a gold edge and a gold "7", beside it one bronze frame
 #                         holding a thick red bar "75 / 100", a thinner blue and a thin violet bar.
 #   ui_theme_default.png: the same bars, stack and map in the engine's default look (no frames).
+#   ui_theme_art_*.png:   menu, grids, tooltip and HUD again with frame art (`sandbox.ui_theme art`):
+#                         bronze rims with riveted corner plates on the menu and windows, a plaque
+#                         behind "Paused", wooden plank buttons, recessed cells and slots with gold
+#                         corner marks, the tooltip with gold studs inside its blue border, the bars
+#                         shaded light to dark in their own colors inside a riveted frame, a gold
+#                         rimmed badge and a heavy rim over the map.
 
 sandbox.ui_theme demo
 wait_until 600 assert.ui_fonts_loaded
@@ -71,4 +77,31 @@ snapshot ui_theme_hud
 sandbox.ui_theme default
 wait 3
 snapshot ui_theme_default
+
+sandbox.ui_theme art
+wait_until 600 assert.ui_fonts_loaded
+wait 3
+snapshot ui_theme_art_hud
+ui.hide_widget demo_bar_a
+ui.hide_widget demo_bar_b
+ui.hide_widget demo_map
+ui.hide_widget demo_stack_0_level
+ui.hide_widget demo_stack_1_xp
+ui.hide_widget demo_stack_2_mana
+ui.hide_widget demo_stack_3_health
+input.tap Escape
+ui.show_panel greeting
+wait 3
+snapshot ui_theme_art_menu
+input.tap Escape
+ui.hide_panel greeting
+wait 2
+sandbox.grids_show
+wait_until 60 assert.ui_grid_shown demo_bag
+wait_until 600 assert.ui_images_loaded
+wait 2
+snapshot ui_theme_art_grids
+ui.hover_item demo_bag shield
+wait 2
+snapshot ui_theme_art_tooltip
 quit

@@ -66,7 +66,7 @@ fn snapshot_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     };
     // A picture never shows text before the UI theme's fonts are there (it would show Bevy's
     // fallback font or no text at all): the capture waits for them, the script with it.
-    match crate::ui_theme::theme_fonts_status(world) {
+    match crate::ui_theme::theme_assets_status(world) {
         Err(message) => return Err(args.failure(message)),
         Ok(false) => {
             world.resource_mut::<PendingCommandWork>().start();
@@ -102,7 +102,7 @@ fn take_snapshots_once_fonts_load(world: &mut World) {
     if world.resource::<SnapshotsWaitingForFonts>().0.is_empty() {
         return;
     }
-    let status = crate::ui_theme::theme_fonts_status(world);
+    let status = crate::ui_theme::theme_assets_status(world);
     let waiting = match status {
         Ok(false) => return,
         _ => std::mem::take(&mut world.resource_mut::<SnapshotsWaitingForFonts>().0),
