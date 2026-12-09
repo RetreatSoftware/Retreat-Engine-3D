@@ -92,6 +92,18 @@ export function mergeSubmissions(workPath, entries) {
   return { merged, conflicts };
 }
 
+/**
+ * Throws unless every submission's commit is in the work clone's current commit. The runner calls it
+ * after every merge it relies on: a check that ran on a tree without the submitted commits proves nothing
+ * (found 2026-12-09: a batch "passed" on plain origin/main because its second merge silently did not happen).
+ */
+export function assertSubmissionsContained(workPath, entries) {
+  for (const entry of entries) {
+    const { ok } = git(["merge-base", "--is-ancestor", entry.commit, "HEAD"], workPath, { allowFail: true });
+    if (!ok) throw new Error(`commit ${entry.commit} of ${entry.label} is not in the tested tree in ${workPath}: the merge did not take effect`);
+  }
+}
+
 /** The commit the work clone is on. */
 export function headCommit(workPath) {
   return git(["rev-parse", "HEAD"], workPath).output;

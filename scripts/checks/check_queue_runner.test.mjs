@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { enqueue, listPending, readResult } from "./check_queue.mjs";
+import { assertSubmissionsContained } from "./queue_git.mjs";
 import { processQueue, processQueueSafely } from "./queue_runner.mjs";
 import { submitHead } from "./queue_submit.mjs";
 
@@ -134,6 +135,24 @@ test("an error in the queue itself waits and retries, then fails naming the queu
     assert.equal(failed.status, "fail");
     assert.match(failed.note, /queue infrastructure error, not a problem of your commit/);
     assert.equal(listPending(world.folder).length, 0);
+  } finally {
+    rmSync(world.root, { recursive: true, force: true });
+  }
+});
+
+test("a tree that lacks a submitted commit is refused before it can pass", () => {
+  const world = makeWorld(["a"]);
+  try {
+    const path = world.sessions.a;
+    const base = git(path, "rev-parse", "HEAD");
+    writeFileSync(join(path, "a.txt"), "a\n");
+    git(path, "add", "-A");
+    git(path, "commit", "--quiet", "-m", "a");
+    const commit = git(path, "rev-parse", "HEAD");
+    git(path, "checkout", "--quiet", "--detach", base); // the tested tree: without the commit
+    assert.throws(() => assertSubmissionsContained(path, [{ commit, label: "a" }]), /is not in the tested tree/);
+    git(path, "checkout", "--quiet", "--detach", commit);
+    assert.doesNotThrow(() => assertSubmissionsContained(path, [{ commit, label: "a" }]));
   } finally {
     rmSync(world.root, { recursive: true, force: true });
   }

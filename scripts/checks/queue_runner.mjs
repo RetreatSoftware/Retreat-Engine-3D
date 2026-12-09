@@ -27,6 +27,7 @@ import {
   dropSubmissionRef,
   ensureWorkClone,
   fetchSubmission,
+  assertSubmissionsContained,
   headCommit,
   mergeSubmissions,
   pushToMain,
@@ -91,7 +92,11 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   const failLogs = new Map(); // prefix length -> log of the failing run
   const checkPrefix = (count) => {
     resetToMain(workPath, mainBranch);
-    mergeSubmissions(workPath, merged.slice(0, count));
+    const prefix = merged.slice(0, count);
+    const again = mergeSubmissions(workPath, prefix);
+    // The same merges succeeded a moment ago; if they do not now, or leave a commit out, the clone is damaged.
+    if (again.conflicts.length > 0) throw new Error(`merging the prefix of ${count} submission(s) again hit a conflict in ${workPath}, though it merged before`);
+    assertSubmissionsContained(workPath, prefix);
     const run = runCheck(workPath, checkCommand, logName(`p${count}`));
     if (!run.passed) failLogs.set(count, run.log);
     log(`queue: prefix of ${count}/${merged.length}: ${run.passed ? "pass" : "FAIL"} (${run.log})`);
@@ -110,6 +115,7 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
     if (passing.length > 0) {
       resetToMain(workPath, mainBranch);
       mergeSubmissions(workPath, passing); // already verified as a prefix by the bisection
+      assertSubmissionsContained(workPath, passing);
     }
   }
   if (passing.length === 0) return true;
