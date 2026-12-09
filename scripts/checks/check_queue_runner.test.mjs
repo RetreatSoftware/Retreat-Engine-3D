@@ -1,0 +1,119 @@
+// End to end: real git repositories in a temp folder (a bare "origin" and one clone per session), the real
+// submit and runner code, and a tiny check command that fails when a file `bad.txt` exists.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { listPending, readResult } from "./check_queue.mjs";
+import { processQueue } from "./queue_runner.mjs";
+import { submitHead } from "./queue_submit.mjs";
+
+const git = (cwd, ...args) => {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout.trim();
+};
+
+const CHECK = "node check.mjs";
+const quiet = () => {};
+
+/** An origin with a check script, and `names.length` session clones of it. */
+function makeWorld(names) {
+  const root = mkdtempSync(join(tmpdir(), "retreat-queue-e2e-"));
+  const origin = join(root, "origin.git");
+  git(root, "init", "--quiet", "--bare", "-b", "main", origin);
+  const seed = join(root, "seed");
+  git(root, "clone", "--quiet", origin, seed);
+  writeFileSync(join(seed, "check.mjs"), 'import { existsSync } from "node:fs";\nprocess.exit(existsSync("bad.txt") ? 1 : 0);\n');
+  writeFileSync(join(seed, "shared.txt"), "line\n");
+  for (const [key, value] of [["user.name", "t"], ["user.email", "t@t"]]) git(seed, "config", key, value);
+  git(seed, "add", "-A");
+  git(seed, "commit", "--quiet", "-m", "seed");
+  git(seed, "push", "--quiet", "origin", "HEAD:main");
+  const sessions = Object.fromEntries(
+    names.map((name) => {
+      const path = join(root, name);
+      git(root, "clone", "--quiet", origin, path);
+      for (const [key, value] of [["user.name", name], ["user.email", `${name}@t`]]) git(path, "config", key, value);
+      return [name, path];
+    }),
+  );
+  return { root, origin, folder: join(root, "queue"), sessions };
+}
+
+/** A session commits `file` with `text` and submits. Returns the submission id. */
+function commitAndSubmit(world, name, file, text) {
+  const path = world.sessions[name];
+  writeFileSync(join(path, file), text);
+  git(path, "add", "-A");
+  git(path, "commit", "--quiet", "-m", `${name} adds ${file}`);
+  return submitHead(path, world.folder).id;
+}
+
+const originFiles = (world) => git(world.origin, "ls-tree", "-r", "--name-only", "main").split("\n");
+
+test("two good submissions are tested once together and both reach origin/main", async () => {
+  const world = makeWorld(["a", "b"]);
+  try {
+    const a = commitAndSubmit(world, "a", "a.txt", "a\n");
+    const b = commitAndSubmit(world, "b", "b.txt", "b\n");
+    assert.equal(await processQueue({ folder: world.folder, checkCommand: CHECK, log: quiet }), true);
+    for (const id of [a, b]) assert.equal(readResult(id, world.folder).status, "pass");
+    assert.deepEqual(originFiles(world).filter((file) => file.endsWith("a.txt") || file.endsWith("b.txt")).sort(), ["a.txt", "b.txt"]);
+    assert.equal(listPending(world.folder).length, 0);
+    assert.equal(await processQueue({ folder: world.folder, checkCommand: CHECK, log: quiet }), false, "an empty queue does nothing");
+  } finally {
+    rmSync(world.root, { recursive: true, force: true });
+  }
+});
+
+test("a submission that breaks the check fails alone; the others before it pass and the ones after it run next", async () => {
+  const world = makeWorld(["a", "b", "c"]);
+  try {
+    const a = commitAndSubmit(world, "a", "a.txt", "a\n");
+    const b = commitAndSubmit(world, "b", "bad.txt", "breaks the check\n");
+    const c = commitAndSubmit(world, "c", "c.txt", "c\n");
+    await processQueue({ folder: world.folder, checkCommand: CHECK, log: quiet });
+    assert.equal(readResult(a, world.folder).status, "pass");
+    const failed = readResult(b, world.folder);
+    assert.equal(failed.status, "fail");
+    assert.ok(existsSync(failed.log), "the failing run's log is named");
+    assert.equal(readResult(c, world.folder).status, "waiting", "the one after the culprit waits for the next batch");
+    assert.ok(!originFiles(world).includes("bad.txt"), "the culprit never reaches origin/main");
+    await processQueue({ folder: world.folder, checkCommand: CHECK, log: quiet });
+    assert.equal(readResult(c, world.folder).status, "pass");
+    assert.ok(originFiles(world).includes("a.txt") && originFiles(world).includes("c.txt"));
+  } finally {
+    rmSync(world.root, { recursive: true, force: true });
+  }
+});
+
+test("two submissions that edit the same line: the second fails with a rebase instruction, the first passes", async () => {
+  const world = makeWorld(["a", "b"]);
+  try {
+    const a = commitAndSubmit(world, "a", "shared.txt", "from a\n");
+    const b = commitAndSubmit(world, "b", "shared.txt", "from b\n");
+    await processQueue({ folder: world.folder, checkCommand: CHECK, log: quiet });
+    assert.equal(readResult(a, world.folder).status, "pass");
+    const failed = readResult(b, world.folder);
+    assert.equal(failed.status, "fail");
+    assert.match(failed.note, /rebase on origin\/main/);
+    assert.equal(git(world.origin, "show", "main:shared.txt"), "from a");
+  } finally {
+    rmSync(world.root, { recursive: true, force: true });
+  }
+});
+
+test("submitting with uncommitted changes to tracked files is refused, naming what to do", () => {
+  const world = makeWorld(["a"]);
+  try {
+    writeFileSync(join(world.sessions.a, "shared.txt"), "edited, not committed\n");
+    assert.throws(() => submitHead(world.sessions.a, world.folder), /uncommitted changes to tracked files; commit them first/);
+    assert.equal(readFileSync(join(world.sessions.a, "shared.txt"), "utf8"), "edited, not committed\n");
+  } finally {
+    rmSync(world.root, { recursive: true, force: true });
+  }
+});

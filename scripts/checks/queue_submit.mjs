@@ -1,0 +1,84 @@
+// Submits the current commit of the repository you are in to the check queue (decided 2026-12-09).
+// Overview: engine `CLAUDE.md`, "Check queue".
+//
+//   node scripts/checks/queue_submit.mjs [--wait] [--timeout-minutes <n>] [--no-runner]
+//
+// Commit first: only the committed HEAD is submitted (uncommitted changes are refused, so what is tested
+// is what you meant). Starts the queue runner when none runs. With `--wait` it prints the status until the
+// result is final and exits 0 on pass, 1 on fail (the runner's log path is printed). Without `--wait` it
+// prints the submission id and returns at once; read the result later with
+// `node scripts/checks/queue_status.mjs <id>`. After a pass your commit is in `origin/main`: run
+// `git pull --ff-only` (never push `main` yourself; the runner does).
+
+import { spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { enqueue, ensureQueueFolders, isFinal, liveRunnerPid, newSubmissionId, queueFolder, readResult } from "./check_queue.mjs";
+import { git, submissionRef } from "./queue_git.mjs";
+
+const POLL_MS = 5000;
+const DEFAULT_TIMEOUT_MINUTES = 240;
+const RUNNER_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "queue_runner.mjs");
+
+/** Starts the queue runner in the background when no live runner exists. */
+export function ensureRunner(folder = queueFolder()) {
+  if (liveRunnerPid(folder) !== null) return;
+  ensureQueueFolders(folder);
+  const fd = openSync(join(folder, "logs", "runner.log"), "a");
+  const child = spawn(process.execPath, [RUNNER_SCRIPT], { detached: true, stdio: ["ignore", fd, fd], windowsHide: true });
+  child.unref();
+  closeSync(fd);
+  console.log(`queue: started the runner (process ${child.pid}; its log is ${join(folder, "logs", "runner.log")})`);
+}
+
+/** Submits HEAD of the repository in `cwd`. Returns the stored entry. Throws with what to do on a mistake. */
+export function submitHead(cwd, folder = queueFolder()) {
+  const repoPath = git(["rev-parse", "--show-toplevel"], cwd).output;
+  const dirty = git(["status", "--porcelain", "--untracked-files=no"], repoPath).output;
+  if (dirty) throw new Error(`queue_submit: ${repoPath} has uncommitted changes to tracked files; commit them first (only the committed HEAD is tested):\n${dirty}`);
+  const originUrl = git(["remote", "get-url", "origin"], repoPath).output;
+  const commit = git(["rev-parse", "HEAD"], repoPath).output;
+  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"], repoPath).output;
+  const id = newSubmissionId();
+  git(["update-ref", submissionRef(id), commit], repoPath); // keeps the commit fetchable by the runner
+  return enqueue({ id, repoPath, originUrl, commit, label: `${branch}@${commit.slice(0, 8)} (${repoPath})` }, folder);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Prints the status until the result is final or the time is up. Returns the exit code. */
+export async function waitForResult(id, { folder = queueFolder(), timeoutMinutes = DEFAULT_TIMEOUT_MINUTES, restartRunner = true } = {}) {
+  const deadline = Date.now() + timeoutMinutes * 60_000;
+  let shown = "";
+  while (Date.now() < deadline) {
+    const result = readResult(id, folder);
+    const line = result ? `${result.status}: ${result.note}` : "no result yet";
+    if (line !== shown) console.log(`queue: ${id} ${line}`);
+    shown = line;
+    if (isFinal(result)) {
+      if (result.log) console.log(`queue: full check log: ${result.log}`);
+      if (result.status === "pass") console.log("queue: your commit is in origin/main. Run `git pull --ff-only` to bring it here.");
+      return result.status === "pass" ? 0 : 1;
+    }
+    if (restartRunner) ensureRunner(folder); // a runner that died leaves the submission pending: start another
+    await sleep(POLL_MS);
+  }
+  console.log(`queue: ${id} still not final after ${timeoutMinutes} min; read it later with: node scripts/checks/queue_status.mjs ${id}`);
+  return 2;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const args = process.argv.slice(2);
+  const timeout = args.includes("--timeout-minutes") ? Number(args[args.indexOf("--timeout-minutes") + 1]) : DEFAULT_TIMEOUT_MINUTES;
+  try {
+    const entry = submitHead(process.cwd());
+    console.log(`queue: submitted ${entry.id}: ${entry.label}`);
+    if (!args.includes("--no-runner")) ensureRunner();
+    process.exit(args.includes("--wait") ? await waitForResult(entry.id, { timeoutMinutes: timeout, restartRunner: !args.includes("--no-runner") }) : 0);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}

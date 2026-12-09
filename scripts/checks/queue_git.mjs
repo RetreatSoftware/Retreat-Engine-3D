@@ -1,0 +1,86 @@
+// The git steps of the check queue runner, each one small and named for what it does.
+// The runner keeps its own clone of each repository (`work/<repo>/`): never a session's folder, so a
+// session's uncommitted files can neither break nor be broken by a batch, and the clone's `target/`
+// stays warm between batches.
+
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+/** The ref a submitter creates in its own repository to keep its commit fetchable (`queue_submit.mjs`). */
+export function submissionRef(id) {
+  return `refs/retreat-queue/${id}`;
+}
+
+/** Runs git in `cwd`. Throws with the command and git's message unless `allowFail`. */
+export function git(args, cwd, { allowFail = false } = {}) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const ok = result.status === 0;
+  const output = (result.stdout ?? "").trim();
+  const error = (result.stderr ?? "").trim();
+  if (!ok && !allowFail) throw new Error(`git ${args.join(" ")} (in ${cwd}) failed: ${error || output}`);
+  return { ok, output, error };
+}
+
+/** A folder name for a repository's origin URL (letters, digits and `_`, the tail of the URL). */
+export function workFolderName(originUrl) {
+  return originUrl.replace(/[^A-Za-z0-9]+/g, "_").slice(-80);
+}
+
+/** Clones `originUrl` into `workPath` once and sets the identity of the merge commits. */
+export function ensureWorkClone(originUrl, workPath) {
+  if (existsSync(join(workPath, ".git"))) return;
+  git(["clone", "--quiet", originUrl, workPath], process.cwd());
+  git(["config", "user.name", "Retreat check queue"], workPath);
+  git(["config", "user.email", "check-queue@retreat.local"], workPath);
+}
+
+/** Makes the work clone exactly `origin/<mainBranch>` (ignored files, such as `target/`, stay). */
+export function resetToMain(workPath, mainBranch) {
+  git(["fetch", "--quiet", "origin"], workPath);
+  git(["checkout", "--quiet", "--force", "--detach", `origin/${mainBranch}`], workPath);
+  git(["reset", "--quiet", "--hard", `origin/${mainBranch}`], workPath);
+  git(["clean", "--quiet", "-fd"], workPath);
+}
+
+/** Fetches a submission's commit from the submitter's repository. Returns `{ ok, error }`. */
+export function fetchSubmission(workPath, entry) {
+  const ref = submissionRef(entry.id);
+  const { ok, error } = git(["fetch", "--quiet", entry.repoPath, `+${ref}:${ref}`], workPath, { allowFail: true });
+  return { ok, error };
+}
+
+/**
+ * Merges the submissions onto the current commit, in order. A submission that does not merge cleanly
+ * is left out (the merge is aborted) and reported in `conflicts`; the others are in `merged`.
+ */
+export function mergeSubmissions(workPath, entries) {
+  const merged = [];
+  const conflicts = [];
+  for (const entry of entries) {
+    const { ok } = git(["merge", "--quiet", "--no-edit", submissionRef(entry.id)], workPath, { allowFail: true });
+    if (ok) {
+      merged.push(entry);
+    } else {
+      git(["merge", "--abort"], workPath, { allowFail: true });
+      conflicts.push(entry);
+    }
+  }
+  return { merged, conflicts };
+}
+
+/** The commit the work clone is on. */
+export function headCommit(workPath) {
+  return git(["rev-parse", "HEAD"], workPath).output;
+}
+
+/** Pushes the work clone's commit to `origin/<mainBranch>` (never forced). Returns `{ ok, error }`. */
+export function pushToMain(workPath, mainBranch) {
+  const { ok, error } = git(["push", "--quiet", "origin", `HEAD:${mainBranch}`], workPath, { allowFail: true });
+  return { ok, error };
+}
+
+/** Deletes a submission's ref in the submitter's repository (it is no longer needed). */
+export function dropSubmissionRef(entry) {
+  git(["update-ref", "-d", submissionRef(entry.id)], entry.repoPath, { allowFail: true });
+}

@@ -1,0 +1,167 @@
+// The check queue runner (decided 2026-12-09, the user's request: one full check for every session).
+// Overview: engine `CLAUDE.md`, "Check queue".
+//
+//   node scripts/checks/queue_runner.mjs [--once] [--idle-minutes <n>] [--check-command "<command>"]
+//
+// `queue_submit.mjs` starts it when none runs, so nobody starts it by hand. One runner at a time on the
+// PC. A cycle takes every pending submission of one repository and:
+//   1. merges them onto `origin/main` in its own clone, in submission order (a submission that does not
+//      merge cleanly fails alone: "rebase on origin/main and submit again");
+//   2. runs the full check once on the result (`node scripts/verify/all.mjs`);
+//   3. pass: pushes to `origin/main`; every submission in the batch gets "pass";
+//      fail: bisects the batch (`bisect_prefix.mjs`) to the one submission that broke it, fails only
+//      that one (with its log), pushes the verified submissions before it, and leaves the ones after it
+//      pending for the next cycle;
+//   4. a push refused because `main` moved leaves the batch pending (up to `MAX_PUSH_ATTEMPTS` times).
+// The runner exits when the queue has been empty for `--idle-minutes` (default 15), or after one cycle
+// with `--once`.
+
+import { spawnSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { firstFailingPrefix } from "./bisect_prefix.mjs";
+import { ensureQueueFolders, listPending, queueFolder, releaseRunner, removePending, takeRunner, writeResult } from "./check_queue.mjs";
+import {
+  dropSubmissionRef,
+  ensureWorkClone,
+  fetchSubmission,
+  headCommit,
+  mergeSubmissions,
+  pushToMain,
+  resetToMain,
+  workFolderName,
+} from "./queue_git.mjs";
+
+const DEFAULT_CHECK_COMMAND = "node scripts/verify/all.mjs";
+const DEFAULT_IDLE_MINUTES = 15;
+const POLL_MS = 5000;
+const MAX_PUSH_ATTEMPTS = 3;
+const CHECK_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+
+/** Marks a submission as finished (`pass` or `fail`), removes it from the queue and frees its ref. */
+function finish(entry, status, note, folder, extra = {}) {
+  writeResult({ id: entry.id, status, note, label: entry.label, ...extra }, folder);
+  removePending(entry.id, folder);
+  dropSubmissionRef(entry);
+}
+
+/** Runs the full check in the work clone; its whole output goes to `logPath`. */
+function runCheck(workPath, checkCommand, logPath) {
+  const fd = openSync(logPath, "w");
+  try {
+    const result = spawnSync(checkCommand, { cwd: workPath, shell: true, stdio: ["ignore", fd, fd], timeout: CHECK_TIMEOUT_MS });
+    return { passed: result.status === 0, log: logPath };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Processes one cycle: one repository's pending submissions. Returns `true` when it did work and
+ * `false` when the queue was empty. `attempts` counts refused pushes per submission id.
+ */
+export async function processQueue({ folder = queueFolder(), checkCommand = DEFAULT_CHECK_COMMAND, mainBranch = "main", log = console.log, attempts = new Map() } = {}) {
+  ensureQueueFolders(folder);
+  const pending = listPending(folder);
+  if (pending.length === 0) return false;
+  const batch = pending.filter((entry) => entry.originUrl === pending[0].originUrl);
+  const workPath = join(folder, "work", workFolderName(pending[0].originUrl));
+  const logName = (suffix) => join(folder, "logs", `${batch[0].id}-${suffix}.log`);
+  const setAll = (entries, status, note) => entries.forEach((entry) => writeResult({ id: entry.id, status, note, label: entry.label }, folder));
+
+  log(`queue: batch of ${batch.length} for ${pending[0].originUrl}: ${batch.map((entry) => entry.label).join(", ")}`);
+  setAll(batch, "running", "in the current batch");
+  ensureWorkClone(pending[0].originUrl, workPath);
+
+  const fetched = [];
+  for (const entry of batch) {
+    const { ok, error } = fetchSubmission(workPath, entry);
+    if (ok) fetched.push(entry);
+    else finish(entry, "fail", `could not fetch commit ${entry.commit} from ${entry.repoPath}: ${error}`, folder);
+  }
+  resetToMain(workPath, mainBranch);
+  const { merged, conflicts } = mergeSubmissions(workPath, fetched);
+  for (const entry of conflicts) {
+    finish(entry, "fail", `does not merge with origin/${mainBranch} and the submissions before it: rebase on origin/${mainBranch}, fix the conflicts, and submit again`, folder);
+  }
+  if (merged.length === 0) return true;
+
+  const failLogs = new Map(); // prefix length -> log of the failing run
+  const checkPrefix = (count) => {
+    resetToMain(workPath, mainBranch);
+    mergeSubmissions(workPath, merged.slice(0, count));
+    const run = runCheck(workPath, checkCommand, logName(`p${count}`));
+    if (!run.passed) failLogs.set(count, run.log);
+    log(`queue: prefix of ${count}/${merged.length}: ${run.passed ? "pass" : "FAIL"} (${run.log})`);
+    return run;
+  };
+
+  const whole = checkPrefix(merged.length);
+  let passing = merged;
+  if (!whole.passed) {
+    const culpritNumber = await firstFailingPrefix(merged.length, (count) => !checkPrefix(count).passed);
+    const culprit = merged[culpritNumber - 1];
+    finish(culprit, "fail", `the full check fails with this submission (log below); fix it and submit again`, folder, { log: failLogs.get(culpritNumber) });
+    passing = merged.slice(0, culpritNumber - 1);
+    const later = merged.slice(culpritNumber);
+    setAll(later, "waiting", "waiting for the next batch (the batch before it was split)");
+    if (passing.length > 0) {
+      resetToMain(workPath, mainBranch);
+      mergeSubmissions(workPath, passing); // already verified as a prefix by the bisection
+    }
+  }
+  if (passing.length === 0) return true;
+
+  const pushed = pushToMain(workPath, mainBranch);
+  if (!pushed.ok) {
+    for (const entry of passing) attempts.set(entry.id, (attempts.get(entry.id) ?? 0) + 1);
+    const exhausted = passing.filter((entry) => attempts.get(entry.id) >= MAX_PUSH_ATTEMPTS);
+    for (const entry of exhausted) finish(entry, "fail", `push to origin/${mainBranch} refused ${MAX_PUSH_ATTEMPTS} times: ${pushed.error}`, folder);
+    setAll(passing.filter((entry) => !exhausted.includes(entry)), "waiting", `origin/${mainBranch} moved; waiting for the next batch`);
+    return true;
+  }
+  const commit = headCommit(workPath);
+  for (const entry of passing) finish(entry, "pass", `tested together with ${passing.length - 1} other submission(s) and pushed to origin/${mainBranch}`, folder, { mergedCommit: commit, log: whole.log });
+  return true;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Runs cycles until the queue stays empty for `idleMinutes` (or once). */
+export async function runQueue({ folder = queueFolder(), once = false, idleMinutes = DEFAULT_IDLE_MINUTES, checkCommand = DEFAULT_CHECK_COMMAND, log = console.log } = {}) {
+  if (!takeRunner(folder)) {
+    log("queue: another runner is already running");
+    return 0;
+  }
+  process.once("exit", () => releaseRunner(folder));
+  const attempts = new Map();
+  let idleSince = Date.now();
+  try {
+    for (;;) {
+      const worked = await processQueue({ folder, checkCommand, log, attempts });
+      if (worked) {
+        idleSince = Date.now();
+        if (once) break;
+        continue;
+      }
+      if (once || Date.now() - idleSince > idleMinutes * 60_000) break;
+      await sleep(POLL_MS);
+    }
+  } finally {
+    releaseRunner(folder);
+  }
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const args = process.argv.slice(2);
+  const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  const code = await runQueue({
+    once: args.includes("--once"),
+    idleMinutes: value("--idle-minutes") ? Number(value("--idle-minutes")) : DEFAULT_IDLE_MINUTES,
+    checkCommand: value("--check-command") ?? DEFAULT_CHECK_COMMAND,
+  });
+  process.exit(code);
+}
