@@ -96,13 +96,17 @@ fn load_theme_fonts(
     theme: Res<UiTheme>,
     mut fonts: ResMut<UiThemeFonts>,
     asset_server: Option<Res<AssetServer>>,
+    font_store: Option<Res<Assets<Font>>>,
 ) {
     let wanted = (theme.title_font, theme.body_font);
     if fonts.loaded_for == Some(wanted) {
         return;
     }
     fonts.loaded_for = Some(wanted);
-    let Some(asset_server) = asset_server else {
+    // An app without assets or without text (a test app, a simulation-only process) draws no UI
+    // text, so it loads no font; asking for a handle there panics (found 2026-12-09:
+    // Dungeon-Crawler's network tests build apps without `Font`).
+    let (Some(asset_server), Some(_)) = (asset_server, font_store) else {
         return;
     };
     let load = |path: Option<&'static str>| {
@@ -134,6 +138,10 @@ pub(crate) fn theme_fonts_status(world: &World) -> Result<bool, String> {
     let Some(asset_server) = world.get_resource::<AssetServer>() else {
         return Ok(true);
     };
+    if !world.contains_resource::<Assets<Font>>() {
+        // No text is drawn in this app, so no font is needed (`load_theme_fonts`).
+        return Ok(true);
+    }
     let theme = world.resource::<UiTheme>();
     if fonts.loaded_for != Some((theme.title_font, theme.body_font)) {
         // `load_theme_fonts` has not run for this theme yet.
@@ -258,6 +266,11 @@ mod tests {
     /// Runs `script` with `theme` and the sandbox's assets (which hold the demo theme's fonts);
     /// returns the script's failure, if any.
     fn run_with_theme(theme: UiTheme, script: &str) -> Option<String> {
+        run_with_theme_in(theme, script, true)
+    }
+
+    /// As [`run_with_theme`]; `with_text` false builds an app without the `Font` asset type.
+    fn run_with_theme_in(theme: UiTheme, script: &str, with_text: bool) -> Option<String> {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -265,10 +278,11 @@ mod tests {
                 file_path: "../../sandbox/assets".to_string(),
                 ..default()
             },
-        ))
-        .init_asset::<Font>()
-        .init_asset_loader::<FontLoader>()
-        .add_plugins(RetreatCommandsPlugin {
+        ));
+        if with_text {
+            app.init_asset::<Font>().init_asset_loader::<FontLoader>();
+        }
+        app.add_plugins(RetreatCommandsPlugin {
             seed: 0,
             command_script: Some(CommandScript::from_text("test.cmds", script)),
         })
@@ -302,6 +316,24 @@ mod tests {
             ..default()
         };
         let failure = run_with_theme(theme, "wait_until 1500 assert.ui_fonts_loaded\nquit\n");
+        assert_eq!(failure, None);
+    }
+
+    #[test]
+    fn an_app_without_text_loads_no_font_and_needs_none() {
+        let theme = UiTheme {
+            title_font: Some("fonts/Cinzel.ttf"),
+            body_font: Some("fonts/AlegreyaSans-Medium.ttf"),
+            ..default()
+        };
+        let failure = run_with_theme_in(
+            theme,
+            "wait 3
+assert.ui_fonts_loaded
+quit
+",
+            false,
+        );
         assert_eq!(failure, None);
     }
 
