@@ -9,7 +9,8 @@
 //!   appear later (a model that finishes loading).
 //!
 //! - `CharacterOutfit` adds worn models and hides replaced parts (`character_outfit.rs`).
-//! - `HideVisuals` hides an entity and everything below it.
+//! - `HideVisuals` hides an entity and everything below it without writing its `Visibility`
+//!   (`hidden_markers.rs`).
 //! - `CrystalVisual` is a child `<name>/crystal`, a pointed faceted shard (`crystal_visual.rs`).
 //! - `SphereVisual` is a child `<name>/sphere`, `BoxVisual` a child `<name>/box`, `DiscVisual` a
 //!   child `<name>/disc` (`disc_visual.rs`).
@@ -35,7 +36,7 @@ use bevy::prelude::*;
 use retreat_engine_api::{
     AnimationPlayback, AnimationSetup, AppCommandExt, BoxVisual, CharacterVisual, ClipPlayback,
     CommandArgs, CommandOutcome, CommandResult, EntityColor, EntityColorFlat, HideVisuals, NetPose,
-    PhysicsBody, PhysicsShape, RetiredEntity, SphereVisual, VisualMotion,
+    PhysicsBody, PhysicsShape, SphereVisual, VisualMotion,
 };
 
 use crate::entity_names::{ensure_name_is_free, find_unique_entity_by_name};
@@ -71,6 +72,7 @@ pub struct VisualsPlugin;
 
 impl Plugin for VisualsPlugin {
     fn build(&self, app: &mut App) {
+        crate::hidden_markers::add_hidden_markers(app);
         app.add_systems(
             Update,
             (
@@ -89,7 +91,6 @@ impl Plugin for VisualsPlugin {
                 apply_entity_colors,
                 crate::material_glow::apply_material_glows,
                 crate::hit_flash::apply_hit_flashes,
-                apply_hidden_visuals,
             )
                 .chain()
                 // An app that never draws builds no looks (`NothingDrawn`).
@@ -737,27 +738,6 @@ fn play_command(world: &mut World, args: &CommandArgs) -> CommandResult {
         ..ClipPlayback::looping(clip)
     }];
     Ok(CommandOutcome::Continue)
-}
-
-/// Hides entities with `HideVisuals` and shows them again when it is removed (a retired entity
-/// stays hidden).
-fn apply_hidden_visuals(
-    mut commands: Commands,
-    hidden: Query<(Entity, Option<&Visibility>), With<HideVisuals>>,
-    mut shown_again: RemovedComponents<HideVisuals>,
-    retired: Query<(), With<RetiredEntity>>,
-    alive: Query<()>,
-) {
-    for entity in shown_again.read() {
-        if alive.contains(entity) && !hidden.contains(entity) && !retired.contains(entity) {
-            commands.entity(entity).insert(Visibility::Inherited);
-        }
-    }
-    for (entity, visibility) in &hidden {
-        if visibility != Some(&Visibility::Hidden) {
-            commands.entity(entity).insert(Visibility::Hidden);
-        }
-    }
 }
 
 fn hide_command(world: &mut World, args: &CommandArgs) -> CommandResult {

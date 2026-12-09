@@ -10,7 +10,7 @@
 //!   it had at the snapshot; [`after_restore`] puts the markers back in line and the next apply runs
 //!   in full.
 //! - **Drawing:** a tagged entity whose zone is off carries [`HiddenByMapZone`]; after Bevy propagates
-//!   visibility, [`keep_zone_hidden_entities_hidden`] holds it and its descendants hidden. The
+//!   visibility, the marker rule (`hidden_markers.rs`) holds it and its descendants hidden. The
 //!   entity's own `Visibility` is never written, so a game's own show and hide (a prefab hiding the
 //!   box it replaces) stays intact; when the zone is back, the `Visibility` is only marked changed
 //!   so Bevy propagates it again.
@@ -18,7 +18,6 @@
 //!   a tagged entity or a Rapier body appeared, or a restore happened ([`MapZonesApplied`]).
 //!   Otherwise it is one compare per tick.
 
-use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
 use bevy_rapier3d::plugin::context::RapierRigidBodySet;
 use bevy_rapier3d::prelude::{PhysicsSet, RapierRigidBodyHandle};
@@ -71,13 +70,8 @@ pub(crate) fn add_map_zones(app: &mut App) {
                     .after(PhysicsSet::SyncBackend)
                     .before(PhysicsSet::StepSimulation),
             ),
-        )
-        .add_systems(
-            PostUpdate,
-            keep_zone_hidden_entities_hidden
-                .after(VisibilitySystems::VisibilityPropagate)
-                .before(VisibilitySystems::CheckVisibility),
         );
+    crate::hidden_markers::add_hidden_markers(app);
 }
 
 fn note_tagged_entity_added(_added: On<Add<MapZone>>, mut applied: ResMut<MapZonesApplied>) {
@@ -233,41 +227,6 @@ fn switch_fixed_body(world: &mut World, entity: Entity, proxy: Entity, wanted: b
         world.entity_mut(entity).remove::<OutOfPhysics>();
     } else if !wanted && !out {
         world.entity_mut(entity).insert(OutOfPhysics);
-    }
-}
-
-/// After Bevy's visibility propagation: every entity [`HiddenByMapZone`] and everything below it is
-/// held hidden. Runs for entities that were just hidden or whose inherited visibility Bevy
-/// recomputed (their own `Visibility` changed); a child that changes later inherits the hidden
-/// parent through Bevy's own propagation.
-/// The entities [`keep_zone_hidden_entities_hidden`] starts from: hidden by their zone, and just
-/// hidden or recomputed by Bevy this frame.
-type NewlyShownRoots = (
-    With<HiddenByMapZone>,
-    Or<(Added<HiddenByMapZone>, Changed<InheritedVisibility>)>,
-);
-
-fn keep_zone_hidden_entities_hidden(
-    mut queries: ParamSet<(
-        Query<Entity, NewlyShownRoots>,
-        Query<&mut InheritedVisibility>,
-    )>,
-    children: Query<&Children>,
-) {
-    let roots: Vec<Entity> = queries.p0().iter().collect();
-    let mut inherited = queries.p1();
-    for root in roots {
-        let mut stack = vec![root];
-        while let Some(entity) = stack.pop() {
-            if let Ok(mut visibility) = inherited.get_mut(entity)
-                && visibility.get()
-            {
-                *visibility = InheritedVisibility::HIDDEN;
-            }
-            if let Ok(below) = children.get(entity) {
-                stack.extend(below.iter());
-            }
-        }
     }
 }
 

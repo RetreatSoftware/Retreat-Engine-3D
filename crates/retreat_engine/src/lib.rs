@@ -24,6 +24,7 @@ mod entity_names;
 mod gpu_pipeline_errors;
 mod ground_rect_visual;
 mod headless;
+mod hidden_markers;
 mod hit_flash;
 mod input_actions;
 mod intangibility;

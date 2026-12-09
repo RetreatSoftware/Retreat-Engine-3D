@@ -5,7 +5,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use retreat_engine::{NothingDrawn, RetreatCommandsPlugin, VisualsPlugin};
-use retreat_engine_api::{CharacterVisual, EntityColor, HitFlash, run_command_line};
+use retreat_engine_api::{CharacterVisual, EntityColor, HideVisuals, HitFlash, run_command_line};
 
 fn app(drawn: bool) -> App {
     let mut app = App::new();
@@ -358,4 +358,117 @@ fn a_crystal_is_a_child_scaled_to_its_size_and_goes_with_the_component() {
         child(&mut app).is_none(),
         "the crystal went with its component"
     );
+}
+
+/// An app with Bevy's visibility propagation, for `HideVisuals`.
+fn visibility_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+        .add_plugins(bevy::camera::visibility::VisibilityPlugin)
+        .add_plugins(RetreatCommandsPlugin::default())
+        .add_plugins(VisualsPlugin);
+    app.finish();
+    app.cleanup();
+    app
+}
+
+fn inherited(app: &App, entity: Entity) -> bool {
+    app.world()
+        .get::<InheritedVisibility>(entity)
+        .expect("the entity has visibility")
+        .get()
+}
+
+/// 2026-12-09 (Dungeon-Crawler's city boxes drawn over the houses): `HideVisuals` hides an entity
+/// and its children without writing its own `Visibility`, so its owner's value survives the marker:
+/// a box its prefab hid stays hidden when the marker goes, a shown one is shown again, and the owner
+/// may change the value while the marker is on.
+#[test]
+fn hide_visuals_never_writes_the_entitys_own_visibility() {
+    let mut app = visibility_app();
+    let child = app
+        .world_mut()
+        .spawn((Name::new("box/part"), Visibility::Inherited))
+        .id();
+    let shown = app
+        .world_mut()
+        .spawn((
+            Name::new("box"),
+            Transform::default(),
+            Visibility::Inherited,
+        ))
+        .add_child(child)
+        .id();
+    app.update();
+    assert!(inherited(&app, shown) && inherited(&app, child));
+
+    run_command_line(app.world_mut(), "visual.hide box").expect("hide runs");
+    app.update();
+    assert!(!inherited(&app, shown), "hidden by the marker");
+    assert!(!inherited(&app, child), "its child too");
+    assert_eq!(
+        app.world().get::<Visibility>(shown),
+        Some(&Visibility::Inherited),
+        "its own value is untouched"
+    );
+
+    // Its owner hides it meanwhile (a prefab shown over the box), then the marker goes.
+    app.world_mut().entity_mut(shown).insert(Visibility::Hidden);
+    app.update();
+    run_command_line(app.world_mut(), "visual.show box").expect("show runs");
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(shown),
+        Some(&Visibility::Hidden),
+        "the owner's hide survives the marker's removal"
+    );
+    assert!(!inherited(&app, shown) && !inherited(&app, child));
+
+    // The owner shows it again: drawn, child included.
+    app.world_mut()
+        .entity_mut(shown)
+        .insert(Visibility::Inherited);
+    app.update();
+    assert!(inherited(&app, shown) && inherited(&app, child));
+
+    // The owner shows it while the marker is on: still not drawn until the marker goes.
+    run_command_line(app.world_mut(), "visual.hide box").expect("hide runs");
+    app.update();
+    app.world_mut()
+        .entity_mut(shown)
+        .insert(Visibility::Visible);
+    app.update();
+    assert!(!inherited(&app, shown) && !inherited(&app, child));
+    run_command_line(app.world_mut(), "visual.show box").expect("show runs");
+    app.update();
+    assert!(inherited(&app, shown) && inherited(&app, child));
+}
+
+/// An entity without visibility components gets the neutral `Visibility::Inherited` with the marker,
+/// so it and the children spawned below it later are held hidden.
+#[test]
+fn hide_visuals_on_an_entity_without_visibility_hides_children_added_later() {
+    let mut app = visibility_app();
+    let owner = app
+        .world_mut()
+        .spawn((Name::new("shot"), Transform::default(), HideVisuals))
+        .id();
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(owner),
+        Some(&Visibility::Inherited)
+    );
+    let child = app
+        .world_mut()
+        .spawn((Name::new("shot/sphere"), Visibility::Inherited))
+        .id();
+    app.world_mut().entity_mut(owner).add_child(child);
+    app.update();
+    assert!(!inherited(&app, owner) && !inherited(&app, child));
+    app.world_mut().entity_mut(owner).remove::<HideVisuals>();
+    app.update();
+    assert!(inherited(&app, owner) && inherited(&app, child));
 }

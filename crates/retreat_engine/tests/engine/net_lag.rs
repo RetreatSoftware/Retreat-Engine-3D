@@ -205,9 +205,14 @@ fn a_remote_interpolated_entity_is_drawn_where_the_server_will_look() {
         "the simulation is ahead: {simulated}"
     );
 
+    // `HideVisuals` is a marker applied after visibility propagation (2026-12-09): the entity's own
+    // `Visibility` is never written (`visuals_commands.rs` tests the drawing).
     client.entity_mut(runner).insert(HideVisuals);
     client.run_schedule(Update);
-    assert_eq!(client.get::<Visibility>(runner), Some(&Visibility::Hidden));
+    assert_eq!(
+        client.get::<Visibility>(runner),
+        Some(&Visibility::Inherited)
+    );
     client.entity_mut(runner).remove::<HideVisuals>();
     client.run_schedule(Update);
     assert_eq!(
