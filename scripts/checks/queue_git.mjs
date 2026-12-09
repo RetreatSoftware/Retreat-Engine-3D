@@ -4,7 +4,7 @@
 // stays warm between batches.
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const GIT_START_ATTEMPTS = 4;
@@ -19,12 +19,12 @@ export function submissionRef(id) {
 
 /** Runs git in `cwd`. Throws with the command and git's message unless `allowFail`. */
 export function git(args, cwd, { allowFail = false } = {}) {
-  let result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  let result = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
   // A git that did not run at all (no exit status: the process could not start or was killed) is retried:
   // on a busy PC this happened with no message at all (found 2026-12-09, six empty failures in a row).
   for (let attempt = 1; result.status === null && attempt < GIT_START_ATTEMPTS; attempt += 1) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, GIT_START_RETRY_MS);
-    result = spawnSync("git", args, { cwd, encoding: "utf8" });
+    result = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
   }
   const ok = result.status === 0;
   const output = (result.stdout ?? "").trim();
@@ -55,8 +55,24 @@ export function ensureWorkClone(originUrl, workPath) {
   git(["config", "user.email", "check-queue@retreat.local"], workPath);
 }
 
+/**
+ * Deletes the `.git/*.lock` files a killed git left (found 2026-12-09: `ORIG_HEAD.lock` blocked every merge).
+ * Safe because one runner at a time works in a clone and it runs no git while it calls this.
+ */
+export function removeStaleGitLocks(workPath) {
+  const gitFolder = join(workPath, ".git");
+  for (const name of existsSync(gitFolder) ? readdirSync(gitFolder) : []) {
+    if (name.endsWith(".lock")) {
+      try {
+        unlinkSync(join(gitFolder, name));
+      } catch {}
+    }
+  }
+}
+
 /** Makes the work clone exactly `origin/<mainBranch>` (ignored files, such as `target/`, stay). */
 export function resetToMain(workPath, mainBranch) {
+  removeStaleGitLocks(workPath);
   git(["fetch", "--quiet", "origin"], workPath);
   git(["merge", "--abort"], workPath, { allowFail: true }); // a merge a crashed cycle left half done
   git(["checkout", "--quiet", "--force", "--detach", `origin/${mainBranch}`], workPath);

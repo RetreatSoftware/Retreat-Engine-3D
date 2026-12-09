@@ -23,7 +23,7 @@ let browserProfile = null;
 export function endBrowser() {
   if (runningBrowser && runningBrowser.exitCode === null && runningBrowser.signalCode === null) {
     if (process.platform === "win32") {
-      spawnSync("taskkill", ["/PID", String(runningBrowser.pid), "/T", "/F"], { stdio: "ignore" });
+      spawnSync("taskkill", ["/PID", String(runningBrowser.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     } else {
       runningBrowser.kill("SIGKILL");
     }

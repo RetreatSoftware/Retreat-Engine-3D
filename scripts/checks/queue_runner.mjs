@@ -52,7 +52,7 @@ function finish(entry, status, note, folder, extra = {}) {
 function runCheck(workPath, checkCommand, logPath) {
   const fd = openSync(logPath, "w");
   try {
-    const result = spawnSync(checkCommand, { cwd: workPath, shell: true, stdio: ["ignore", fd, fd], timeout: CHECK_TIMEOUT_MS });
+    const result = spawnSync(checkCommand, { cwd: workPath, shell: true, stdio: ["ignore", fd, fd], timeout: CHECK_TIMEOUT_MS, windowsHide: true });
     return { passed: result.status === 0, log: logPath };
   } finally {
     closeSync(fd);

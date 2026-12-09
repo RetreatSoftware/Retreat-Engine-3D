@@ -109,7 +109,7 @@ function resolveCommand(command) {
 /** Ends a process and everything it started (on Windows only a tree kill ends Chrome or a Cargo child). */
 function killTree(child) {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
   else child.kill("SIGKILL");
 }
 
@@ -153,7 +153,7 @@ function evaluateConditions(gates, root, options) {
     const key = run.join("\u0000");
     if (!outputs.has(key)) {
       const [command, ...args] = run;
-      const done = spawnSync(resolveCommand(command), args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      const done = spawnSync(resolveCommand(command), args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
       outputs.set(key, done.error || done.status !== 0 ? { error: `${run.join(" ")} failed: ${done.error?.message ?? done.stderr}` } : { text: done.stdout });
     }
     const output = outputs.get(key);
@@ -281,7 +281,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
     const env = { ...process.env, ...gate.env };
     return new Promise((resolve) => {
       let timedOut = false;
-      const child = spawn(resolveCommand(command), args, { cwd: root, env });
+      const child = spawn(resolveCommand(command), args, { cwd: root, env, windowsHide: true });
       entry.child = child;
       applyGatePriority(child.pid, gate.pool, print);
       child.stdout.pipe(log, { end: false });

@@ -63,14 +63,14 @@ const webScriptDir = `scripts/verify/network${scenarioFolder ? `/${scenarioFolde
 /** Ends a started process and everything it started: on Windows killing a browser runner alone
  * leaves its Chrome running (`run_in_browser.mjs`), so the whole tree goes. */
 function killTree(child) {
-  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
   else child.kill("SIGKILL");
 }
 
 function start(name, args, command = exe, fixedArgs = ["--headless", "--no-render", "--real-time", ...extra]) {
   // The executable is started directly, so it is told where the sandbox's `assets` folder is.
   const env = { ...process.env, BEVY_ASSET_ROOT: join(root, "sandbox") };
-  const child = spawn(command, [...fixedArgs, ...args], { cwd: root, env });
+  const child = spawn(command, [...fixedArgs, ...args], { cwd: root, env, windowsHide: true });
   child.on("error", (error) => die(`cannot start ${name} (${command}): ${error.message}`));
   const process_ = { name, child, output: "", exited: null };
   const collect = (chunk) => {

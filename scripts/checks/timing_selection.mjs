@@ -61,7 +61,7 @@ export function timingDecision(gate, changed, mode) {
 
 /** Files changed against `base`: committed since the merge base, uncommitted, untracked. */
 export function changedFiles(root, base) {
-  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   const mergeBase = git("merge-base", "HEAD", base);
   if (mergeBase.status !== 0) return { error: `git merge-base HEAD ${base} failed: ${(mergeBase.stderr || "").trim()}` };
   const diff = git("diff", "--name-only", mergeBase.stdout.trim());
