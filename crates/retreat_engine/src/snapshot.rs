@@ -32,7 +32,9 @@ pub(crate) struct SnapshotPlugin;
 
 impl Plugin for SnapshotPlugin {
     fn build(&self, app: &mut App) {
-        app.register_command("snapshot", "snapshot <name>", snapshot_command);
+        app.register_command("snapshot", "snapshot <name>", snapshot_command)
+            .init_resource::<SnapshotsWaitingForFonts>()
+            .add_systems(Last, take_snapshots_once_fonts_load);
     }
 }
 
@@ -57,20 +59,71 @@ fn snapshot_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     // Checks the name on every platform, so a script valid in the browser is valid natively.
     snapshot_file_path(&name).map_err(|message| args.failure(message))?;
 
-    let screenshot = match world.get_resource::<SnapshotSource>() {
-        Some(SnapshotSource::PrimaryWindow) => Screenshot::primary_window(),
-        Some(SnapshotSource::OffscreenImage(image)) => Screenshot::image(image.clone()),
-        None => {
-            return Err(args.failure(
-                "no SnapshotSource; snapshots need RetreatEnginePlugin (rendering), not only RetreatCommandsPlugin",
-            ));
-        }
+    let Some(screenshot) = screenshot_of_source(world) else {
+        return Err(args.failure(
+            "no SnapshotSource; snapshots need RetreatEnginePlugin (rendering), not only RetreatCommandsPlugin",
+        ));
     };
+    // A picture never shows text before the UI theme's fonts are there (it would show Bevy's
+    // fallback font or no text at all): the capture waits for them, the script with it.
+    match crate::ui_theme::theme_fonts_status(world) {
+        Err(message) => return Err(args.failure(message)),
+        Ok(false) => {
+            world.resource_mut::<PendingCommandWork>().start();
+            world
+                .resource_mut::<SnapshotsWaitingForFonts>()
+                .0
+                .push(name);
+            return Ok(CommandOutcome::Continue);
+        }
+        Ok(true) => {}
+    }
     world.resource_mut::<PendingCommandWork>().start();
     world
         .spawn(screenshot)
         .observe(store_snapshot_and_report(name));
     Ok(CommandOutcome::Continue)
+}
+
+/// The capture request for the app's [`SnapshotSource`], if it has one.
+fn screenshot_of_source(world: &World) -> Option<Screenshot> {
+    match world.get_resource::<SnapshotSource>()? {
+        SnapshotSource::PrimaryWindow => Some(Screenshot::primary_window()),
+        SnapshotSource::OffscreenImage(image) => Some(Screenshot::image(image.clone())),
+    }
+}
+
+/// Snapshots asked for while the UI theme's fonts were loading (their pending work is started).
+#[derive(Resource, Default)]
+struct SnapshotsWaitingForFonts(Vec<String>);
+
+/// Captures the waiting snapshots once the fonts are loaded, or fails them when a font failed.
+fn take_snapshots_once_fonts_load(world: &mut World) {
+    if world.resource::<SnapshotsWaitingForFonts>().0.is_empty() {
+        return;
+    }
+    let status = crate::ui_theme::theme_fonts_status(world);
+    let waiting = match status {
+        Ok(false) => return,
+        _ => std::mem::take(&mut world.resource_mut::<SnapshotsWaitingForFonts>().0),
+    };
+    for name in waiting {
+        match (&status, screenshot_of_source(world)) {
+            (Ok(_), Some(screenshot)) => {
+                world
+                    .spawn(screenshot)
+                    .observe(store_snapshot_and_report(name));
+            }
+            (Err(message), _) => {
+                let message = format!("snapshot `{name}`: {message}");
+                world.resource_mut::<PendingCommandWork>().fail(message);
+            }
+            (Ok(_), None) => {
+                let message = format!("snapshot `{name}`: no SnapshotSource any more");
+                world.resource_mut::<PendingCommandWork>().fail(message);
+            }
+        }
+    }
 }
 
 /// The observer that runs when the GPU capture is ready: encodes PNG, stores it through the

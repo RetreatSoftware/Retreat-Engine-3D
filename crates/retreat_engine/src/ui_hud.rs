@@ -6,8 +6,13 @@
 use bevy::prelude::*;
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandOutcome, CommandResult, HUD_PANEL_PADDING, HudAnchor,
-    HudBlock, HudKind, HudState, HudStyle, PanelRect, UiHud, UiPanels, compute_hud_layout,
-    hud_occupied_by_panels,
+    HudBlock, HudKind, HudState, HudStyle, PanelRect, UiHud, UiPanels, UiTheme, compute_hud_layout,
+    hud_occupied_by_panels, hud_panel_fill,
+};
+
+use crate::ui_theme::{
+    FontRole, ThemeLook, UiThemeFonts, ensure_ui_theme, insert_outline, insert_text_shadow,
+    theme_font, with_border,
 };
 
 const CROSSHAIR_THICKNESS: f32 = 2.0;
@@ -16,6 +21,7 @@ pub struct UiHudPlugin;
 
 impl Plugin for UiHudPlugin {
     fn build(&self, app: &mut App) {
+        ensure_ui_theme(app);
         crate::ui_hide_all::register_ui_hide_all(app);
         app.init_resource::<UiHud>()
             .init_resource::<UiPanels>()
@@ -99,11 +105,17 @@ fn rebuild_hud_when_needed(
     cameras: Query<&Camera, With<Camera3d>>,
     roots: Query<Entity, With<HudRoot>>,
     mut last_viewport: Local<Option<Vec2>>,
+    look: ThemeLook,
 ) {
+    let (theme, fonts) = (&*look.theme, &*look.fonts);
     let Some(viewport) = cameras.iter().find_map(Camera::logical_viewport_size) else {
         return;
     };
-    if !hud.is_changed() && !panels.is_changed() && *last_viewport == Some(viewport) {
+    if !hud.is_changed()
+        && !panels.is_changed()
+        && !look.changed()
+        && *last_viewport == Some(viewport)
+    {
         return;
     }
     *last_viewport = Some(viewport);
@@ -113,7 +125,7 @@ fn rebuild_hud_when_needed(
     let widgets: Vec<&HudState> = hud.widgets().collect();
     let occupied = hud_occupied_by_panels(&panels, viewport);
     for block in compute_hud_layout(&widgets, viewport, occupied) {
-        spawn_block(&mut commands, &hud, &block);
+        spawn_block(&mut commands, &hud, &block, theme, fonts);
     }
 }
 
@@ -126,7 +138,14 @@ fn align(anchor: HudAnchor) -> AlignItems {
 }
 
 /// One block: its box, in it the background (as wide as its text), in that the lines.
-fn spawn_block(commands: &mut Commands, hud: &UiHud, block: &HudBlock) {
+fn spawn_block(
+    commands: &mut Commands,
+    hud: &UiHud,
+    block: &HudBlock,
+    theme: &UiTheme,
+    fonts: &UiThemeFonts,
+) {
+    let look = &theme.hud;
     let Some(&(first, _)) = block.lines.first() else {
         return;
     };
@@ -145,19 +164,24 @@ fn spawn_block(commands: &mut Commands, hud: &UiHud, block: &HudBlock) {
         } else {
             Vec2::ZERO
         };
-        let mut background = root.spawn((
-            Node {
-                // A line longer than the box widens the panel instead of running out of it.
-                flex_shrink: 0.0,
-                flex_direction: FlexDirection::Column,
-                align_items: align(block.anchor),
-                padding: UiRect::axes(px(padding.x), px(padding.y)),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
+        let node = Node {
+            // A line longer than the box widens the panel instead of running out of it.
+            flex_shrink: 0.0,
+            flex_direction: FlexDirection::Column,
+            align_items: align(block.anchor),
+            padding: UiRect::axes(px(padding.x), px(padding.y)),
+            ..default()
+        };
+        let node = match block.panel {
+            Some(_) => with_border(node, look.panel_border_width, look.panel_radius),
+            None => node,
+        };
+        let mut background = root.spawn((node, Pickable::IGNORE));
         if let Some(color) = block.panel {
-            background.insert(BackgroundColor(color));
+            background.insert(BackgroundColor(hud_panel_fill(color, look)));
+            if look.panel_border_width > 0.0 {
+                background.insert(BorderColor::all(look.panel_border));
+            }
         }
         background.with_children(|background| {
             for &(id, rect) in &block.lines {
@@ -177,12 +201,15 @@ fn spawn_block(commands: &mut Commands, hud: &UiHud, block: &HudBlock) {
                                 },
                                 Pickable::IGNORE,
                             ))
-                            .with_child((
-                                Text::new(state.text.clone()),
-                                TextFont::from_font_size(font_size),
-                                TextColor(state.style.color),
-                                TextLayout::no_wrap(),
-                            ));
+                            .with_children(|line| {
+                                let mut text = line.spawn((
+                                    Text::new(state.text.clone()),
+                                    theme_font(theme, fonts, FontRole::Body, font_size),
+                                    TextColor(state.style.color),
+                                    TextLayout::no_wrap(),
+                                ));
+                                insert_text_shadow(&mut text, theme);
+                            });
                     }
                     HudKind::Bar { width, height } => {
                         crate::ui_hud_boxes::spawn_bar(
@@ -191,6 +218,8 @@ fn spawn_block(commands: &mut Commands, hud: &UiHud, block: &HudBlock) {
                             state,
                             width.min(rect.width),
                             height,
+                            theme,
+                            fonts,
                         );
                     }
                     HudKind::Map { size } => {
@@ -199,6 +228,7 @@ fn spawn_block(commands: &mut Commands, hud: &UiHud, block: &HudBlock) {
                             name,
                             state,
                             size.min(rect.width),
+                            theme,
                         );
                     }
                     HudKind::Crosshair { size } => {
@@ -216,6 +246,8 @@ fn spawn_block(commands: &mut Commands, hud: &UiHud, block: &HudBlock) {
                                 Pickable::IGNORE,
                             )
                         };
+                        // A dark edge keeps the cross readable over a bright sky.
+                        let edge = (look.box_outline, look.box_outline_width.min(1.0));
                         background
                             .spawn((
                                 name,
@@ -227,8 +259,10 @@ fn spawn_block(commands: &mut Commands, hud: &UiHud, block: &HudBlock) {
                                 Pickable::IGNORE,
                             ))
                             .with_children(|cross| {
-                                cross.spawn(bar(size, CROSSHAIR_THICKNESS));
-                                cross.spawn(bar(CROSSHAIR_THICKNESS, size));
+                                let mut across = cross.spawn(bar(size, CROSSHAIR_THICKNESS));
+                                insert_outline(&mut across, edge.0, edge.1);
+                                let mut down = cross.spawn(bar(CROSSHAIR_THICKNESS, size));
+                                insert_outline(&mut down, edge.0, edge.1);
                             });
                     }
                 }

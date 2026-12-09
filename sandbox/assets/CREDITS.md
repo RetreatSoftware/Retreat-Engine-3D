@@ -38,3 +38,15 @@ Made for the Retreat project: three of the Dungeon Crawler's item models (genera
 with the character palette of the same day, which holds their colours). A test fixture for models
 worn on a character: skinned armor on the body's skeleton and rigid items on socket joints
 (`scripts/verify/outfit.cmds`). No third-party rights.
+
+## fonts/Cinzel.ttf, fonts/AlegreyaSans-Medium.ttf
+
+Copies of Dungeon-Crawler's UI fonts, for the demo UI theme (`sandbox.ui_theme demo`), from Google
+Fonts (https://github.com/google/fonts):
+
+- Cinzel (variable weight), Copyright 2020 The Cinzel Project Authors — SIL Open Font License 1.1
+  (`fonts/Cinzel-OFL.txt`).
+- Alegreya Sans Medium, Copyright 2013 The Alegreya Sans Project Authors — SIL Open Font License 1.1
+  (`fonts/AlegreyaSans-OFL.txt`).
+
+Unmodified.

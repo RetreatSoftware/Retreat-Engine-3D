@@ -32,12 +32,14 @@
 //! `ui.submit_field <panel> <field>`, `assert.ui_field <panel> <field> [text...]`,
 //! `assert.ui_focused <panel> <field>`, `assert.ui_not_focused`.
 
+use crate::ui_theme::{FontRole, UiThemeFonts, theme_font, with_border};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{FocusCause, FocusedInput, InputFocus};
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextSystems, TextEdit, TextReadWriteMode};
 use bevy::ui_widgets::TextInput;
+use retreat_engine_api::UiTheme;
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandError, CommandOutcome, CommandResult, PanelRect, UiPanels,
     UiTextField, UiTextFields, fit_text_field, text_field_submit_line,
@@ -46,9 +48,6 @@ use retreat_engine_api::{
 use crate::command_dispatch::dispatch_command_line;
 use crate::platform;
 
-const FIELD_COLOR: Color = Color::srgb(0.08, 0.09, 0.11);
-const FIELD_FOCUSED_COLOR: Color = Color::srgb(0.12, 0.14, 0.20);
-const PLACEHOLDER_COLOR: Color = Color::srgb(0.55, 0.57, 0.62);
 const FIELD_TEXT_SIZE: f32 = 16.0;
 /// Space between a field's edge and its text, in logical pixels.
 const FIELD_PADDING: f32 = 8.0;
@@ -140,7 +139,10 @@ pub(crate) fn spawn_text_field(
     field: UiTextField,
     rect: PanelRect,
     text: &str,
+    theme: &UiTheme,
+    fonts: &UiThemeFonts,
 ) -> Entity {
+    let look = &theme.field;
     let mut editable = EditableText::new(fit_text_field(&field, text));
     editable.max_characters = Some(field.max_chars);
     let mode = if platform::TEXT_FIELDS_ON_PAGE {
@@ -149,31 +151,38 @@ pub(crate) fn spawn_text_field(
     } else {
         TextReadWriteMode::Editable
     };
-    let node = Node {
-        position_type: PositionType::Absolute,
-        left: px(rect.left),
-        top: px(rect.top),
-        width: px(rect.width),
-        height: px(rect.height),
-        padding: UiRect::axes(px(FIELD_PADDING), px(FIELD_PADDING)),
-        ..default()
-    };
-    let entity = root
-        .spawn((
-            Name::new(panel_field_name(panel, field.id)),
-            PanelTextField { panel, field },
-            crate::UiClickTarget,
-            TextInput,
-            // Bevy's click-to-focus focuses only nodes with a tab index (see the file docs).
-            TabIndex(0),
-            editable,
-            mode,
-            TextFont::from_font_size(FIELD_TEXT_SIZE),
-            TextColor(Color::WHITE),
-            node.clone(),
-            BackgroundColor(FIELD_COLOR),
-        ))
-        .id();
+    // The placeholder takes the same node (border width included), so its text lines up.
+    let node = with_border(
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(rect.left),
+            top: px(rect.top),
+            width: px(rect.width),
+            height: px(rect.height),
+            padding: UiRect::axes(px(FIELD_PADDING), px(FIELD_PADDING)),
+            ..default()
+        },
+        look.border_width,
+        look.radius,
+    );
+    let mut field_entity = root.spawn((
+        Name::new(panel_field_name(panel, field.id)),
+        PanelTextField { panel, field },
+        crate::UiClickTarget,
+        TextInput,
+        // Bevy's click-to-focus focuses only nodes with a tab index (see the file docs).
+        TabIndex(0),
+        editable,
+        mode,
+        theme_font(theme, fonts, FontRole::Body, FIELD_TEXT_SIZE),
+        TextColor(look.text),
+        node.clone(),
+        BackgroundColor(look.fill),
+    ));
+    if look.border_width > 0.0 {
+        field_entity.insert(BorderColor::all(look.border));
+    }
+    let entity = field_entity.id();
     root.spawn((
         FieldPlaceholder {
             panel,
@@ -190,8 +199,8 @@ pub(crate) fn spawn_text_field(
     ))
     .with_child((
         Text::new(field.placeholder),
-        TextFont::from_font_size(FIELD_TEXT_SIZE),
-        TextColor(PLACEHOLDER_COLOR),
+        theme_font(theme, fonts, FontRole::Body, FIELD_TEXT_SIZE),
+        TextColor(look.placeholder),
         Pickable::IGNORE,
     ));
     entity
@@ -285,8 +294,14 @@ fn mirror_text_fields(
 fn show_placeholders_and_focus(
     state: Res<UiTextFields>,
     mut placeholders: Query<(&FieldPlaceholder, &mut Visibility)>,
-    mut backgrounds: Query<(&PanelTextField, &mut BackgroundColor)>,
+    mut backgrounds: Query<(
+        &PanelTextField,
+        &mut BackgroundColor,
+        Option<&mut BorderColor>,
+    )>,
+    theme: Res<UiTheme>,
 ) {
+    let look = &theme.field;
     for (placeholder, mut visibility) in &mut placeholders {
         let wanted = if state.text(placeholder.panel, placeholder.field).is_empty() {
             Visibility::Inherited
@@ -295,14 +310,21 @@ fn show_placeholders_and_focus(
         };
         visibility.set_if_neq(wanted);
     }
-    for (field, mut color) in &mut backgrounds {
-        let wanted = if state.focused == Some((field.panel, field.field.id)) {
-            FIELD_FOCUSED_COLOR
+    for (field, mut color, border) in &mut backgrounds {
+        let focused = state.focused == Some((field.panel, field.field.id));
+        let (wanted, wanted_border) = if focused {
+            (look.focused, look.focused_border)
         } else {
-            FIELD_COLOR
+            (look.fill, look.border)
         };
         if color.0 != wanted {
             color.0 = wanted;
+        }
+        if let Some(mut border) = border {
+            let wanted_border = BorderColor::all(wanted_border);
+            if *border != wanted_border {
+                *border = wanted_border;
+            }
         }
     }
 }

@@ -1,0 +1,59 @@
+# A UI theme (2026-12-09): the sandbox's demo theme (`sandbox.ui_theme demo`) over every kind of UI
+# the engine draws, then the default look back.
+# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/ui_theme.cmds
+# Expected pictures:
+#   ui_theme_menu.png:    the pause menu centered on a dark-wood box with a bronze border, a header
+#                         band behind "Paused" in gold capitals (Cinzel), three bronze-edged buttons
+#                         with cream capitals; the toolbar's buttons at the top left the same style;
+#                         the "Greeting" panel top right with a dark field framed in bronze and its
+#                         grey hint "Your name" (Alegreya Sans).
+#   ui_theme_grids.png:   three wood windows with bronze borders and title bands ("Equipment",
+#                         "Bag", "Chest"): items bordered in their own color over a faint fill,
+#                         slots with thin borders, "Gold: 120" in gold.
+#   ui_theme_tooltip.png: the shield's tooltip, its border in the shield's blue, "shield" in the
+#                         title font.
+#   ui_theme_hud.png:     bottom center two framed bars with a lighter top half, their text in cream
+#                         with a shadow; bottom right the map in a thick bronze frame.
+#   ui_theme_default.png: the same bars and map in the engine's default look (no frames).
+
+sandbox.ui_theme demo
+wait_until 600 assert.ui_fonts_loaded
+input.tap Escape
+ui.show_panel greeting
+wait 3
+snapshot ui_theme_menu
+input.tap Escape
+ui.hide_panel greeting
+wait 2
+
+sandbox.grids_show
+wait_until 60 assert.ui_grid_shown demo_bag
+wait_until 600 assert.ui_images_loaded
+wait 2
+snapshot ui_theme_grids
+ui.hover_item demo_bag shield
+wait 2
+assert.ui_tooltip 2x2 cells
+snapshot ui_theme_tooltip
+ui.unhover
+sandbox.grids_hide
+wait 2
+
+ui.show_widget demo_bar_a
+ui.show_widget demo_bar_b
+ui.show_widget demo_map
+ui.set_text demo_bar_a Health 75 / 100
+ui.set_text_color demo_bar_a 0.82 0.24 0.18
+ui.set_fill demo_bar_a 0.75
+ui.set_text demo_bar_b Mana 20 / 80
+ui.set_text_color demo_bar_b 0.24 0.5 0.85
+ui.set_fill demo_bar_b 0.25
+ui.map_rect demo_map 0.2 0.48 0.8 0.52 0.5 0.5 0.5
+ui.map_marker demo_map 0.25 0.6 10 1 1 1
+wait 3
+snapshot ui_theme_hud
+
+sandbox.ui_theme default
+wait 3
+snapshot ui_theme_default
+quit

@@ -10,11 +10,12 @@
 use bevy::prelude::*;
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandError, CommandOutcome, CommandResult, HudMap, HudMapMarker,
-    HudMapRect, HudState, PanelRect, UiHud,
+    HudMapRect, HudState, PanelRect, UiHud, UiTheme,
 };
 
-/// Behind a bar or map whose style has no panel color.
-const DEFAULT_BOX_BACKGROUND: Color = Color::srgba(0.05, 0.05, 0.08, 0.7);
+use crate::ui_theme::{
+    FontRole, UiThemeFonts, insert_outline, insert_text_shadow, theme_font, with_border,
+};
 /// How near (map units) `assert.ui_map_marker` accepts a marker.
 const MAP_MARKER_TOLERANCE: f32 = 0.02;
 
@@ -64,17 +65,25 @@ fn absolute(rect: PanelRect) -> Node {
     }
 }
 
-/// A bar: its background, the filled part from the left, the text centered on top.
+/// A bar: its background (inside the theme's border), the filled part from the left with an
+/// optional shine over its top half, the text centered on top.
 pub(crate) fn spawn_bar(
     parent: &mut ChildSpawnerCommands,
     name: Name,
     state: &HudState,
     width: f32,
     height: f32,
+    theme: &UiTheme,
+    fonts: &UiThemeFonts,
 ) {
-    parent
-        .spawn((
-            name,
+    let look = &theme.hud;
+    let border = look.bar_border_width;
+    // Children are placed inside the border.
+    let inner = Vec2::new(width - 2.0 * border, height - 2.0 * border).max(Vec2::ZERO);
+    let inner_radius = (look.bar_radius - border).max(0.0);
+    let mut frame = parent.spawn((
+        name,
+        with_border(
             Node {
                 width: px(width),
                 height: px(height),
@@ -83,30 +92,64 @@ pub(crate) fn spawn_bar(
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(state.style.panel.unwrap_or(DEFAULT_BOX_BACKGROUND)),
-            Pickable::IGNORE,
-        ))
-        .with_children(|bar| {
-            bar.spawn((
+            border,
+            look.bar_radius,
+        ),
+        BackgroundColor(state.style.panel.unwrap_or(look.box_background)),
+        Pickable::IGNORE,
+    ));
+    if border > 0.0 {
+        frame.insert(BorderColor::all(look.bar_border));
+    }
+    insert_outline(&mut frame, look.box_outline, look.box_outline_width);
+    frame.with_children(|bar| {
+        let filled = inner.x * state.fill;
+        bar.spawn((
+            with_border(
                 absolute(PanelRect {
                     left: 0.0,
                     top: 0.0,
-                    width: width * state.fill,
-                    height,
+                    width: filled,
+                    height: inner.y,
                 }),
-                BackgroundColor(state.style.color),
+                0.0,
+                inner_radius,
+            ),
+            BackgroundColor(state.style.color),
+            Pickable::IGNORE,
+        ));
+        if let (Some(shine), true) = (look.bar_shine, filled > 0.0) {
+            bar.spawn((
+                with_border(
+                    absolute(PanelRect {
+                        left: 0.0,
+                        top: 0.0,
+                        width: filled,
+                        height: (inner.y / 2.0).floor(),
+                    }),
+                    0.0,
+                    inner_radius,
+                ),
+                BackgroundColor(shine),
                 Pickable::IGNORE,
             ));
-            if !state.text.is_empty() {
-                bar.spawn((
-                    Text::new(state.text.clone()),
-                    TextFont::from_font_size((height * 0.8).clamp(8.0, 18.0)),
-                    TextColor(Color::WHITE),
-                    TextLayout::no_wrap(),
-                    Pickable::IGNORE,
-                ));
-            }
-        });
+        }
+        if !state.text.is_empty() {
+            let mut text = bar.spawn((
+                Text::new(state.text.clone()),
+                theme_font(
+                    theme,
+                    fonts,
+                    FontRole::Body,
+                    (height * 0.8).clamp(8.0, 18.0),
+                ),
+                TextColor(look.bar_text),
+                TextLayout::no_wrap(),
+                Pickable::IGNORE,
+            ));
+            insert_text_shadow(&mut text, theme);
+        }
+    });
 }
 
 /// A map: its background, the rectangles, then the markers (see the contract's module docs).
@@ -114,51 +157,63 @@ pub(crate) fn spawn_map(
     parent: &mut ChildSpawnerCommands,
     name: Name,
     state: &HudState,
-    size: f32,
+    outer_size: f32,
+    theme: &UiTheme,
 ) {
+    let look = &theme.hud;
+    let border = look.map_border_width;
+    // Rectangles and markers are placed inside the border.
+    let size = (outer_size - 2.0 * border).max(0.0);
     let inside = |at: Vec2| (0.0..=1.0).contains(&at.x) && (0.0..=1.0).contains(&at.y);
-    parent
-        .spawn((
-            name,
+    let mut frame = parent.spawn((
+        name,
+        with_border(
             Node {
-                width: px(size),
-                height: px(size),
+                width: px(outer_size),
+                height: px(outer_size),
                 flex_shrink: 0.0,
                 overflow: Overflow::clip(),
                 ..default()
             },
-            BackgroundColor(state.style.panel.unwrap_or(DEFAULT_BOX_BACKGROUND)),
-            Pickable::IGNORE,
-        ))
-        .with_children(|map| {
-            for wall in &state.map.rects {
-                let min = wall.min.min(wall.max).clamp(Vec2::ZERO, Vec2::ONE);
-                let max = wall.min.max(wall.max).clamp(Vec2::ZERO, Vec2::ONE);
-                map.spawn((
-                    absolute(PanelRect {
-                        left: min.x * size,
-                        top: min.y * size,
-                        width: ((max.x - min.x) * size).max(1.0),
-                        height: ((max.y - min.y) * size).max(1.0),
-                    }),
-                    BackgroundColor(wall.color),
-                    Pickable::IGNORE,
-                ));
-            }
-            for marker in state.map.markers.iter().filter(|marker| inside(marker.at)) {
-                let half = marker.size / 2.0;
-                map.spawn((
-                    absolute(PanelRect {
-                        left: marker.at.x * size - half,
-                        top: marker.at.y * size - half,
-                        width: marker.size,
-                        height: marker.size,
-                    }),
-                    BackgroundColor(marker.color),
-                    Pickable::IGNORE,
-                ));
-            }
-        });
+            border,
+            0.0,
+        ),
+        BackgroundColor(state.style.panel.unwrap_or(look.box_background)),
+        Pickable::IGNORE,
+    ));
+    if border > 0.0 {
+        frame.insert(BorderColor::all(look.map_border));
+    }
+    insert_outline(&mut frame, look.box_outline, look.box_outline_width);
+    frame.with_children(|map| {
+        for wall in &state.map.rects {
+            let min = wall.min.min(wall.max).clamp(Vec2::ZERO, Vec2::ONE);
+            let max = wall.min.max(wall.max).clamp(Vec2::ZERO, Vec2::ONE);
+            map.spawn((
+                absolute(PanelRect {
+                    left: min.x * size,
+                    top: min.y * size,
+                    width: ((max.x - min.x) * size).max(1.0),
+                    height: ((max.y - min.y) * size).max(1.0),
+                }),
+                BackgroundColor(wall.color),
+                Pickable::IGNORE,
+            ));
+        }
+        for marker in state.map.markers.iter().filter(|marker| inside(marker.at)) {
+            let half = marker.size / 2.0;
+            map.spawn((
+                absolute(PanelRect {
+                    left: marker.at.x * size - half,
+                    top: marker.at.y * size - half,
+                    width: marker.size,
+                    height: marker.size,
+                }),
+                BackgroundColor(marker.color),
+                Pickable::IGNORE,
+            ));
+        }
+    });
 }
 
 /// Reads argument `index` as a finite number, naming `what` in the error.

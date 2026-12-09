@@ -40,14 +40,14 @@ const NET_NEVER = [
     "animation", "audio", "camera", "character_outfit", "crystal_visual", "disc_visual", "ground_rect_visual",
     "gpu_pipeline_errors", "headless", "hit_flash", "material", "material_glow", "mipmapped_image", "model",
     "motion_record", "navigation_commands", "perf", "prefab", "records", "shader_material", "snapshot", "storage",
-    "ui_grids", "ui_hide_all", "ui_hud_boxes", "platform/native_bots", "platform/native_records",
+    "ui_grids", "ui_hide_all", "ui_hud_boxes", "ui_theme", "platform/native_bots", "platform/native_records",
     "platform/wasm_tests", "platform/wasm_text_fields", "net/harness",
   ].map((file) => `crates/retreat_engine/src/${file}.rs`),
-  ...["animation_playback", "game_camera", "navigation", "record_store", "save_store", "sound_playback", "ui_grid", "visuals"].map(
+  ...["animation_playback", "game_camera", "navigation", "record_store", "save_store", "sound_playback", "ui_grid", "ui_theme", "visuals"].map(
     (file) => `crates/retreat_engine_api/src/${file}.rs`,
   ),
   // Sandbox demos no network scenario plays.
-  ...["greeting", "hud_boxes", "item_grids", "stripes_material"].map((file) => `sandbox/src/${file}.rs`),
+  ...["greeting", "hud_boxes", "item_grids", "stripes_material", "ui_theme_demo"].map((file) => `sandbox/src/${file}.rs`),
   "**/*.md",
 ];
 /** Watched by every network scenario. */
@@ -115,6 +115,8 @@ export const ENGINE_GATES = [
   browserCheck("item_grids", "scripts/verify/item_grids.cmds"),
   browserCheck("perf", "scripts/verify/perf.cmds"),
   browserCheck("hud_boxes", "scripts/verify/hud_boxes.cmds"),
+  // Theme fonts over HTTP, gradients, borders and shadows in WebGL2.
+  browserCheck("ui_theme", "scripts/verify/ui_theme.cmds"),
   browserCheck("cursor", "scripts/verify/cursor.cmds", ["--click-for-pointer-lock"]),
   browserCheck("text_field_page", "scripts/verify/browser/text_field_page.cmds", ["--type-into-field", "Ada"]),
   // The wasm-bindgen tests, in headless Chrome without a chromedriver (decided 2026-12-08: run_wasm_tests.mjs).

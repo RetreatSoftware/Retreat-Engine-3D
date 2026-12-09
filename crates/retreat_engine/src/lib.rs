@@ -60,6 +60,7 @@ mod ui_hud;
 mod ui_hud_boxes;
 mod ui_panels;
 mod ui_text_fields;
+mod ui_theme;
 mod visual_effects;
 mod visuals;
 

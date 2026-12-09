@@ -14,6 +14,7 @@ mod scene;
 mod stripes_material;
 mod tally;
 mod toolbar;
+mod ui_theme_demo;
 mod walker;
 mod walker_combat;
 mod walker_rocket;
@@ -42,6 +43,8 @@ fn add_sandbox_plugins(app: &mut App) {
     app.add_plugins(hud_boxes::HudBoxesPlugin);
     // A demo of item grid windows (`sandbox.grids_show`, `sandbox.grid_put`).
     app.add_plugins(item_grids::ItemGridsPlugin);
+    // A demo UI theme (`sandbox.ui_theme demo|default`).
+    app.add_plugins(ui_theme_demo::UiThemeDemoPlugin);
     app.add_plugins((
         scene::SandboxScenePlugin,
         stripes_material::StripesMaterialPlugin,

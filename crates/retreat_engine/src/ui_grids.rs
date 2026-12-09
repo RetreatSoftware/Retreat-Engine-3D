@@ -30,20 +30,34 @@ use crate::asset_paths::{load_asset, resolve_asset_location};
 use crate::command_dispatch::dispatch_command_line;
 use crate::platform::HAS_FILE_SYSTEM;
 use crate::ui_panels::UiClickTarget;
+use crate::ui_theme::{
+    FontRole, UiThemeFonts, ensure_ui_theme, framed_node, insert_frame, theme_font, with_border,
+};
+use retreat_engine_api::{UiTheme, item_tile_colors, tooltip_border};
 
-const WINDOW_COLOR: Color = Color::srgba(0.08, 0.09, 0.11, 0.92);
-const CELL_COLOR: Color = Color::srgb(0.17, 0.18, 0.21);
-/// The lines between cells: the cell area's own opaque background, seen in the gaps. Opaque so
-/// the lines look the same over any scene (found 2026-11-28: with the see-through window
-/// background in the gaps, a row in front of a dark wall or sky showed no lines at all).
-const GRID_LINE_COLOR: Color = Color::srgb(0.34, 0.36, 0.41);
-const SLOT_COLOR: Color = Color::srgb(0.20, 0.21, 0.25);
-const SLOT_LABEL_COLOR: Color = Color::srgb(0.55, 0.56, 0.60);
-const TITLE_COLOR: Color = Color::WHITE;
-const FOOTER_COLOR: Color = Color::srgb(0.95, 0.85, 0.45);
-const SCROLL_TRACK_COLOR: Color = Color::srgb(0.14, 0.15, 0.17);
-const SCROLL_THUMB_COLOR: Color = Color::srgb(0.45, 0.47, 0.52);
-const TOOLTIP_COLOR: Color = Color::srgba(0.03, 0.03, 0.04, 0.95);
+/// The theme and its fonts, passed to the drawing functions.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    theme: &'a UiTheme,
+    fonts: &'a UiThemeFonts,
+}
+
+/// `rect` moved by `-by` on both axes: children of a node with a border are placed inside the
+/// border, so a layout rect relative to the node's outer corner is moved by the border width to
+/// land on the same screen pixels.
+fn inside_border(rect: PanelRect, by: f32) -> PanelRect {
+    PanelRect {
+        left: rect.left - by,
+        top: rect.top - by,
+        ..rect
+    }
+}
+
+// Colors and frames come from the contract's `UiTheme` (`theme.window`, `theme.tooltip`,
+// `theme.grid`). The lines between cells are the cell area's own opaque background
+// (`theme.grid.line`), seen in the gaps. Opaque so the lines look the same over any scene (found
+// 2026-11-28: with the see-through window background in the gaps, a row in front of a dark wall or
+// sky showed no lines at all).
 const FITS_COLOR: Color = Color::srgba(0.2, 0.8, 0.3, 0.45);
 const BLOCKED_COLOR: Color = Color::srgba(0.9, 0.2, 0.2, 0.45);
 /// How much of an item's look stays while it is dragged away from its place.
@@ -64,6 +78,7 @@ impl Plugin for UiGridsPlugin {
     fn build(&self, app: &mut App) {
         // The wheel is read even in apps without input (tests); adding it twice is harmless.
         app.add_message::<MouseWheel>();
+        ensure_ui_theme(app);
         app.init_resource::<UiGrids>()
             .init_resource::<PendingGridDrops>()
             .init_resource::<GridImages>()
@@ -249,10 +264,6 @@ fn inset(rect: PanelRect, by: f32) -> PanelRect {
     }
 }
 
-fn with_alpha(color: Color, alpha: f32) -> Color {
-    color.with_alpha(color.alpha() * alpha)
-}
-
 /// The icon of `path`, loaded once; `None` (and a warning) for a path that cannot be an icon.
 fn image_handle(
     images: &mut GridImages,
@@ -278,6 +289,7 @@ fn image_handle(
 
 /// Spawns the look of `item` filling `rect` (relative to the parent): background, icon turned with
 /// the item, label. `upright` is the icon's unturned size; `None` fills the rect (a slot).
+#[allow(clippy::too_many_arguments)]
 fn spawn_item_look(
     parent: &mut ChildSpawnerCommands,
     item: &UiGridItem,
@@ -286,65 +298,79 @@ fn spawn_item_look(
     upright: Option<Vec2>,
     alpha: f32,
     icon: Option<Handle<Image>>,
+    theme_look: Look,
 ) {
     let shown = inset(rect, CELL_INSET);
-    parent
-        .spawn((
-            node_at(shown),
-            BackgroundColor(with_alpha(item.color, alpha)),
-            Pickable::IGNORE,
-        ))
-        .with_children(|look| {
-            if let Some(handle) = icon {
-                let size = match upright {
-                    Some(size) if rotated => size - Vec2::splat(2.0 * CELL_INSET),
-                    _ => Vec2::new(shown.width, shown.height),
-                };
-                let icon_rect = PanelRect {
+    let grid = &theme_look.theme.grid;
+    let border = grid.item_border_width;
+    let (fill, edge) = item_tile_colors(item.color, grid, alpha);
+    let mut tile = parent.spawn((
+        with_border(node_at(shown), border, 0.0),
+        BackgroundColor(fill),
+        Pickable::IGNORE,
+    ));
+    if border > 0.0 {
+        tile.insert(BorderColor::all(edge));
+    }
+    tile.with_children(|look| {
+        if let Some(handle) = icon {
+            let size = match upright {
+                Some(size) if rotated => size - Vec2::splat(2.0 * CELL_INSET),
+                _ => Vec2::new(shown.width, shown.height),
+            };
+            let icon_rect = inside_border(
+                PanelRect {
                     left: (shown.width - size.x) / 2.0,
                     top: (shown.height - size.y) / 2.0,
                     width: size.x,
                     height: size.y,
-                };
-                let mut image = ImageNode::new(handle);
-                // The icon takes the item's cells whatever its own proportions.
-                image.image_mode = bevy::ui::widget::NodeImageMode::Stretch;
-                image.color = Color::WHITE.with_alpha(alpha);
-                let turn = if rotated && upright.is_some() {
-                    UiTransform::from_rotation(Rot2::degrees(90.0))
-                } else {
-                    UiTransform::IDENTITY
-                };
-                look.spawn((node_at(icon_rect), image, turn, Pickable::IGNORE));
-            }
-            if !item.label.is_empty() {
-                look.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(3.0),
-                        bottom: px(1.0),
-                        ..default()
-                    },
-                    Text::new(item.label.clone()),
-                    TextFont::from_font_size(LABEL_TEXT_SIZE),
-                    TextColor(Color::WHITE.with_alpha(alpha)),
-                    Pickable::IGNORE,
-                ));
-            }
-        });
+                },
+                border,
+            );
+            let mut image = ImageNode::new(handle);
+            // The icon takes the item's cells whatever its own proportions.
+            image.image_mode = bevy::ui::widget::NodeImageMode::Stretch;
+            image.color = Color::WHITE.with_alpha(alpha);
+            let turn = if rotated && upright.is_some() {
+                UiTransform::from_rotation(Rot2::degrees(90.0))
+            } else {
+                UiTransform::IDENTITY
+            };
+            look.spawn((node_at(icon_rect), image, turn, Pickable::IGNORE));
+        }
+        if !item.label.is_empty() {
+            look.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(3.0),
+                    bottom: px(1.0),
+                    ..default()
+                },
+                Text::new(item.label.clone()),
+                theme_font(
+                    theme_look.theme,
+                    theme_look.fonts,
+                    FontRole::Body,
+                    LABEL_TEXT_SIZE,
+                ),
+                TextColor(theme_look.theme.text_color.with_alpha(alpha)),
+                Pickable::IGNORE,
+            ));
+        }
+    });
 }
 
 fn spawn_text(
     parent: &mut ChildSpawnerCommands,
     rect: PanelRect,
     text: &str,
-    size: f32,
+    font: TextFont,
     color: Color,
 ) {
     parent.spawn((
         node_at(rect),
         Text::new(text.to_string()),
-        TextFont::from_font_size(size),
+        font,
         TextColor(color),
         Pickable::IGNORE,
     ));
@@ -358,6 +384,8 @@ struct WindowsShown {
     dragged: Option<(String, String)>,
     viewport: Vec2,
     reserved: ReservedRoom,
+    /// The look they are drawn in (a changed theme redraws them).
+    theme: UiTheme,
 }
 
 /// What the overlay layer shows.
@@ -368,7 +396,12 @@ struct OverlayShown {
     windows: Option<WindowsShown>,
 }
 
-fn windows_shown(grids: &UiGrids, viewport: Vec2, reserved: ReservedRoom) -> WindowsShown {
+fn windows_shown(
+    grids: &UiGrids,
+    viewport: Vec2,
+    reserved: ReservedRoom,
+    theme: &UiTheme,
+) -> WindowsShown {
     WindowsShown {
         views: grids
             .views()
@@ -380,6 +413,7 @@ fn windows_shown(grids: &UiGrids, viewport: Vec2, reserved: ReservedRoom) -> Win
             .map(|drag| (drag.grid.clone(), drag.item.clone())),
         viewport,
         reserved,
+        theme: theme.clone(),
     }
 }
 
@@ -396,7 +430,13 @@ fn rebuild_windows_when_needed(
     asset_server: Option<Res<AssetServer>>,
     mut images: ResMut<GridImages>,
     mut last: Local<Option<WindowsShown>>,
+    theme: Res<UiTheme>,
+    fonts: Res<UiThemeFonts>,
 ) {
+    let look = Look {
+        theme: &theme,
+        fonts: &fonts,
+    };
     let Some(viewport) = viewport(&cameras) else {
         return;
     };
@@ -404,6 +444,8 @@ fn rebuild_windows_when_needed(
         || hud.as_ref().is_some_and(|hud| hud.is_changed());
     if !grids.is_changed()
         && !panels_changed
+        && !theme.is_changed()
+        && !fonts.is_changed()
         && last
             .as_ref()
             .is_some_and(|shown| shown.viewport == viewport)
@@ -411,7 +453,7 @@ fn rebuild_windows_when_needed(
         return;
     }
     let reserved = reserved_room(panels.as_deref(), hud.as_deref(), viewport);
-    let shown = windows_shown(&grids, viewport, reserved);
+    let shown = windows_shown(&grids, viewport, reserved, &theme);
     if last.as_ref() == Some(&shown) {
         return;
     }
@@ -450,11 +492,21 @@ fn rebuild_windows_when_needed(
                 };
                 let icons: Vec<Option<Handle<Image>>> =
                     view.items.iter().map(|item| icon(&item.image)).collect();
-                spawn_window(root, view, window, layout.cell, scroll, dragged, icons);
+                spawn_window(
+                    root,
+                    view,
+                    window,
+                    layout.cell,
+                    scroll,
+                    dragged,
+                    icons,
+                    look,
+                );
             }
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_window(
     root: &mut ChildSpawnerCommands,
     view: &UiGridView,
@@ -463,36 +515,81 @@ fn spawn_window(
     scroll: u32,
     dragged: Option<(&str, &str)>,
     icons: Vec<Option<Handle<Image>>>,
+    look: Look,
 ) {
-    root.spawn((
+    let (theme, fonts) = (look.theme, look.fonts);
+    let frame_look = &theme.window;
+    let mut window_entity = root.spawn((
         Name::new(format!("ui/grid/{}", window.grid)),
-        node_at(window.rect),
-        BackgroundColor(WINDOW_COLOR),
+        framed_node(frame_look, node_at(window.rect)),
         // The window takes clicks: a press on it runs no input action (no cursor capture).
         UiClickTarget,
-    ))
-    .with_children(|frame| {
-        let at = |rect: PanelRect| relative(rect, window.rect);
-        spawn_text(
-            frame,
-            at(window.title),
-            &view.title,
-            GRID_TITLE_TEXT_SIZE,
-            TITLE_COLOR,
-        );
+    ));
+    insert_frame(&mut window_entity, frame_look);
+    window_entity.with_children(|frame| {
+        // Layout rects are relative to the window's outer corner; children sit inside the border.
+        let border = frame_look.border_width;
+        let at = |rect: PanelRect| inside_border(relative(rect, window.rect), border);
+        if let Some(band) = frame_look.header {
+            // The title's band reaches the window's sides and top, with a rule under it.
+            let title = at(window.title);
+            let band_rect = PanelRect {
+                left: 0.0,
+                top: 0.0,
+                width: (window.rect.width - 2.0 * border).max(0.0),
+                height: (title.top + title.height).max(0.0),
+            };
+            frame.spawn((node_at(band_rect), BackgroundColor(band), Pickable::IGNORE));
+            frame.spawn((
+                node_at(PanelRect {
+                    top: band_rect.height,
+                    height: 1.0,
+                    ..band_rect
+                }),
+                BackgroundColor(frame_look.border),
+                Pickable::IGNORE,
+            ));
+        }
+        let title_font = theme_font(theme, fonts, FontRole::Title, GRID_TITLE_TEXT_SIZE);
+        if frame_look.header.is_some() {
+            // On a band the title is centered in it from top to bottom (the band is taller than
+            // the text); without one it keeps the old top-left place.
+            frame
+                .spawn((
+                    Node {
+                        align_items: AlignItems::Center,
+                        ..node_at(at(window.title))
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_child((
+                    Text::new(view.title.clone()),
+                    title_font,
+                    TextColor(theme.title_color),
+                    Pickable::IGNORE,
+                ));
+        } else {
+            spawn_text(
+                frame,
+                at(window.title),
+                &view.title,
+                title_font,
+                theme.title_color,
+            );
+        }
         if let Some(footer) = window.footer {
             spawn_text(
                 frame,
                 at(footer),
                 &view.footer,
-                GRID_FOOTER_TEXT_SIZE,
-                FOOTER_COLOR,
+                theme_font(theme, fonts, FontRole::Body, GRID_FOOTER_TEXT_SIZE),
+                theme.grid.footer,
             );
         }
         if let Some(track) = window.scrollbar {
             frame.spawn((
                 node_at(at(track)),
-                BackgroundColor(SCROLL_TRACK_COLOR),
+                BackgroundColor(theme.grid.scroll_track),
                 Pickable::IGNORE,
             ));
             let rows = view.rows as f32;
@@ -503,13 +600,13 @@ fn spawn_window(
             };
             frame.spawn((
                 node_at(at(thumb)),
-                BackgroundColor(SCROLL_THUMB_COLOR),
+                BackgroundColor(theme.grid.scroll_thumb),
                 Pickable::IGNORE,
             ));
         }
         // Cells are drawn inset on an opaque line color; slots stand on the window itself.
         let lines = match view.shape {
-            UiGridShape::Cells => GRID_LINE_COLOR,
+            UiGridShape::Cells => theme.grid.line,
             UiGridShape::Slots(_) => Color::NONE,
         };
         frame
@@ -532,7 +629,7 @@ fn spawn_window(
                                     cells_rect(window, cell, scroll, column, row, UVec2::ONE);
                                 cells.spawn((
                                     node_at(inset(inside(rect), CELL_INSET)),
-                                    BackgroundColor(CELL_COLOR),
+                                    BackgroundColor(theme.grid.cell),
                                     Pickable::IGNORE,
                                 ));
                             }
@@ -541,18 +638,25 @@ fn spawn_window(
                     UiGridShape::Slots(slots) => {
                         for slot in slots {
                             let rect = cells_rect(window, cell, scroll, slot.x, slot.y, slot.size);
-                            cells
-                                .spawn((
+                            let slot_border = theme.grid.slot_border_width;
+                            let mut slot_entity = cells.spawn((
+                                with_border(
                                     node_at(inset(inside(rect), SLOT_INSET)),
-                                    BackgroundColor(SLOT_COLOR),
-                                    Pickable::IGNORE,
-                                ))
-                                .with_child((
-                                    Text::new(slot.label.clone()),
-                                    TextFont::from_font_size(LABEL_TEXT_SIZE),
-                                    TextColor(SLOT_LABEL_COLOR),
-                                    Pickable::IGNORE,
-                                ));
+                                    slot_border,
+                                    0.0,
+                                ),
+                                BackgroundColor(theme.grid.slot),
+                                Pickable::IGNORE,
+                            ));
+                            if slot_border > 0.0 {
+                                slot_entity.insert(BorderColor::all(theme.grid.slot_border));
+                            }
+                            slot_entity.with_child((
+                                Text::new(slot.label.clone()),
+                                theme_font(theme, fonts, FontRole::Body, LABEL_TEXT_SIZE),
+                                TextColor(theme.grid.slot_label),
+                                Pickable::IGNORE,
+                            ));
                         }
                     }
                 }
@@ -572,7 +676,7 @@ fn spawn_window(
                     };
                     let upright = matches!(view.shape, UiGridShape::Cells)
                         .then(|| item.size.as_vec2() * cell);
-                    spawn_item_look(cells, item, rect, item.rotated, upright, alpha, icon);
+                    spawn_item_look(cells, item, rect, item.rotated, upright, alpha, icon, look);
                 }
             });
     });
@@ -590,20 +694,31 @@ fn rebuild_overlay_when_needed(
     asset_server: Option<Res<AssetServer>>,
     mut images: ResMut<GridImages>,
     mut last: Local<Option<OverlayShown>>,
+    theme: Res<UiTheme>,
+    fonts: Res<UiThemeFonts>,
 ) {
+    let look = Look {
+        theme: &theme,
+        fonts: &fonts,
+    };
     let Some(viewport) = viewport(&cameras) else {
         return;
     };
     let panels_changed = panels.as_ref().is_some_and(|panels| panels.is_changed())
         || hud.as_ref().is_some_and(|hud| hud.is_changed());
-    if !grids.is_changed() && !panels_changed && last.is_some() {
+    if !grids.is_changed()
+        && !panels_changed
+        && !theme.is_changed()
+        && !fonts.is_changed()
+        && last.is_some()
+    {
         return;
     }
     let reserved = reserved_room(panels.as_deref(), hud.as_deref(), viewport);
     let shown = OverlayShown {
         hovered: grids.hovered().map(|(g, i)| (g.to_string(), i.to_string())),
         drag: grids.drag().cloned(),
-        windows: Some(windows_shown(&grids, viewport, reserved)),
+        windows: Some(windows_shown(&grids, viewport, reserved, &theme)),
     };
     if last.as_ref() == Some(&shown) {
         return;
@@ -671,6 +786,7 @@ fn rebuild_overlay_when_needed(
                     upright,
                     GHOST_ALPHA,
                     icon,
+                    look,
                 );
             }
             None => {
@@ -697,6 +813,7 @@ fn rebuild_overlay_when_needed(
                             Some(upright),
                             GHOST_ALPHA,
                             icon,
+                            look,
                         );
                     });
             }
@@ -714,32 +831,44 @@ fn rebuild_overlay_when_needed(
     };
     let anchor = item_rect(view, window, layout.cell, grids.scroll(grid), item);
     let rect = tooltip_rect(anchor, item.tooltip.len(), viewport);
+    let frame_look = retreat_engine_api::UiFrameLook {
+        border: tooltip_border(item.tooltip.first().map(|line| line.color), &theme),
+        ..theme.tooltip
+    };
     root.with_children(|overlay| {
-        overlay
-            .spawn((
-                Name::new("ui/grid_tooltip"),
-                node_at(rect),
-                BackgroundColor(TOOLTIP_COLOR),
-                Pickable::IGNORE,
-            ))
-            .with_children(|tooltip| {
-                for (index, line) in item.tooltip.iter().enumerate() {
-                    let line_rect = PanelRect {
+        let mut tooltip_entity = overlay.spawn((
+            Name::new("ui/grid_tooltip"),
+            framed_node(&frame_look, node_at(rect)),
+            Pickable::IGNORE,
+        ));
+        insert_frame(&mut tooltip_entity, &frame_look);
+        tooltip_entity.with_children(|tooltip| {
+            for (index, line) in item.tooltip.iter().enumerate() {
+                let line_rect = inside_border(
+                    PanelRect {
                         left: retreat_engine_api::GRID_PADDING,
                         top: retreat_engine_api::GRID_PADDING
                             + index as f32 * retreat_engine_api::TOOLTIP_LINE_HEIGHT,
                         width: rect.width - 2.0 * retreat_engine_api::GRID_PADDING,
                         height: retreat_engine_api::TOOLTIP_LINE_HEIGHT,
-                    };
-                    spawn_text(
-                        tooltip,
-                        line_rect,
-                        &line.text,
-                        TOOLTIP_TEXT_SIZE,
-                        line.color,
-                    );
-                }
-            });
+                    },
+                    frame_look.border_width,
+                );
+                // The first line is the tooltip's title (an item's name): the title font.
+                let role = if index == 0 {
+                    FontRole::Title
+                } else {
+                    FontRole::Body
+                };
+                spawn_text(
+                    tooltip,
+                    line_rect,
+                    &line.text,
+                    theme_font(look.theme, look.fonts, role, TOOLTIP_TEXT_SIZE),
+                    line.color,
+                );
+            }
+        });
     });
 }
 
@@ -1319,11 +1448,12 @@ fn assert_grid_lines_command(world: &mut World, args: &CommandArgs) -> CommandRe
                 "`{grid}` is not drawn yet (no `{name}`; windows are built only where there is a                  camera: wait a frame, and do not use --no-render)"
             ))
         })?;
-    if grid_lines_always_show(background, CELL_COLOR) {
+    let cell_color = world.resource::<UiTheme>().grid.cell;
+    if grid_lines_always_show(background, cell_color) {
         Ok(CommandOutcome::Continue)
     } else {
         Err(args.failure(format!(
-            "the lines of `{grid}` are {background:?} on cells {CELL_COLOR:?}: not opaque or too              close to the cells, so they vanish over some scenes"
+            "the lines of `{grid}` are {background:?} on cells {cell_color:?}: not opaque or too              close to the cells, so they vanish over some scenes"
         )))
     }
 }
@@ -1364,9 +1494,11 @@ mod tests {
 
     #[test]
     fn grid_lines_show_over_any_scene_only_when_opaque_and_distinct() {
-        assert!(grid_lines_always_show(GRID_LINE_COLOR, CELL_COLOR));
+        let theme = UiTheme::default();
+        let (line, cell) = (theme.grid.line, theme.grid.cell);
+        assert!(grid_lines_always_show(line, cell));
         // The old look: the see-through window color in the gaps.
-        assert!(!grid_lines_always_show(WINDOW_COLOR, CELL_COLOR));
-        assert!(!grid_lines_always_show(CELL_COLOR, CELL_COLOR));
+        assert!(!grid_lines_always_show(theme.window.fill, cell));
+        assert!(!grid_lines_always_show(cell, cell));
     }
 }

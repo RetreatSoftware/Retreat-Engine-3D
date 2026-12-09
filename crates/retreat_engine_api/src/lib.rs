@@ -95,6 +95,7 @@ mod sound_playback;
 mod ui_grid;
 mod ui_hud;
 mod ui_panel;
+mod ui_theme;
 mod visual_effects;
 mod visuals;
 
@@ -184,6 +185,10 @@ pub use ui_panel::{
     PANEL_GAP, PANEL_MARGIN, PanelAnchor, PanelDirection, PanelLayout, PanelRect,
     ROW_MAX_BUTTON_WIDTH, TITLE_HEIGHT, UiButtonEntry, UiPanel, UiPanels, UiTextField,
     UiTextFields, compute_panel_layout, fit_text_field, text_field_submit_line, visible_entries,
+};
+pub use ui_theme::{
+    UiButtonLook, UiFieldLook, UiFrameLook, UiGridLook, UiHudLook, UiLoadingLook, UiTheme,
+    hud_panel_fill, item_tile_colors, tooltip_border,
 };
 pub use visual_effects::{EFFECT_MEMORY_TICKS, EffectTime, VisualEffect, VisualEffects};
 pub use visuals::{

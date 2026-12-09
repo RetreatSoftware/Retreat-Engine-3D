@@ -42,11 +42,8 @@ pub type ArtZoneFreed = fn(&mut World, &str);
 /// Name of the loading screen's root node.
 pub const ART_LOADING_SCREEN_NAME: &str = "art_loading_screen";
 
-/// Color of the loading screen (opaque: nothing undrawn shows through).
-const LOADING_SCREEN_COLOR: Color = Color::srgb(0.05, 0.05, 0.07);
-
-/// Text size of the loading screen's line.
-const LOADING_TEXT_SIZE: f32 = 28.0;
+// The loading screen's color (opaque: nothing undrawn shows through), text color and size are
+// the contract's `UiTheme::loading`.
 
 /// One registered zone.
 struct RegisteredArtZone {
@@ -232,6 +229,7 @@ pub struct ArtZonesPlugin;
 
 impl Plugin for ArtZonesPlugin {
     fn build(&self, app: &mut App) {
+        crate::ui_theme::ensure_ui_theme(app);
         app.init_resource::<ArtZoneRegistry>()
             .init_resource::<WantedArtZones>()
             .init_resource::<RequiredArtZones>()
@@ -385,6 +383,13 @@ fn update_art_loading_hold(world: &mut World) {
 }
 
 fn spawn_loading_screen(world: &mut World) {
+    let theme = world.resource::<retreat_engine_api::UiTheme>().clone();
+    let font = crate::ui_theme::theme_font(
+        &theme,
+        world.resource::<crate::ui_theme::UiThemeFonts>(),
+        crate::ui_theme::FontRole::Title,
+        theme.loading.text_size,
+    );
     world
         .spawn((
             Name::new(ART_LOADING_SCREEN_NAME),
@@ -397,13 +402,9 @@ fn spawn_loading_screen(world: &mut World) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(LOADING_SCREEN_COLOR),
+            BackgroundColor(theme.loading.fill),
         ))
-        .with_child((
-            Text::new("Loading…"),
-            TextFont::from_font_size(LOADING_TEXT_SIZE),
-            TextColor(Color::WHITE),
-        ));
+        .with_child((Text::new("Loading…"), font, TextColor(theme.loading.text)));
 }
 
 fn registered_zone(

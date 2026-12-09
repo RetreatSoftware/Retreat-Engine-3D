@@ -38,18 +38,18 @@ use bevy::ecs::system::SystemParam;
 use bevy::text::EditableText;
 use retreat_engine_api::AppInputExt;
 
-const BUTTON_COLOR: Color = Color::srgb(0.16, 0.17, 0.20);
-const BUTTON_HOVERED_COLOR: Color = Color::srgb(0.25, 0.27, 0.32);
-const BUTTON_PRESSED_COLOR: Color = Color::srgb(0.35, 0.45, 0.65);
-const BACKDROP_COLOR: Color = Color::srgb(0.07, 0.08, 0.10);
-const BUTTON_TEXT_SIZE: f32 = 16.0;
-const TITLE_TEXT_SIZE: f32 = 20.0;
+use crate::ui_theme::{
+    FontRole, ThemeLook, ensure_ui_theme, framed_node, insert_fill, insert_frame,
+    insert_text_shadow, theme_font, with_border,
+};
+use retreat_engine_api::{UiButtonLook, UiTheme};
 
 /// Adds panel drawing and the `ui.*` commands.
 pub struct UiPanelsPlugin;
 
 impl Plugin for UiPanelsPlugin {
     fn build(&self, app: &mut App) {
+        ensure_ui_theme(app);
         app.add_plugins(UiTextFieldsPlugin);
         app.init_resource::<UiPanels>()
             .init_resource::<PendingPresses>()
@@ -216,12 +216,17 @@ fn rebuild_panels_when_needed(
     mut commands: Commands,
     panels: Res<UiPanels>,
     mut fields: FieldsToRebuild,
-    cameras: Query<&Camera, With<Camera3d>>,
-    roots: Query<Entity, With<PanelRoot>>,
+    targets: PanelTargets,
     mut last: Local<LastBuild>,
     keys: KeyLabels,
+    look: ThemeLook,
 ) {
-    let Some(viewport) = cameras.iter().find_map(Camera::logical_viewport_size) else {
+    let (theme, fonts) = (&*look.theme, &*look.fonts);
+    let Some(viewport) = targets
+        .cameras
+        .iter()
+        .find_map(Camera::logical_viewport_size)
+    else {
         return;
     };
     let viewport_changed = last.viewport != Some(viewport);
@@ -231,7 +236,7 @@ fn rebuild_panels_when_needed(
         .into_iter()
         .map(|label| keys.expand(label))
         .collect();
-    if !panels.is_changed() && !viewport_changed && last.labels == labels {
+    if !panels.is_changed() && !viewport_changed && !look.changed() && last.labels == labels {
         return;
     }
     last.labels = labels;
@@ -246,7 +251,7 @@ fn rebuild_panels_when_needed(
             focused = Some((field.panel, field.field.id));
         }
     }
-    for root in &roots {
+    for root in &targets.roots {
         commands.entity(root).despawn();
     }
     // Panels at one corner stack (`UiPanels::layouts`).
@@ -280,30 +285,64 @@ fn rebuild_panels_when_needed(
                         width: bounds.width + 2.0 * PANEL_GAP,
                         height: bounds.height + 2.0 * PANEL_GAP,
                     };
-                    root.spawn((
-                        node_at(backdrop),
-                        BackgroundColor(BACKDROP_COLOR),
+                    let mut frame = root.spawn((
+                        framed_node(&theme.menu, node_at(backdrop)),
                         Pickable::IGNORE,
                     ));
+                    insert_frame(&mut frame, &theme.menu);
+                    if let (Some(band), Some(title)) = (theme.menu.header, layout.title) {
+                        spawn_header_band(root, theme, band, backdrop, title);
+                    }
                 }
                 if let (Some(title), Some(rect)) = (panel.title, layout.title) {
-                    root.spawn((node_at(rect), Pickable::IGNORE)).with_child((
-                        Text::new(keys.expand(title)),
-                        TextFont::from_font_size(TITLE_TEXT_SIZE),
-                        TextColor(Color::WHITE),
-                    ));
+                    let centered = panel.anchor == PanelAnchor::Center;
+                    let size = if centered {
+                        theme.title_size
+                    } else {
+                        theme.corner_title_size
+                    };
+                    // A corner panel has no backdrop: with a header band in the theme its title
+                    // stands on a small band of its own, centered on one line.
+                    let plaque = theme.menu.header.filter(|_| !centered);
+                    let mut title_box = root.spawn((node_at(rect), Pickable::IGNORE));
+                    if let Some(band) = plaque {
+                        title_box.insert((
+                            Node {
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..with_border(node_at(rect), 1.0, theme.menu.radius)
+                            },
+                            BackgroundColor(band),
+                            BorderColor::all(theme.menu.border),
+                        ));
+                    }
+                    title_box.with_children(|title_box| {
+                        let mut text = title_box.spawn((
+                            Text::new(keys.expand(title)),
+                            theme_font(theme, fonts, FontRole::Title, size),
+                            TextColor(theme.title_color),
+                        ));
+                        // A title on a band must stay one line: a wrapped second line falls
+                        // off the band onto the buttons.
+                        if theme.menu.header.is_some() {
+                            text.insert(TextLayout::linebreak(LineBreak::NoWrap));
+                        }
+                        insert_text_shadow(&mut text, theme);
+                    });
                 }
                 for (field, placed) in panels.text_fields(id).iter().zip(&layout.fields) {
                     let text = current_texts
                         .get(&(id, field.id))
                         .map_or("", String::as_str);
-                    let entity = spawn_text_field(root, id, *field, placed.rect, text);
+                    let entity =
+                        spawn_text_field(root, id, *field, placed.rect, text, theme, fonts);
                     if focused == Some((id, field.id)) {
                         fields.focus.set(entity, FocusCause::Navigated);
                     }
                 }
                 for (entry, button) in entries.iter().zip(&layout.buttons) {
-                    root.spawn((
+                    let look = &theme.button;
+                    let mut button_entity = root.spawn((
                         Name::new(panel_button_name(id, entry.id)),
                         PanelButton {
                             panel: id,
@@ -311,14 +350,22 @@ fn rebuild_panels_when_needed(
                         },
                         UiClickTarget,
                         Button,
-                        node_at(button.rect),
-                        BackgroundColor(BUTTON_COLOR),
+                        with_border(node_at(button.rect), look.border_width, look.radius),
                         Hovered::default(),
-                    ))
-                    .with_child((
+                    ));
+                    insert_fill(&mut button_entity, look.fill, look.fill_bottom);
+                    if look.border_width > 0.0 {
+                        button_entity.insert(BorderColor::all(look.border));
+                    }
+                    let role = if look.title_font {
+                        FontRole::Title
+                    } else {
+                        FontRole::Body
+                    };
+                    button_entity.with_child((
                         Text::new(keys.expand(entry.label)),
-                        TextFont::from_font_size(BUTTON_TEXT_SIZE),
-                        TextColor(Color::WHITE),
+                        theme_font(theme, fonts, role, look.text_size),
+                        TextColor(look.text),
                     ));
                 }
             });
@@ -362,18 +409,88 @@ fn run_activated_button(
     });
 }
 
-/// Hover and press feedback (a handful of buttons: cheap enough to set every frame).
-fn color_buttons(
-    mut buttons: Query<(Has<Pressed>, &Hovered, &mut BackgroundColor), With<PanelButton>>,
+/// Where panels are drawn: the camera giving the view size, and the roots to replace.
+#[derive(SystemParam)]
+struct PanelTargets<'w, 's> {
+    cameras: Query<'w, 's, &'static Camera, With<Camera3d>>,
+    roots: Query<'w, 's, Entity, With<PanelRoot>>,
+}
+
+/// The band behind a centered menu's title, inside the backdrop's border, with a rule in the
+/// border color under it.
+fn spawn_header_band(
+    root: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    band: Color,
+    backdrop: PanelRect,
+    title: PanelRect,
 ) {
-    for (is_pressed, hovered, mut color) in &mut buttons {
-        color.0 = if is_pressed {
-            BUTTON_PRESSED_COLOR
-        } else if hovered.get() {
-            BUTTON_HOVERED_COLOR
-        } else {
-            BUTTON_COLOR
-        };
+    let inset = theme.menu.border_width;
+    let top = backdrop.top + inset;
+    let rect = PanelRect {
+        left: backdrop.left + inset,
+        top,
+        width: backdrop.width - 2.0 * inset,
+        height: (title.top + title.height + PANEL_GAP / 2.0 - top).max(0.0),
+    };
+    root.spawn((node_at(rect), BackgroundColor(band), Pickable::IGNORE));
+    root.spawn((
+        node_at(PanelRect {
+            top: rect.top + rect.height,
+            height: 1.0,
+            ..rect
+        }),
+        BackgroundColor(theme.menu.border),
+        Pickable::IGNORE,
+    ));
+}
+
+/// What a button looks like in one state: fill, optional gradient bottom (normal state only, so
+/// hover and press read as a clear change), border.
+fn button_state_look(
+    look: &UiButtonLook,
+    pressed: bool,
+    hovered: bool,
+) -> (Color, Option<Color>, Color) {
+    if pressed {
+        (look.pressed, None, look.border_hovered)
+    } else if hovered {
+        (look.hovered, None, look.border_hovered)
+    } else {
+        (look.fill, look.fill_bottom, look.border)
+    }
+}
+
+/// Hover and press feedback (a handful of buttons: cheap enough to set every frame).
+#[allow(clippy::type_complexity)]
+fn color_buttons(
+    theme: Res<UiTheme>,
+    mut buttons: Query<
+        (
+            Has<Pressed>,
+            &Hovered,
+            Option<&mut BackgroundColor>,
+            Option<&mut BackgroundGradient>,
+            Option<&mut BorderColor>,
+        ),
+        With<PanelButton>,
+    >,
+) {
+    let look = &theme.button;
+    for (is_pressed, hovered, color, gradient, border) in &mut buttons {
+        let (fill, bottom, edge) = button_state_look(look, is_pressed, hovered.get());
+        if let Some(mut color) = color {
+            color.0 = fill;
+        }
+        if let Some(mut gradient) = gradient {
+            *gradient = BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                ColorStop::new(fill, percent(0)),
+                ColorStop::new(bottom.unwrap_or(fill), percent(100)),
+            ]));
+        }
+        if let Some(mut border) = border {
+            *border = BorderColor::all(edge);
+        }
     }
 }
 
