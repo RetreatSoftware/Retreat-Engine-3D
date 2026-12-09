@@ -27,6 +27,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 import { expandGateList } from "./gate_list.mjs";
+import { applyGatePriority } from "./gate_priority.mjs";
 import { blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
 import { HOLDER_ENV, acquireQuietPc } from "./quiet_pc_lock.mjs";
 import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timing_selection.mjs";
@@ -298,6 +299,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       let timedOut = false;
       const child = spawn(resolveCommand(command), args, { cwd: root, env });
       entry.child = child;
+      applyGatePriority(child.pid, gate.pool, print);
       child.stdout.pipe(log, { end: false });
       child.stderr.pipe(log, { end: false });
       const timer = setTimeout(() => {
