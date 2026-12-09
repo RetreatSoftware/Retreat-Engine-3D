@@ -7,6 +7,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
+const RESET_ATTEMPTS = 5;
+const RESET_RETRY_MS = 3000;
+
 /** The ref a submitter creates in its own repository to keep its commit fetchable (`queue_submit.mjs`). */
 export function submissionRef(id) {
   return `refs/retreat-queue/${id}`;
@@ -38,9 +41,25 @@ export function ensureWorkClone(originUrl, workPath) {
 /** Makes the work clone exactly `origin/<mainBranch>` (ignored files, such as `target/`, stay). */
 export function resetToMain(workPath, mainBranch) {
   git(["fetch", "--quiet", "origin"], workPath);
+  git(["merge", "--abort"], workPath, { allowFail: true }); // a merge a crashed cycle left half done
   git(["checkout", "--quiet", "--force", "--detach", `origin/${mainBranch}`], workPath);
-  git(["reset", "--quiet", "--hard", `origin/${mainBranch}`], workPath);
+  resetHardWithRetries(workPath, mainBranch);
   git(["clean", "--quiet", "-fd"], workPath);
+}
+
+/**
+ * `git reset --hard`, tried a few times: on Windows a process of the previous check (a browser, a server)
+ * can hold a file for a moment after it ends, and the reset fails once with no message (seen 2026-12-09).
+ */
+function resetHardWithRetries(workPath, mainBranch) {
+  for (let attempt = 1; ; attempt += 1) {
+    const { ok, error } = git(["reset", "--quiet", "--hard", `origin/${mainBranch}`], workPath, { allowFail: true });
+    if (ok) return;
+    if (attempt === RESET_ATTEMPTS) {
+      throw new Error(`git reset --hard origin/${mainBranch} failed ${RESET_ATTEMPTS} times in ${workPath} (a process may hold a file there): ${error || "no message"}`);
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RESET_RETRY_MS);
+  }
 }
 
 /** Fetches a submission's commit from the submitter's repository. Returns `{ ok, error }`. */
@@ -58,13 +77,17 @@ export function mergeSubmissions(workPath, entries) {
   const merged = [];
   const conflicts = [];
   for (const entry of entries) {
-    const { ok } = git(["merge", "--quiet", "--no-edit", submissionRef(entry.id)], workPath, { allowFail: true });
+    const { ok, error } = git(["merge", "--quiet", "--no-edit", submissionRef(entry.id)], workPath, { allowFail: true });
     if (ok) {
       merged.push(entry);
-    } else {
-      git(["merge", "--abort"], workPath, { allowFail: true });
-      conflicts.push(entry);
+      continue;
     }
+    // Only files with unmerged entries are a real conflict. Any other merge failure means the clone is in a
+    // bad state: that is the queue's problem, never reported as the submitter's conflict (seen 2026-12-09).
+    const unmerged = git(["diff", "--name-only", "--diff-filter=U"], workPath, { allowFail: true }).output;
+    git(["merge", "--abort"], workPath, { allowFail: true });
+    if (!unmerged) throw new Error(`git merge of ${submissionRef(entry.id)} failed without a conflict in ${workPath}: ${error || "no message"}`);
+    conflicts.push(entry);
   }
   return { merged, conflicts };
 }

@@ -127,6 +127,33 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   return true;
 }
 
+const INFRA_FAILURES_BEFORE_FAIL = 3;
+
+/**
+ * `processQueue`, but an error in the queue itself (git, the disk) never kills the runner or blames a
+ * commit: the batch waits and is tried again, and only after `INFRA_FAILURES_BEFORE_FAIL` errors in a row
+ * does it fail, with a note that says the queue is at fault. `infra` counts errors per first submission id.
+ */
+export async function processQueueSafely({ infra = new Map(), ...options } = {}) {
+  const folder = options.folder ?? queueFolder();
+  const log = options.log ?? console.log;
+  try {
+    const worked = await processQueue({ ...options, folder, log });
+    return worked;
+  } catch (error) {
+    const pending = listPending(folder);
+    const batch = pending.filter((entry) => entry.originUrl === pending[0]?.originUrl);
+    log(`queue: runner error (the queue's own, not a commit's): ${error.message}`);
+    const count = (infra.get(batch[0]?.id) ?? 0) + 1;
+    if (batch[0]) infra.set(batch[0].id, count);
+    for (const entry of batch) {
+      if (count >= INFRA_FAILURES_BEFORE_FAIL) finish(entry, "fail", `queue infrastructure error, not a problem of your commit (${count} times in a row): ${error.message}`, folder);
+      else writeResult({ id: entry.id, status: "waiting", note: `queue error ${count} of ${INFRA_FAILURES_BEFORE_FAIL}, trying again: ${error.message}`, label: entry.label }, folder);
+    }
+    return true;
+  }
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Runs cycles until the queue stays empty for `idleMinutes` (or once). */
@@ -137,10 +164,11 @@ export async function runQueue({ folder = queueFolder(), once = false, idleMinut
   }
   process.once("exit", () => releaseRunner(folder));
   const attempts = new Map();
+  const infra = new Map();
   let idleSince = Date.now();
   try {
     for (;;) {
-      const worked = await processQueue({ folder, checkCommand, log, attempts });
+      const worked = await processQueueSafely({ folder, checkCommand, log, attempts, infra });
       if (worked) {
         idleSince = Date.now();
         if (once) break;

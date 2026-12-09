@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { listPending, readResult } from "./check_queue.mjs";
-import { processQueue } from "./queue_runner.mjs";
+import { enqueue, listPending, readResult } from "./check_queue.mjs";
+import { processQueue, processQueueSafely } from "./queue_runner.mjs";
 import { submitHead } from "./queue_submit.mjs";
 
 const git = (cwd, ...args) => {
@@ -113,6 +113,27 @@ test("submitting with uncommitted changes to tracked files is refused, naming wh
     writeFileSync(join(world.sessions.a, "shared.txt"), "edited, not committed\n");
     assert.throws(() => submitHead(world.sessions.a, world.folder), /uncommitted changes to tracked files; commit them first/);
     assert.equal(readFileSync(join(world.sessions.a, "shared.txt"), "utf8"), "edited, not committed\n");
+  } finally {
+    rmSync(world.root, { recursive: true, force: true });
+  }
+});
+
+test("an error in the queue itself waits and retries, then fails naming the queue, never as a conflict", async () => {
+  const world = makeWorld(["a"]);
+  try {
+    // A submission whose origin cannot be cloned: the runner's own git step fails.
+    enqueue({ id: "01-broken", repoPath: world.sessions.a, originUrl: join(world.root, "does-not-exist.git"), commit: "x", label: "broken" }, world.folder);
+    const infra = new Map();
+    const options = { folder: world.folder, checkCommand: CHECK, log: quiet, infra };
+    await processQueueSafely(options);
+    assert.equal(readResult("01-broken", world.folder).status, "waiting");
+    assert.match(readResult("01-broken", world.folder).note, /queue error 1 of 3/);
+    await processQueueSafely(options);
+    await processQueueSafely(options);
+    const failed = readResult("01-broken", world.folder);
+    assert.equal(failed.status, "fail");
+    assert.match(failed.note, /queue infrastructure error, not a problem of your commit/);
+    assert.equal(listPending(world.folder).length, 0);
   } finally {
     rmSync(world.root, { recursive: true, force: true });
   }
