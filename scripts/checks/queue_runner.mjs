@@ -79,8 +79,10 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   const fetched = [];
   for (const entry of batch) {
     const { ok, error } = fetchSubmission(workPath, entry);
-    if (ok) fetched.push(entry);
-    else finish(entry, "fail", `could not fetch commit ${entry.commit} from ${entry.repoPath}: ${error}`, folder);
+    // A failed fetch is retried like any queue error (it failed once with no message at all, 2026-12-09,
+    // while the commit was there); only after 3 errors in a row does the submission fail.
+    if (!ok) throw new Error(`could not fetch commit ${entry.commit} of ${entry.label} from ${entry.repoPath}: ${error}`);
+    fetched.push(entry);
   }
   resetToMain(workPath, mainBranch);
   const { merged, conflicts } = mergeSubmissions(workPath, fetched);

@@ -7,6 +7,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
+const GIT_START_ATTEMPTS = 4;
+const GIT_START_RETRY_MS = 2000;
 const RESET_ATTEMPTS = 5;
 const RESET_RETRY_MS = 3000;
 
@@ -17,12 +19,27 @@ export function submissionRef(id) {
 
 /** Runs git in `cwd`. Throws with the command and git's message unless `allowFail`. */
 export function git(args, cwd, { allowFail = false } = {}) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  let result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  // A git that did not run at all (no exit status: the process could not start or was killed) is retried:
+  // on a busy PC this happened with no message at all (found 2026-12-09, six empty failures in a row).
+  for (let attempt = 1; result.status === null && attempt < GIT_START_ATTEMPTS; attempt += 1) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, GIT_START_RETRY_MS);
+    result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  }
   const ok = result.status === 0;
   const output = (result.stdout ?? "").trim();
-  const error = (result.stderr ?? "").trim();
+  const error = describeFailure(result);
   if (!ok && !allowFail) throw new Error(`git ${args.join(" ")} (in ${cwd}) failed: ${error || output}`);
   return { ok, output, error };
+}
+
+/** What went wrong in a failed git run: its message, else why it did not run (never an empty string). */
+export function describeFailure(result) {
+  const message = (result.stderr ?? "").trim();
+  if (message) return message;
+  if (result.error) return `could not run git: ${result.error.message}`;
+  if (result.status === null) return `git was ended by signal ${result.signal ?? "unknown"} before it exited`;
+  return result.status === 0 ? "" : `git exited with status ${result.status} and no message`;
 }
 
 /** A folder name for a repository's origin URL (letters, digits and `_`, the tail of the URL). */

@@ -73,3 +73,11 @@ test("one runner at a time: a live holder keeps the role, a dead one is replaced
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test("a git failure never has an empty message", async () => {
+  const { describeFailure } = await import("./queue_git.mjs");
+  assert.match(describeFailure({ status: 1, stderr: "fatal: bad\n" }), /fatal: bad/);
+  assert.match(describeFailure({ status: null, error: new Error("spawn EAGAIN") }), /could not run git: spawn EAGAIN/);
+  assert.match(describeFailure({ status: null, signal: "SIGKILL" }), /ended by signal SIGKILL/);
+  assert.match(describeFailure({ status: 3, stderr: "" }), /status 3 and no message/);
+});
