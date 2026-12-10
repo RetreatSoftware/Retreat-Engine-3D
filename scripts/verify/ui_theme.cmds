@@ -25,7 +25,7 @@
 #                         rimmed badge and a heavy rim over the map.
 
 sandbox.ui_theme demo
-wait_until 600 assert.ui_fonts_loaded
+ui.wait_theme_loaded
 input.tap Escape
 ui.show_panel greeting
 wait 3
@@ -79,7 +79,7 @@ wait 3
 snapshot ui_theme_default
 
 sandbox.ui_theme art
-wait_until 600 assert.ui_fonts_loaded
+ui.wait_theme_loaded
 wait 3
 snapshot ui_theme_art_hud
 ui.hide_widget demo_bar_a

@@ -11,7 +11,11 @@
 //! Fonts and art: `UiThemeAssets` holds the loaded handles; they are loaded again when the theme
 //! changes. A snapshot waits until they are loaded (`snapshot.rs`, [`theme_assets_status`]), so a
 //! picture never shows text in Bevy's fallback font or a frame without its art. Commands:
-//! `assert.ui_fonts_loaded` (fonts and art).
+//! `assert.ui_fonts_loaded` (fonts and art) and `ui.wait_theme_loaded`, which holds the script (no
+//! tick runs) until they are loaded, failing only after `PENDING_WORK_TIMEOUT` of wall-clock time
+//! (added 2026-12-10: the engine's browser `ui_theme.cmds` waited with `wait_until 600
+//! assert.ui_fonts_loaded`, and a page drawing fast frames on a busy PC ran its 600 ticks before
+//! the files arrived; a tick count is no measure of a download).
 
 use bevy::prelude::*;
 use bevy::text::FontWeight;
@@ -19,6 +23,8 @@ use bevy::ui::widget::NodeImageMode;
 use retreat_engine_api::{
     AppCommandExt, CommandArgs, CommandOutcome, CommandResult, UiFrameArt, UiFrameLook, UiTheme,
 };
+
+use crate::PendingCommandWork;
 
 use crate::asset_paths::{load_asset, resolve_asset_location};
 use crate::platform::HAS_FILE_SYSTEM;
@@ -102,6 +108,13 @@ impl Plugin for UiThemePlugin {
                 "assert.ui_fonts_loaded",
                 assert_fonts_loaded_command,
             )
+            .init_resource::<ThemeLoadWaits>()
+            .register_command(
+                "ui.wait_theme_loaded",
+                "ui.wait_theme_loaded",
+                wait_theme_loaded_command,
+            )
+            .add_systems(Update, finish_theme_load_waits)
             // Before `Update`, where every UI is built, so new text gets the theme's font.
             .add_systems(PreUpdate, (load_theme_fonts, load_theme_art));
     }
@@ -248,6 +261,45 @@ fn assert_fonts_loaded_command(world: &mut World, args: &CommandArgs) -> Command
         Ok(false) => Err(args.failure("the UI theme's fonts or art are still loading")),
         Err(message) => Err(args.failure(message)),
     }
+}
+
+/// How many `ui.wait_theme_loaded` lines are waiting (each started one piece of
+/// `PendingCommandWork`, finished once the theme's fonts and art are loaded).
+#[derive(Resource, Debug, Default)]
+struct ThemeLoadWaits {
+    waiting: u32,
+}
+
+/// `ui.wait_theme_loaded`: holds the script until the theme's fonts and art are loaded (finished
+/// by `finish_theme_load_waits`); fails at once when one failed to load.
+fn wait_theme_loaded_command(world: &mut World, args: &CommandArgs) -> CommandResult {
+    args.expect_count(0)?;
+    match theme_assets_status(world) {
+        Ok(true) => {}
+        Ok(false) => {
+            world.resource_mut::<PendingCommandWork>().start();
+            world.resource_mut::<ThemeLoadWaits>().waiting += 1;
+        }
+        Err(message) => return Err(args.failure(message)),
+    }
+    Ok(CommandOutcome::Continue)
+}
+
+/// Lets every `ui.wait_theme_loaded` go on once the theme's fonts and art are loaded, or fails
+/// the script naming the file that failed.
+fn finish_theme_load_waits(world: &mut World) {
+    let waiting = world.resource::<ThemeLoadWaits>().waiting;
+    if waiting == 0 {
+        return;
+    }
+    let status = theme_assets_status(world);
+    let mut pending = world.resource_mut::<PendingCommandWork>();
+    match status {
+        Ok(false) => return,
+        Ok(true) => (0..waiting).for_each(|_| pending.finish()),
+        Err(message) => (0..waiting).for_each(|_| pending.fail(message.clone())),
+    }
+    world.resource_mut::<ThemeLoadWaits>().waiting = 0;
 }
 
 /// The font of a text of `role` at `size` pixels. Without a theme font it is exactly
@@ -402,6 +454,32 @@ mod tests {
         };
         let failure = run_with_theme(theme, "wait_until 1500 assert.ui_fonts_loaded\nquit\n");
         assert_eq!(failure, None);
+    }
+
+    #[test]
+    fn wait_theme_loaded_holds_the_script_until_the_fonts_are_loaded() {
+        let theme = UiTheme {
+            title_font: Some("fonts/Cinzel.ttf"),
+            body_font: Some("fonts/AlegreyaSans-Medium.ttf"),
+            ..default()
+        };
+        // No `wait_until`: the next line runs only once the fonts are in.
+        let failure = run_with_theme(
+            theme,
+            "ui.wait_theme_loaded\nassert.ui_fonts_loaded\nquit\n",
+        );
+        assert_eq!(failure, None);
+    }
+
+    #[test]
+    fn wait_theme_loaded_fails_naming_a_missing_font() {
+        let theme = UiTheme {
+            body_font: Some("fonts/Nowhere.ttf"),
+            ..default()
+        };
+        let failure = run_with_theme(theme, "wait 1\nui.wait_theme_loaded\nquit\n")
+            .expect("a missing font must fail the script");
+        assert!(failure.contains("fonts/Nowhere.ttf"), "{failure}");
     }
 
     #[test]
