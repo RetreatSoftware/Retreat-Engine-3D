@@ -73,13 +73,13 @@ pub(crate) fn platform_config_from(
     }))
 }
 
-/// The path and JSON body of a call. Pure.
-pub(crate) fn request_of(call: &PlatformCall) -> (&'static str, Value) {
+/// The HTTP request of a call (one per endpoint of the website's game API). Pure.
+pub(crate) fn request_of(call: &PlatformCall) -> PlatformRequest {
     match call {
         PlatformCall::DeclareItemTypes {
             schema_version,
             types,
-        } => (
+        } => PlatformRequest::post(
             "/api/v1/game/item-types",
             json!({
                 "schema_version": schema_version,
@@ -92,13 +92,97 @@ pub(crate) fn request_of(call: &PlatformCall) -> (&'static str, Value) {
             player_id,
             type_key,
             idempotency_key,
-        } => (
-            "/api/v1/game/items/grant",
-            json!({
+            attributes,
+        } => {
+            let mut body = json!({
                 "player_id": player_id, "type_key": type_key, "idempotency_key": idempotency_key,
+            });
+            if let Some(attributes) = attributes {
+                // Not JSON: sent as a string, so the platform refuses it with its own message.
+                body["attributes"] = serde_json::from_str(attributes)
+                    .unwrap_or_else(|_| Value::String(attributes.clone()));
+            }
+            PlatformRequest::post("/api/v1/game/items/grant", body)
+        }
+        PlatformCall::ConsumeItem {
+            player_id,
+            item_id,
+            idempotency_key,
+        } => PlatformRequest::post(
+            "/api/v1/game/items/consume",
+            json!({ "player_id": player_id, "item_id": item_id, "idempotency_key": idempotency_key }),
+        ),
+        PlatformCall::ListItems { player_id } => PlatformRequest {
+            method: PlatformMethod::Get,
+            path: format!("/api/v1/game/items?player={}", query_escape(player_id)),
+            body: None,
+        },
+        PlatformCall::DeclareBoards {
+            schema_version,
+            boards,
+        } => PlatformRequest::post(
+            "/api/v1/game/boards",
+            json!({
+                "schema_version": schema_version,
+                "boards": boards.iter().map(|b| json!({
+                    "board_key": b.board_key, "name": b.name, "order": b.order.wire_name(),
+                    "scope": b.scope.wire_name(), "min_value": b.min_value, "max_value": b.max_value,
+                })).collect::<Vec<_>>(),
+            }),
+        ),
+        PlatformCall::ReportScore {
+            player_id,
+            board_key,
+            value,
+            idempotency_key,
+        } => PlatformRequest::post(
+            "/api/v1/game/scores",
+            json!({
+                "player_id": player_id, "board_key": board_key, "value": value,
+                "idempotency_key": idempotency_key,
             }),
         ),
     }
+}
+
+/// HTTP method of a platform request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlatformMethod {
+    Get,
+    Post,
+}
+
+/// One HTTP request to the platform (pure description; the worker sends it).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlatformRequest {
+    pub(crate) method: PlatformMethod,
+    /// Path and query, appended to the platform URL.
+    pub(crate) path: String,
+    /// JSON body of a POST.
+    pub(crate) body: Option<Value>,
+}
+
+impl PlatformRequest {
+    fn post(path: &str, body: Value) -> Self {
+        Self {
+            method: PlatformMethod::Post,
+            path: path.to_string(),
+            body: Some(body),
+        }
+    }
+}
+
+/// Percent-encodes a query value (everything but unreserved characters). Pure.
+pub(crate) fn query_escape(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Whether an HTTP status is worth sending the same request again (429, 5xx). Pure.
@@ -190,24 +274,34 @@ impl PlatformClient {
         Self { config, agent }
     }
 
-    /// POSTs `body` to `path`, resending on transport errors, 429 and 5xx.
+    /// POSTs `body` to `path` (see [`Self::send`]).
     fn post(&self, path: &str, body: &Value) -> Result<String, PlatformError> {
-        let url = format!("{}{path}", self.config.base_url);
-        let text = body.to_string();
+        self.send(&PlatformRequest::post(path, body.clone()))
+    }
+
+    /// Sends `request`, resending on transport errors, 429 and 5xx.
+    fn send(&self, request: &PlatformRequest) -> Result<String, PlatformError> {
+        let url = format!("{}{}", self.config.base_url, request.path);
+        let authorization = format!("Bearer {}", self.config.server_key);
+        let text = request.body.as_ref().map(Value::to_string);
         let mut last = String::new();
         for attempt in 0..=RETRY_DELAYS_MS.len() {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt - 1]));
             }
-            let sent = self
-                .agent
-                .post(&url)
-                .header(
-                    "Authorization",
-                    &format!("Bearer {}", self.config.server_key),
-                )
-                .content_type("application/json")
-                .send(&text);
+            let sent = match (request.method, &text) {
+                (PlatformMethod::Post, Some(text)) => self
+                    .agent
+                    .post(&url)
+                    .header("Authorization", &authorization)
+                    .content_type("application/json")
+                    .send(text),
+                _ => self
+                    .agent
+                    .get(&url)
+                    .header("Authorization", &authorization)
+                    .call(),
+            };
             match sent {
                 Ok(mut response) => {
                     let status = response.status().as_u16();
@@ -262,8 +356,7 @@ fn start_worker(config: PlatformConfig, shared: Arc<Mutex<Shared>>) -> Sender<Jo
             for job in receiver {
                 match job {
                     Job::Call(call) => {
-                        let (path, body) = request_of(&call);
-                        let outcome = client.post(path, &body);
+                        let outcome = client.send(&request_of(&call));
                         shared
                             .lock()
                             .expect("platform shared")
@@ -399,7 +492,9 @@ pub(crate) fn install_platform(app: &mut App, config: PlatformConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use retreat_engine_api::PlatformItemType;
+    use retreat_engine_api::{
+        PlatformBoard, PlatformBoardOrder, PlatformBoardScope, PlatformItemType,
+    };
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
@@ -421,28 +516,95 @@ mod tests {
 
     #[test]
     fn calls_become_the_website_requests() {
-        let (path, body) = request_of(&PlatformCall::GrantItem {
-            player_id: "p_1".into(),
-            type_key: "token".into(),
-            idempotency_key: "run/match-1/p_1".into(),
-        });
-        assert_eq!(path, "/api/v1/game/items/grant");
+        let post = |path: &str, body: Value| PlatformRequest::post(path, body);
         assert_eq!(
-            body,
-            json!({"player_id": "p_1", "type_key": "token", "idempotency_key": "run/match-1/p_1"})
-        );
-        let (path, body) = request_of(&PlatformCall::DeclareItemTypes {
-            schema_version: 2,
-            types: vec![PlatformItemType {
+            request_of(&PlatformCall::GrantItem {
+                player_id: "p_1".into(),
                 type_key: "token".into(),
-                name: "Token".into(),
-                tradable: true,
-            }],
-        });
-        assert_eq!(path, "/api/v1/game/item-types");
+                idempotency_key: "run/match-1/p_1".into(),
+                attributes: None,
+            }),
+            post(
+                "/api/v1/game/items/grant",
+                json!({"player_id": "p_1", "type_key": "token", "idempotency_key": "run/match-1/p_1"})
+            )
+        );
         assert_eq!(
-            body,
-            json!({"schema_version": 2, "types": [{"type_key": "token", "name": "Token", "tradable": true}]})
+            request_of(&PlatformCall::GrantItem {
+                player_id: "p_1".into(),
+                type_key: "token".into(),
+                idempotency_key: "k".into(),
+                attributes: Some(r#"{"level":3}"#.into()),
+            })
+            .body,
+            Some(
+                json!({"player_id": "p_1", "type_key": "token", "idempotency_key": "k", "attributes": {"level": 3}})
+            )
+        );
+        assert_eq!(
+            request_of(&PlatformCall::DeclareItemTypes {
+                schema_version: 2,
+                types: vec![PlatformItemType {
+                    type_key: "token".into(),
+                    name: "Token".into(),
+                    tradable: true,
+                }],
+            }),
+            post(
+                "/api/v1/game/item-types",
+                json!({"schema_version": 2, "types": [{"type_key": "token", "name": "Token", "tradable": true}]})
+            )
+        );
+        assert_eq!(
+            request_of(&PlatformCall::ConsumeItem {
+                player_id: "p_1".into(),
+                item_id: 7,
+                idempotency_key: "k".into(),
+            }),
+            post(
+                "/api/v1/game/items/consume",
+                json!({"player_id": "p_1", "item_id": 7, "idempotency_key": "k"})
+            )
+        );
+        assert_eq!(
+            request_of(&PlatformCall::ListItems {
+                player_id: "p_1 &x".into()
+            }),
+            PlatformRequest {
+                method: PlatformMethod::Get,
+                path: "/api/v1/game/items?player=p_1%20%26x".into(),
+                body: None,
+            }
+        );
+        assert_eq!(
+            request_of(&PlatformCall::DeclareBoards {
+                schema_version: 1,
+                boards: vec![PlatformBoard {
+                    board_key: "wins".into(),
+                    name: "Wins".into(),
+                    order: PlatformBoardOrder::HigherIsBetter,
+                    scope: PlatformBoardScope::Weekly,
+                    min_value: 0,
+                    max_value: 1000,
+                }],
+            }),
+            post(
+                "/api/v1/game/boards",
+                json!({"schema_version": 1, "boards": [{"board_key": "wins", "name": "Wins",
+                    "order": "higher_is_better", "scope": "weekly", "min_value": 0, "max_value": 1000}]})
+            )
+        );
+        assert_eq!(
+            request_of(&PlatformCall::ReportScore {
+                player_id: "p_1".into(),
+                board_key: "wins".into(),
+                value: 4,
+                idempotency_key: "k".into(),
+            }),
+            post(
+                "/api/v1/game/scores",
+                json!({"player_id": "p_1", "board_key": "wins", "value": 4, "idempotency_key": "k"})
+            )
         );
     }
 
@@ -571,6 +733,7 @@ mod tests {
             player_id: "p_1".into(),
             type_key: "token".into(),
             idempotency_key: "k1".into(),
+            attributes: None,
         });
         let replies = wait_for(|| Some(link.take_replies()).filter(|r| !r.is_empty()));
         assert!(
@@ -584,6 +747,25 @@ mod tests {
             assert_eq!(auth, "Bearer rsk_test");
             assert!(body.contains(r#""idempotency_key":"k1""#), "{body}");
         }
+    }
+
+    #[test]
+    fn listing_a_players_items_is_a_get_with_the_key_and_answers_the_platform_json() {
+        let (url, seen) = fake_website(vec![(200, r#"{"items":[]}"#)]);
+        let app = linked_app(url);
+        let link = app.world().resource::<PlatformLink>();
+        link.submit(PlatformCall::ListItems {
+            player_id: "p_1".into(),
+        });
+        let replies = wait_for(|| Some(link.take_replies()).filter(|r| !r.is_empty()));
+        assert_eq!(replies[0].outcome, Ok(r#"{"items":[]}"#.to_string()));
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen[0].0.starts_with("GET /api/v1/game/items?player=p_1 "),
+            "{seen:?}"
+        );
+        assert_eq!(seen[0].1, "Bearer rsk_test");
+        assert!(seen[0].2.is_empty(), "a GET has no body");
     }
 
     #[test]

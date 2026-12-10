@@ -379,7 +379,8 @@ const URL_USAGE: &str = "usage: page URL `?commands=<path to .cmds>&seed=<whole 
 
 /// The play token in a page URL's fragment (`#play_token=<token>`, possibly among other `&` parts),
 /// percent-decoded; `None` without one or when it is empty. The website's Play page frames a build at
-/// `<build_url>#play_token=<token>` (a fragment never reaches a server log or a Referer). Pure.
+/// `<build_url>#play_token=<token>` (a fragment never reaches a server log or a Referer). A platform
+/// feature of every game build: any game launched from the website gets its token this way. Pure.
 pub fn play_token_of_fragment(fragment: &str) -> Option<String> {
     fragment
         .trim_start_matches('#')

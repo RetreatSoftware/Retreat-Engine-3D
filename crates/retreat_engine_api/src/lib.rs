@@ -153,8 +153,10 @@ pub use physics_body::{
 };
 pub use physics_queries::{CastHit, PhysicsCaster, RayCast, ShapeCast, cast_ray, cast_shape};
 pub use platform_link::{
-    NoPlatform, PLATFORM_CALL_KINDS, PLATFORM_ERROR_NO_PLATFORM, PLATFORM_KIND_DECLARE_ITEM_TYPES,
-    PLATFORM_KIND_GRANT_ITEM, PlatformBackend, PlatformCall, PlatformError, PlatformItemType,
+    NoPlatform, PLATFORM_CALL_KINDS, PLATFORM_ERROR_NO_PLATFORM, PLATFORM_KIND_CONSUME_ITEM,
+    PLATFORM_KIND_DECLARE_BOARDS, PLATFORM_KIND_DECLARE_ITEM_TYPES, PLATFORM_KIND_GRANT_ITEM,
+    PLATFORM_KIND_LIST_ITEMS, PLATFORM_KIND_REPORT_SCORE, PlatformBackend, PlatformBoard,
+    PlatformBoardOrder, PlatformBoardScope, PlatformCall, PlatformError, PlatformItemType,
     PlatformLink, PlatformReplied, PlatformReply, PlatformStats, RecordingPlatform,
     add_platform_contract,
 };

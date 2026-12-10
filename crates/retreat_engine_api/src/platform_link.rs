@@ -1,7 +1,10 @@
-//! The platform adapter (FRAMEWORK.md §7): how a game **server** reports economic facts to the
-//! platform (Retreat-Website's server-to-server API, `WEBSITE_SPEC.md` §5.2). Games never change a
-//! balance or move an item between players; they only say "player P obtained an item of type T"
-//! and declare their item types. The platform validates everything.
+//! The platform adapter (FRAMEWORK.md §7): how a game **server** reports facts to the platform
+//! (Retreat-Website's server-to-server API, `WEBSITE_SPEC.md` §5.2). A generic capability of every
+//! game (the user's rule, 2026-12-09: engine and module changes are generic capabilities, never for
+//! one game): one [`PlatformCall`] per endpoint of that API, knowing no game. Games never change a
+//! balance or move an item between players; they declare their item types and boards, say "player
+//! P obtained / used an item" and "player P reached score V", and may list a player's items. The
+//! platform validates everything.
 //!
 //! - [`PlatformLink`] (resource, always present): `submit` a [`PlatformCall`]; it never blocks. The
 //!   engine sends it on a worker thread and writes a [`PlatformReplied`] message when the platform
@@ -35,40 +38,133 @@ pub struct PlatformItemType {
     pub tradable: bool,
 }
 
-/// A call to the platform. Each kind is one server-to-server endpoint.
+/// Which way a board ranks (`order` of `POST /api/v1/game/boards`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlatformBoardOrder {
+    HigherIsBetter,
+    LowerIsBetter,
+}
+
+impl PlatformBoardOrder {
+    /// The platform's name of the order.
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::HigherIsBetter => "higher_is_better",
+            Self::LowerIsBetter => "lower_is_better",
+        }
+    }
+}
+
+/// Over which time a board ranks (`scope` of `POST /api/v1/game/boards`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlatformBoardScope {
+    AllTime,
+    /// ISO weeks (the platform starts a new ranking every Monday, UTC).
+    Weekly,
+}
+
+impl PlatformBoardScope {
+    /// The platform's name of the scope.
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::AllTime => "all_time",
+            Self::Weekly => "weekly",
+        }
+    }
+}
+
+/// One ranking board a game declares (`POST /api/v1/game/boards`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformBoard {
+    /// `^[a-z][a-z0-9_]*$`, at most 40 characters (the platform checks it).
+    pub board_key: String,
+    /// Shown on the game's page.
+    pub name: String,
+    pub order: PlatformBoardOrder,
+    pub scope: PlatformBoardScope,
+    /// Inclusive bounds of a reported value (the platform refuses others).
+    pub min_value: i64,
+    pub max_value: i64,
+}
+
+/// A call to the platform. Each kind is one server-to-server endpoint; every write is idempotent
+/// (by `schema_version` for declarations, by `idempotency_key` otherwise).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlatformCall {
-    /// Declare or update item types (idempotent by `schema_version`: the same version with the same
+    /// Declare or update item types (`POST /api/v1/game/item-types`; the same version with the same
     /// content is a retry; a change needs a higher version).
     DeclareItemTypes {
         schema_version: u32,
         types: Vec<PlatformItemType>,
     },
-    /// "Player `player_id` obtained one item of type `type_key`" (idempotent by `idempotency_key`).
+    /// "Player `player_id` obtained one item of type `type_key`" (`POST /api/v1/game/items/grant`).
+    /// `attributes` is a JSON object as text (at most 4096 bytes; `None` is `{}`), kept by the
+    /// platform with the item and shown to the game when it lists items.
     GrantItem {
         player_id: String,
         type_key: String,
+        idempotency_key: String,
+        attributes: Option<String>,
+    },
+    /// "Player `player_id` used or destroyed item `item_id`" (`POST /api/v1/game/items/consume`).
+    ConsumeItem {
+        player_id: String,
+        item_id: i64,
+        idempotency_key: String,
+    },
+    /// The items player `player_id` holds in this game (`GET /api/v1/game/items?player=`); the
+    /// answer is the platform's JSON list.
+    ListItems { player_id: String },
+    /// Declare or update ranking boards (`POST /api/v1/game/boards`; versioned like item types).
+    DeclareBoards {
+        schema_version: u32,
+        boards: Vec<PlatformBoard>,
+    },
+    /// "Player `player_id` reached `value` on board `board_key`" (`POST /api/v1/game/scores`; the
+    /// platform keeps each player's best).
+    ReportScore {
+        player_id: String,
+        board_key: String,
+        value: i64,
         idempotency_key: String,
     },
 }
 
 impl PlatformCall {
-    /// A short name of the kind: `declare_item_types`, `grant_item` (used by stats and commands).
+    /// A short name of the kind (used by stats and commands): one of [`PLATFORM_CALL_KINDS`].
     pub fn kind(&self) -> &'static str {
         match self {
             Self::DeclareItemTypes { .. } => PLATFORM_KIND_DECLARE_ITEM_TYPES,
             Self::GrantItem { .. } => PLATFORM_KIND_GRANT_ITEM,
+            Self::ConsumeItem { .. } => PLATFORM_KIND_CONSUME_ITEM,
+            Self::ListItems { .. } => PLATFORM_KIND_LIST_ITEMS,
+            Self::DeclareBoards { .. } => PLATFORM_KIND_DECLARE_BOARDS,
+            Self::ReportScore { .. } => PLATFORM_KIND_REPORT_SCORE,
         }
     }
 }
 
-/// [`PlatformCall::kind`] of a declaration.
+/// [`PlatformCall::kind`] of an item type declaration.
 pub const PLATFORM_KIND_DECLARE_ITEM_TYPES: &str = "declare_item_types";
 /// [`PlatformCall::kind`] of a grant.
 pub const PLATFORM_KIND_GRANT_ITEM: &str = "grant_item";
+/// [`PlatformCall::kind`] of a consume.
+pub const PLATFORM_KIND_CONSUME_ITEM: &str = "consume_item";
+/// [`PlatformCall::kind`] of an item listing.
+pub const PLATFORM_KIND_LIST_ITEMS: &str = "list_items";
+/// [`PlatformCall::kind`] of a board declaration.
+pub const PLATFORM_KIND_DECLARE_BOARDS: &str = "declare_boards";
+/// [`PlatformCall::kind`] of a score report.
+pub const PLATFORM_KIND_REPORT_SCORE: &str = "report_score";
 /// Every call kind (commands check their argument against it).
-pub const PLATFORM_CALL_KINDS: [&str; 2] =
-    [PLATFORM_KIND_DECLARE_ITEM_TYPES, PLATFORM_KIND_GRANT_ITEM];
+pub const PLATFORM_CALL_KINDS: [&str; 6] = [
+    PLATFORM_KIND_DECLARE_ITEM_TYPES,
+    PLATFORM_KIND_GRANT_ITEM,
+    PLATFORM_KIND_CONSUME_ITEM,
+    PLATFORM_KIND_LIST_ITEMS,
+    PLATFORM_KIND_DECLARE_BOARDS,
+    PLATFORM_KIND_REPORT_SCORE,
+];
 
 /// Why a call failed: the platform's refusal code (e.g. `player_unknown`, `server_key_revoked`) or
 /// the backend's own (`no_platform`, `platform_unreachable`).
@@ -251,6 +347,7 @@ mod tests {
             player_id: "p_1".to_string(),
             type_key: "token".to_string(),
             idempotency_key: "k".to_string(),
+            attributes: None,
         }
     }
 
