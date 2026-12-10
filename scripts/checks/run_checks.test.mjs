@@ -27,6 +27,10 @@ test("options: fast with verify names and test arguments; mistakes are refused",
   assert.equal(parseCheckArguments([]).base, "origin/main");
   assert.equal(parseCheckArguments(["--timing", "all", "--base", "HEAD~2"]).timing, "all");
   assert.throws(() => parseCheckArguments(["--timing", "some"]), /--timing needs one of auto, all, none/);
+  assert.equal(parseCheckArguments([]).risk, "high");
+  assert.equal(parseCheckArguments(["--risk", "low"]).risk, "low");
+  assert.throws(() => parseCheckArguments(["--risk", "none"]), /--risk needs one of low, medium, high/);
+  assert.throws(() => parseCheckArguments(["--fast", "--risk", "low"]), /does not go with --fast or --only/);
 });
 
 test("the native lane default is a third of the hardware threads, at least one", () => {

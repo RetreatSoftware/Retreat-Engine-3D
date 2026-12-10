@@ -15,6 +15,8 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFile
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { RISK_LEVELS } from "./lane_plan.mjs";
+
 /** The one queue folder of the PC. */
 export function queueFolder() {
   if (process.env.RETREAT_CHECK_QUEUE_DIR) return process.env.RETREAT_CHECK_QUEUE_DIR;
@@ -49,7 +51,25 @@ export function newSubmissionId(now = Date.now()) {
   return `${String(now).padStart(14, "0")}-${suffix}`;
 }
 
-/** Adds a submission `{ id, repoPath, originUrl, commit, label }` to the pending list. */
+/**
+ * The risk a batch is checked at: the highest of its submissions (the user's rule, 2026-12-10: only
+ * high-risk work runs the full check). A submission without a risk (one queued before risks existed)
+ * counts as high.
+ */
+export function batchRisk(entries) {
+  const rank = (entry) => RISK_LEVELS.indexOf(RISK_LEVELS.includes(entry.risk) ? entry.risk : "high");
+  return RISK_LEVELS[Math.max(0, ...entries.map(rank))];
+}
+
+/**
+ * The check command for a risk. High adds nothing, so a repository whose pinned engine runner predates
+ * `--risk` still runs its full check; low and medium need a runner with `--risk` (engine 2026-12-10).
+ */
+export function checkCommandForRisk(baseCommand, risk) {
+  return risk === "high" ? baseCommand : `${baseCommand} --risk ${risk}`;
+}
+
+/** Adds a submission `{ id, repoPath, originUrl, commit, label, risk }` to the pending list. */
 export function enqueue(entry, folder = queueFolder(), now = new Date()) {
   ensureQueueFolders(folder);
   const stored = { ...entry, submittedAt: now.toISOString() };

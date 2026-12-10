@@ -37,6 +37,14 @@ test("the full run selects every full gate; fast selects fmt, test and the named
   assert.deepEqual(names(selectGates(gates, { fast: true, verify: ["verify:b"] })), ["fmt", "build", "test", "verify:b"]);
 });
 
+test("risk levels: low runs tools and Cargo gates, medium adds verify scripts, high runs everything", () => {
+  const gates = sampleGates();
+  assert.deepEqual(names(selectGates(gates, { risk: "low" })), ["fmt", "build", "test", "clippy", "wasm32", "web_build"]);
+  assert.deepEqual(names(selectGates(gates, { risk: "medium" })), ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:a", "verify:b", "verify:c"]);
+  assert.deepEqual(names(selectGates(gates, { risk: "high" })), names(selectGates(gates)));
+  assert.throws(() => selectGates(gates, { risk: "tiny" }), /risk "tiny" must be one of low, medium, high/);
+});
+
 test("only takes names and prefixes plus everything they need; skip removes", () => {
   const gates = sampleGates();
   assert.deepEqual(names(selectGates(gates, { only: ["browser:"] })), ["web_build", "browser:a"]);

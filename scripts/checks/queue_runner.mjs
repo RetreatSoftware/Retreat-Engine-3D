@@ -7,7 +7,8 @@
 // PC. A cycle takes every pending submission of one repository and:
 //   1. merges them onto `origin/main` in its own clone, in submission order (a submission that does not
 //      merge cleanly fails alone: "rebase on origin/main and submit again");
-//   2. runs the full check once on the result (`node scripts/verify/all.mjs`);
+//   2. runs the check once on the result (`node scripts/verify/all.mjs`, with `--risk` at the batch's
+//      highest risk: only high is the full check; `batchRisk`, `checkCommandForRisk`);
 //   3. pass: pushes to `origin/main`; every submission in the batch gets "pass";
 //      fail: bisects the batch (`bisect_prefix.mjs`) to the one submission that broke it, fails only
 //      that one (with its log), pushes the verified submissions before it, and leaves the ones after it
@@ -22,7 +23,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { firstFailingPrefix } from "./bisect_prefix.mjs";
-import { ensureQueueFolders, listPending, queueFolder, releaseRunner, removePending, takeRunner, writeResult } from "./check_queue.mjs";
+import { batchRisk, checkCommandForRisk, ensureQueueFolders, listPending, queueFolder, releaseRunner, removePending, takeRunner, writeResult } from "./check_queue.mjs";
 import {
   dropSubmissionRef,
   ensureWorkClone,
@@ -72,7 +73,9 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   const logName = (suffix) => join(folder, "logs", `${batch[0].id}-${suffix}.log`);
   const setAll = (entries, status, note) => entries.forEach((entry) => writeResult({ id: entry.id, status, note, label: entry.label }, folder));
 
-  log(`queue: batch of ${batch.length} for ${pending[0].originUrl}: ${batch.map((entry) => entry.label).join(", ")}`);
+  const risk = batchRisk(batch);
+  const riskCommand = checkCommandForRisk(checkCommand, risk);
+  log(`queue: batch of ${batch.length} for ${pending[0].originUrl} at ${risk} risk: ${batch.map((entry) => entry.label).join(", ")}`);
   setAll(batch, "running", "in the current batch");
   ensureWorkClone(pending[0].originUrl, workPath);
 
@@ -99,7 +102,7 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
     // The same merges succeeded a moment ago; if they do not now, or leave a commit out, the clone is damaged.
     if (again.conflicts.length > 0) throw new Error(`merging the prefix of ${count} submission(s) again hit a conflict in ${workPath}, though it merged before`);
     assertSubmissionsContained(workPath, prefix);
-    const run = runCheck(workPath, checkCommand, logName(`p${count}`));
+    const run = runCheck(workPath, riskCommand, logName(`p${count}`));
     if (!run.passed) failLogs.set(count, run.log);
     log(`queue: prefix of ${count}/${merged.length}: ${run.passed ? "pass" : "FAIL"} (${run.log})`);
     return run;
@@ -110,7 +113,7 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   if (!whole.passed) {
     const culpritNumber = await firstFailingPrefix(merged.length, (count) => !checkPrefix(count).passed);
     const culprit = merged[culpritNumber - 1];
-    finish(culprit, "fail", `the full check fails with this submission (log below); fix it and submit again`, folder, { log: failLogs.get(culpritNumber) });
+    finish(culprit, "fail", `the ${risk}-risk check fails with this submission (log below); fix it and submit again`, folder, { log: failLogs.get(culpritNumber) });
     passing = merged.slice(0, culpritNumber - 1);
     const later = merged.slice(culpritNumber);
     setAll(later, "waiting", "waiting for the next batch (the batch before it was split)");
@@ -131,7 +134,7 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
     return true;
   }
   const commit = headCommit(workPath);
-  for (const entry of passing) finish(entry, "pass", `tested together with ${passing.length - 1} other submission(s) and pushed to origin/${mainBranch}`, folder, { mergedCommit: commit, log: whole.log });
+  for (const entry of passing) finish(entry, "pass", `${risk}-risk check passed, tested together with ${passing.length - 1} other submission(s) and pushed to origin/${mainBranch}`, folder, { mergedCommit: commit, log: whole.log });
   return true;
 }
 

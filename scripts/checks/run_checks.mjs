@@ -4,6 +4,8 @@
 // Cargo.lock pins (`engine_checkout.mjs`), as it does `run_in_browser.mjs`.
 //
 //   node scripts/verify/all.mjs                       the full check (every gate), before a commit
+//   node scripts/verify/all.mjs --risk low|medium     a lighter finished-task check (`RISK_POOLS` in
+//                                                     lane_plan.mjs; the check queue passes the submission's risk)
 //   node scripts/verify/all.mjs --fast [-- <args>]    fmt and the tests while working; <args> replace the
 //                                                     test gate's default arguments (a package, a filter)
 //   node scripts/verify/all.mjs --fast --verify <n>   ... plus the build and the named verify script(s)
@@ -28,7 +30,7 @@ import { join } from "node:path";
 
 import { expandGateList } from "./gate_list.mjs";
 import { applyGatePriority } from "./gate_priority.mjs";
-import { blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
+import { RISK_LEVELS, blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
 import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timing_selection.mjs";
 
 /** Browser checks at once (measured by Dungeon-Crawler on 2026-12-08: 4 as fast as 6, 8 failed). */
@@ -57,6 +59,7 @@ export function parseCheckArguments(argv) {
     timing: "auto",
     base: DEFAULT_BASE,
     passedArgs: null,
+    risk: "high",
   };
   const separator = argv.indexOf("--");
   const own = separator < 0 ? argv : argv.slice(0, separator);
@@ -84,7 +87,10 @@ export function parseCheckArguments(argv) {
     else if (option === "--jobs-native") options.jobsNative = count(value(++index, option), option);
     else if (option === "--jobs-browser") options.jobsBrowser = count(value(++index, option), option);
     else if (option === "--base") options.base = value(++index, option);
-    else if (option === "--timing") {
+    else if (option === "--risk") {
+      options.risk = value(++index, option);
+      if (!RISK_LEVELS.includes(options.risk)) throw new Error(`--risk needs one of ${RISK_LEVELS.join(", ")} (how to choose: root CLAUDE.md, "When to run which checks")`);
+    } else if (option === "--timing") {
       options.timing = value(++index, option);
       if (!TIMING_MODES.includes(options.timing)) throw new Error(`--timing needs one of ${TIMING_MODES.join(", ")}`);
     } else throw new Error(`unknown option ${option} (see the header of scripts/checks/run_checks.mjs)`);
@@ -92,6 +98,7 @@ export function parseCheckArguments(argv) {
   if (options.verify.length > 0 && !options.fast) throw new Error("--verify goes with --fast (a full check runs every verify script)");
   if (options.passedArgs !== null && !options.fast) throw new Error("arguments after -- go with --fast (they replace the test gate's arguments)");
   if (options.only && options.fast) throw new Error("--only and --fast do not go together; use one");
+  if (options.risk !== "high" && (options.fast || options.only)) throw new Error("--risk picks a finished-task check; it does not go with --fast or --only");
   return options;
 }
 
@@ -241,6 +248,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
 
   mkdirSync(logDir, { recursive: true });
   for (const file of readdirSync(logDir)) if (file.endsWith(".log")) unlinkSync(join(logDir, file));
+  // Any finished-task check (every risk) starts from no old pictures, so the ones left are this run's.
   const fullRun = !options.fast && !options.only && options.skip.length === 0;
   if (fullRun && pictureFolders.length > 0) print(`removed ${removePictures(root, pictureFolders)} old pictures`);
 
@@ -351,7 +359,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
   const skipped = gates.filter((gate) => results.get(gate.name)?.status === "skipped");
   const passed = gates.filter((gate) => results.get(gate.name)?.status === "passed");
   const gateSeconds = passed.concat(failed).reduce((sum, gate) => sum + results.get(gate.name).seconds, 0);
-  lines.push(`summary (${options.fast ? "fast" : fullRun ? "full" : "partial"} run, ${new Date().toISOString()})`);
+  lines.push(`summary (${options.fast ? "fast" : !fullRun ? "partial" : options.risk === "high" ? "full" : `${options.risk}-risk`} run, ${new Date().toISOString()})`);
   for (const pool of ["tool", "cargo", "native", "browser", "timing"]) {
     const inPool = gates.filter((gate) => gate.pool === pool);
     if (inPool.length === 0) continue;

@@ -22,14 +22,6 @@ export function matchesSelector(name, selectors) {
 }
 
 /**
- * The gates a run executes, in list order.
- * - fast: the gates of mode "fast" or "both", plus the gates named in `verify` (with their needs).
- * - otherwise: the gates of mode "full" or "both".
- * - only: just the named gates (names or `prefix:`), plus everything they need.
- * - skip: removes the named gates (a gate that needs a removed gate is then skipped when run).
- * Throws when a selector matches no gate, so a typo does not silently run nothing.
- */
-/**
  * The selected gates another selected gate covers (`coveredBy`): `[{ name, reason }]`. The runner skips
  * them and prints the reason; with the covering gate not selected (`--fast`, `--only`) they run.
  */
@@ -40,7 +32,34 @@ export function coveredGates(selected) {
     .map((gate) => ({ name: gate.name, reason: `covered by ${gate.coveredBy}, which is in this run` }));
 }
 
-export function selectGates(gates, { fast = false, verify = [], only = null, skip = [] } = {}) {
+/**
+ * Risk levels of a finished task (the user's rule, 2026-12-10; how to choose one: root `CLAUDE.md`,
+ * "When to run which checks"), lowest first. Only `high` runs the full check.
+ */
+export const RISK_LEVELS = ["low", "medium", "high"];
+
+/**
+ * The gate pools each risk level runs (the one mapping). low: what CI runs (fmt, tool tests, build,
+ * tests, clippy, the wasm build); medium: plus the native verify scripts (snapshots); high: every pool,
+ * browser checks and timing gates included (the full check).
+ */
+export const RISK_POOLS = {
+  low: ["tool", "cargo"],
+  medium: ["tool", "cargo", "native"],
+  high: ["tool", "cargo", "native", "browser", "timing"],
+};
+
+/**
+ * The gates a run executes, in list order.
+ * - fast: the gates of mode "fast" or "both", plus the gates named in `verify` (with their needs).
+ * - otherwise: the gates of mode "full" or "both" whose pool the `risk` level runs (`RISK_POOLS`;
+ *   default "high": all of them).
+ * - only: just the named gates (names or `prefix:`), plus everything they need.
+ * - skip: removes the named gates (a gate that needs a removed gate is then skipped when run).
+ * Throws when a selector matches no gate, so a typo does not silently run nothing.
+ */
+export function selectGates(gates, { fast = false, verify = [], only = null, skip = [], risk = "high" } = {}) {
+  if (!RISK_POOLS[risk]) throw new Error(`risk ${JSON.stringify(risk)} must be one of ${RISK_LEVELS.join(", ")}`);
   const byName = new Map(gates.map((gate) => [gate.name, gate]));
   const requireMatch = (selectors, option) => {
     for (const selector of selectors) {
@@ -58,7 +77,7 @@ export function selectGates(gates, { fast = false, verify = [], only = null, ski
   } else if (fast) {
     chosen = gates.filter((gate) => gate.mode !== "full" || matchesSelector(gate.name, verify));
   } else {
-    chosen = gates.filter((gate) => gate.mode !== "fast");
+    chosen = gates.filter((gate) => gate.mode !== "fast" && RISK_POOLS[risk].includes(gate.pool));
   }
   const names = new Set();
   const add = (gate) => {

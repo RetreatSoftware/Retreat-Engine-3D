@@ -1,7 +1,11 @@
 // Submits the current commit of the repository you are in to the check queue (decided 2026-12-09).
 // Overview: engine `CLAUDE.md`, "Check queue".
 //
-//   node scripts/checks/queue_submit.mjs [--wait] [--timeout-minutes <n>] [--no-runner]
+//   node scripts/checks/queue_submit.mjs --risk low|medium|high [--wait] [--timeout-minutes <n>] [--no-runner]
+//
+// `--risk` is required: the task's risk, chosen by the rubric in the root `CLAUDE.md` ("When to run which
+// checks"). The batch is checked at the highest risk in it; only high runs the full check
+// (`RISK_POOLS` in lane_plan.mjs).
 //
 // Commit first: only the committed HEAD is submitted (uncommitted changes are refused, so what is tested
 // is what you meant). Starts the queue runner when none runs. With `--wait` it prints the status until the
@@ -15,6 +19,8 @@ import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { localDepsAreOn } from "../dev/local_deps.mjs";
+import { RISK_LEVELS } from "./lane_plan.mjs";
 import { enqueue, ensureQueueFolders, isFinal, liveRunnerPid, newSubmissionId, queueFolder, readResult } from "./check_queue.mjs";
 import { git, submissionRef } from "./queue_git.mjs";
 
@@ -34,8 +40,14 @@ export function ensureRunner(folder = queueFolder()) {
 }
 
 /** Submits HEAD of the repository in `cwd`. Returns the stored entry. Throws with what to do on a mistake. */
-export function submitHead(cwd, folder = queueFolder()) {
+export function submitHead(cwd, risk, folder = queueFolder()) {
+  if (!RISK_LEVELS.includes(risk)) {
+    throw new Error(`queue_submit: --risk ${RISK_LEVELS.join("|")} is required (got ${JSON.stringify(risk ?? null)}); choose it with the rubric in the root CLAUDE.md, "When to run which checks"`);
+  }
   const repoPath = git(["rev-parse", "--show-toplevel"], cwd).output;
+  if (localDepsAreOn(repoPath)) {
+    throw new Error(`queue_submit: ${repoPath} builds against local checkouts (scripts/dev/local_deps.mjs is on); run \`node ../Retreat-Engine-3D/scripts/dev/local_deps.mjs off\` there, rebuild, and submit again (the queue tests the pinned commits)`);
+  }
   const dirty = git(["status", "--porcelain", "--untracked-files=no"], repoPath).output;
   if (dirty) throw new Error(`queue_submit: ${repoPath} has uncommitted changes to tracked files; commit them first (only the committed HEAD is tested):\n${dirty}`);
   const originUrl = git(["remote", "get-url", "origin"], repoPath).output;
@@ -43,7 +55,7 @@ export function submitHead(cwd, folder = queueFolder()) {
   const branch = git(["rev-parse", "--abbrev-ref", "HEAD"], repoPath).output;
   const id = newSubmissionId();
   git(["update-ref", submissionRef(id), commit], repoPath); // keeps the commit fetchable by the runner
-  return enqueue({ id, repoPath, originUrl, commit, label: `${branch}@${commit.slice(0, 8)} (${repoPath})` }, folder);
+  return enqueue({ id, repoPath, originUrl, commit, risk, label: `${branch}@${commit.slice(0, 8)} (${repoPath}, ${risk} risk)` }, folder);
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -73,7 +85,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const args = process.argv.slice(2);
   const timeout = args.includes("--timeout-minutes") ? Number(args[args.indexOf("--timeout-minutes") + 1]) : DEFAULT_TIMEOUT_MINUTES;
   try {
-    const entry = submitHead(process.cwd());
+    const entry = submitHead(process.cwd(), args.includes("--risk") ? args[args.indexOf("--risk") + 1] : undefined);
     console.log(`queue: submitted ${entry.id}: ${entry.label}`);
     if (!args.includes("--no-runner")) ensureRunner();
     process.exit(args.includes("--wait") ? await waitForResult(entry.id, { timeoutMinutes: timeout, restartRunner: !args.includes("--no-runner") }) : 0);
