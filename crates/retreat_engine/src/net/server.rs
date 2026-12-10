@@ -124,6 +124,8 @@ pub struct ServerStats {
     pub join_timeouts: u64,
     /// Hellos the identity check denied.
     pub identity_denied: u64,
+    /// Hellos the identity check could not decide yet (`NetIdentityDecision::Pending`; not a refusal).
+    pub identity_pending: u64,
     /// Older connections closed because the same player id joined again (not a refusal).
     pub connections_replaced: u64,
     /// Bytes of every datagram received (including refused ones).
@@ -509,6 +511,11 @@ fn handle_packet(
                                 previous_client_id,
                             });
                         }
+                    }
+                    NetIdentityDecision::Pending => {
+                        // Asked again at the next hello; no welcome until it is decided.
+                        server.stats.identity_pending += 1;
+                        return;
                     }
                     NetIdentityDecision::Deny { reason } => {
                         server.stats.identity_denied += 1;

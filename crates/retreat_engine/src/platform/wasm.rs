@@ -87,7 +87,11 @@ pub fn launch(window_title: &str, add_game_plugins: fn(&mut App)) -> AppExit {
                 let mut app = App::new();
                 app.add_plugins(engine);
                 add_game_plugins(&mut app);
-                if let Err(message) = wasm_transport::install_net(&mut app, &options.net) {
+                if let Err(message) = wasm_transport::install_net(
+                    &mut app,
+                    &options.net,
+                    options.identity_token.clone(),
+                ) {
                     let message = format!("{title}: {message}");
                     web_sys::console::error_1(&JsValue::from_str(&message));
                     set_status(script_status_json(Some(&ScriptProgress::Failed(message))));
@@ -144,7 +148,27 @@ async fn fetch_server_offer(window: &web_sys::Window) -> Result<Option<ServerOff
 fn page_launch_options() -> Result<LaunchOptions, String> {
     let window = web_sys::window().ok_or("there is no browser window")?;
     let query = window.location().search().map_err(describe_js_error)?;
-    LaunchOptions::from_url_query_pairs(url_query_pairs(&query)?)
+    let mut options = LaunchOptions::from_url_query_pairs(url_query_pairs(&query)?)?;
+    options.identity_token = take_play_token(&window)?;
+    Ok(options)
+}
+
+/// The website's play token from the page's `#play_token=` fragment, removed from the address at
+/// once (`history.replaceState`), so it is never shown, bookmarked or copied with the URL.
+fn take_play_token(window: &web_sys::Window) -> Result<Option<String>, String> {
+    let location = window.location();
+    let fragment = location.hash().map_err(describe_js_error)?;
+    let Some(token) = crate::launch_options::play_token_of_fragment(&fragment) else {
+        return Ok(None);
+    };
+    let path = location.pathname().map_err(describe_js_error)?;
+    let query = location.search().map_err(describe_js_error)?;
+    window
+        .history()
+        .map_err(describe_js_error)?
+        .replace_state_with_url(&JsValue::NULL, "", Some(&format!("{path}{query}")))
+        .map_err(describe_js_error)?;
+    Ok(Some(token))
 }
 
 /// The decoded `(key, value)` pairs of a URL query such as `?commands=a.cmds&seed=3`.

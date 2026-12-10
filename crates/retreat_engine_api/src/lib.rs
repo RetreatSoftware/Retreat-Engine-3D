@@ -61,6 +61,9 @@
 //! [`UiGrids`] shows item grid windows (icons, drag and drop with rotation, scrolling, tooltips);
 //! their layout is the pure [`compute_grid_layout`].
 //!
+//! Platform: [`PlatformLink`] is the platform adapter (FRAMEWORK.md §7): a game server declares item
+//! types and reports granted items to the website through it, never touching balances.
+//!
 //! Physics: an entity with a [`PhysicsBody`] becomes a rigid body; the types name no physics
 //! library, so modules do not depend on one. [`PhysicsVelocity`] reads a body's velocity,
 //! [`cast_ray`] and [`cast_shape`] query the bodies, and systems that drive bodies run in
@@ -86,6 +89,7 @@ mod net_pose;
 mod net_state;
 mod physics_body;
 mod physics_queries;
+mod platform_link;
 mod predicted_spawn;
 mod record_store;
 mod save_store;
@@ -148,6 +152,12 @@ pub use physics_body::{
     PhysicsVelocityChange, PhysicsVelocitySet, RemovePhysicsBody,
 };
 pub use physics_queries::{CastHit, PhysicsCaster, RayCast, ShapeCast, cast_ray, cast_shape};
+pub use platform_link::{
+    NoPlatform, PLATFORM_CALL_KINDS, PLATFORM_ERROR_NO_PLATFORM, PLATFORM_KIND_DECLARE_ITEM_TYPES,
+    PLATFORM_KIND_GRANT_ITEM, PlatformBackend, PlatformCall, PlatformError, PlatformItemType,
+    PlatformLink, PlatformReplied, PlatformReply, PlatformStats, RecordingPlatform,
+    add_platform_contract,
+};
 pub use predicted_spawn::{
     NetInputTick, PREDICTION_REORDER_TICKS, PredictedSpawn, spawn_predicted,
 };

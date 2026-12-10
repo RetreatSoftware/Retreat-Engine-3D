@@ -259,3 +259,76 @@ fn a_deferred_transport_connects_only_when_started_and_reports_a_failed_connecti
     );
     assert!(failing.poll().is_empty());
 }
+
+/// A check whose backend answers later: `Pending` until the test lets it decide.
+struct SlowBackend(std::sync::Arc<std::sync::Mutex<Option<NetIdentityDecision>>>);
+
+impl NetIdentityCheck for SlowBackend {
+    fn check(&self, _request: NetIdentityRequest) -> NetIdentityDecision {
+        self.0
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(NetIdentityDecision::Pending)
+    }
+}
+
+fn slow_backend_harness() -> (
+    NetHarness,
+    std::sync::Arc<std::sync::Mutex<Option<NetIdentityDecision>>>,
+) {
+    let answer = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let mut harness = waiting_harness(1);
+    harness
+        .server_app
+        .insert_resource(NetIdentity::new(SlowBackend(answer.clone())));
+    identify(&mut harness, 0, "carol");
+    (harness, answer)
+}
+
+#[test]
+fn a_pending_identity_holds_the_join_until_the_check_decides_and_is_no_refusal() {
+    let (mut harness, answer) = slow_backend_harness();
+    harness.run_idle(100);
+    assert!(
+        !harness.all_joined(),
+        "no welcome while the check is pending"
+    );
+    assert_eq!(harness.server().client_count(), 0);
+    let pending = harness.server().stats.identity_pending;
+    assert!(
+        pending >= 3,
+        "the check is asked again at every repeated hello ({pending})"
+    );
+    assert_eq!(
+        harness.server().stats.refusals(),
+        0,
+        "pending is no refusal"
+    );
+    assert!(heard(&harness).joined.is_empty(), "nobody joined yet");
+    *answer.lock().unwrap() = Some(NetIdentityDecision::Allow {
+        player_id: "p_from_the_platform".to_string(),
+    });
+    run_until(&mut harness, NetHarness::all_joined);
+    let id = client_id(&harness, 0);
+    let ids = harness.server_app.world().resource::<NetPlayerIds>();
+    assert_eq!(
+        ids.player_of(id),
+        Some("p_from_the_platform"),
+        "the player id comes from the check, never the token"
+    );
+}
+
+#[test]
+fn a_pending_identity_that_is_then_denied_disconnects_the_client() {
+    let (mut harness, answer) = slow_backend_harness();
+    harness.run_idle(40);
+    *answer.lock().unwrap() = Some(NetIdentityDecision::Deny {
+        reason: "token_used".to_string(),
+    });
+    run_until(&mut harness, |h| h.server().stats.identity_denied == 1);
+    harness.run_idle(20);
+    assert!(!harness.all_joined());
+    assert_eq!(harness.server().client_count(), 0);
+    assert!(heard(&harness).joined.is_empty());
+}

@@ -68,7 +68,12 @@ impl ClientTransport for BrowserTransportClient {
 
 /// Turns `?connect=<url>` into the client networking systems of `app`. A server cannot run in a
 /// browser, so `NetLaunch::Server` is an error.
-pub(crate) fn install_net(app: &mut App, net: &NetLaunch) -> Result<(), String> {
+/// `identity_token` is the page's play token (`LaunchOptions::identity_token`), carried by the hello.
+pub(crate) fn install_net(
+    app: &mut App,
+    net: &NetLaunch,
+    identity_token: Option<String>,
+) -> Result<(), String> {
     match net {
         NetLaunch::Off => Ok(()),
         NetLaunch::Server { .. } => Err(
@@ -88,7 +93,7 @@ pub(crate) fn install_net(app: &mut App, net: &NetLaunch) -> Result<(), String> 
                 NetClientConfig {
                     margin_ticks: CLIENT_MARGIN_TICKS,
                     nonce: js_sys::Math::random().to_bits() as u32,
-                    token: None,
+                    token: identity_token,
                 },
                 transport,
             );

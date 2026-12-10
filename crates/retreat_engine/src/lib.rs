@@ -45,6 +45,7 @@ mod physics;
 mod physics_queries;
 mod physics_snapshot;
 mod platform;
+mod platform_link;
 mod pointer_input;
 mod prefab;
 mod records;
@@ -97,7 +98,7 @@ pub use headless::HEADLESS_RESOLUTION;
 pub use input_actions::InputActionsPlugin;
 pub use launch_options::{
     BotsLaunch, DEFAULT_SEED, LaunchOptions, MAX_BOTS_PER_PROCESS, NetLaunch, ServerOffer,
-    WebServeLaunch,
+    WebServeLaunch, play_token_of_fragment,
 };
 pub use map_zones::{HiddenByMapZone, OutOfPhysics};
 pub use material::{MaterialCommandsPlugin, TEXTURE_FILE_EXTENSIONS};
@@ -361,6 +362,7 @@ impl Plugin for RetreatEnginePlugin {
             platform::PlatformPlugin,
         ));
         // Bevy's plugin tuples hold at most 15 entries, so this one has its own call.
+        app.add_plugins(platform_link::PlatformLinkPlugin);
         app.add_plugins((
             PerfCommandsPlugin,
             PrefabCommandsPlugin,

@@ -31,6 +31,10 @@ wtransport = "0.7"
 # wtransport with the same provider (`ring`), so it adds no crate.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+# The platform adapter's HTTP client (a game server calling Retreat-Website's server API,
+# `platform/native_platform.rs`; decided 2026-12-09, website build step 8): small, blocking, run on a
+# worker thread; rustls with the `ring` provider already linked through wtransport. Native only.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 retreat_engine_api = { path = "crates/retreat_engine_api" }
 retreat_engine = { path = "crates/retreat_engine" }
 # CoreSDK is a separate repository. Cargo.lock pins the exact commit, so builds are

@@ -5,6 +5,8 @@ use bevy::prelude::*;
 
 #[path = "native_bots.rs"]
 pub mod native_bots;
+#[path = "native_platform.rs"]
+pub(crate) mod native_platform;
 #[path = "native_records.rs"]
 mod native_records;
 #[path = "native_transport.rs"]

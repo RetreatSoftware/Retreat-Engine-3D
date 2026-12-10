@@ -110,11 +110,18 @@ pub enum NetIdentityDecision {
     Allow { player_id: String },
     /// Refuse: the server disconnects the client. The reason is logged and counted, never sent.
     Deny { reason: String },
+    /// Not decided yet (the check is waiting for a backend's answer, e.g. an HTTP call on another
+    /// thread). The server sends no welcome and asks again at the client's next hello (a waiting
+    /// client repeats it every 16 ticks); the join timeout still bounds the wait. Counted in
+    /// `ServerStats::identity_pending`, never a refusal.
+    Pending,
 }
 
 /// Decides who may join a server. Library-neutral: a platform adapter implements it (for example by
 /// asking a trusted backend to verify the token) and inserts it with [`NetIdentity::new`]. It runs once
-/// per connection, when the first hello arrives, on the simulation thread, so it must not block.
+/// per connection at its first hello, and again at each later hello while it answers
+/// [`NetIdentityDecision::Pending`]; it runs on the simulation thread, so it must not block: a check
+/// that needs a slow backend starts the request and answers `Pending` until the reply is there.
 pub trait NetIdentityCheck: Send + Sync {
     fn check(&self, request: NetIdentityRequest) -> NetIdentityDecision;
 }

@@ -67,6 +67,18 @@ pub(crate) fn install_net(app: &mut App, options: &LaunchOptions) -> Result<(), 
             if let Some(web) = &options.web {
                 serve_web(web, lan, &web_identity, &transport)?;
             }
+            if let Some(path) = &options.server_offer_file {
+                let offer = server_offer_json(transport.port, transport.certificate_hash_hex());
+                std::fs::write(path, offer).map_err(|error| {
+                    format!(
+                        "cannot write the server offer to {}: {error}",
+                        path.display()
+                    )
+                })?;
+                println!("retreat-net: server offer written to {}", path.display());
+            }
+            // A server linked to the platform (RETREAT_PLATFORM_URL) verifies play tokens there.
+            super::native_platform::install_platform_from_env(app)?;
             let allowed = app
                 .world()
                 .get_resource::<NetAllowedCommands>()
@@ -100,7 +112,7 @@ pub(crate) fn install_net(app: &mut App, options: &LaunchOptions) -> Result<(), 
                 NetClientConfig {
                     margin_ticks: CLIENT_MARGIN_TICKS,
                     nonce: std::process::id(),
-                    token: None,
+                    token: options.identity_token.clone(),
                 },
                 transport,
             );

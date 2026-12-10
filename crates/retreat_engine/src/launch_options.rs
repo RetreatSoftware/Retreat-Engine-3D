@@ -14,7 +14,7 @@ pub const DEFAULT_SEED: u64 = 0;
 /// waits at most half a tick for its frame.
 const HEADLESS_FRAMES_PER_SECOND: f64 = 128.0;
 
-const LAUNCH_USAGE: &str = "usage: <app> [--commands <script.cmds>] [--seed <whole number>] [--headless [--no-render]] [--software-renderer] [--real-time] [--lean-scene] [--sound] [--records-dir <folder>] [--server <port> [--serve-web <web build directory> [--web-port <port>] [--lan-address <ip>]] | --connect <https://host:port> [--cert-hash <64 hex digits>] [--bots <count> [--bot-first <number>]]]";
+const LAUNCH_USAGE: &str = "usage: <app> [--commands <script.cmds>] [--seed <whole number>] [--headless [--no-render]] [--software-renderer] [--real-time] [--lean-scene] [--sound] [--records-dir <folder>] [--server <port> [--server-offer-file <file>] [--serve-web <web build directory> [--web-port <port>] [--lan-address <ip>]] | --connect <https://host:port> [--cert-hash <64 hex digits>] [--identity-token <token>] [--bots <count> [--bot-first <number>]]]";
 
 /// Whether and how the app takes part in a network game.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -123,6 +123,15 @@ pub struct LaunchOptions {
     pub records_dir: Option<PathBuf>,
     /// `--bots`: bot clients instead of one app (implies `--headless --no-render --real-time`).
     pub bots: Option<BotsLaunch>,
+    /// `--identity-token <token>` (a client), or in the browser the page's `#play_token=<token>`
+    /// fragment (read and cleared before launch): the token the client's hello carries for the
+    /// server's identity check, set before the client connects (website build step 8: a token run
+    /// later through `net.identify` raced the first hello).
+    pub identity_token: Option<String>,
+    /// `--server-offer-file <file>` (a server): writes `retreat-server.json` (port and certificate
+    /// hash, the file a served page reads) there at start, so a page served by another host's files
+    /// (the website's `/builds/<game>/`) finds this server on the page's own host.
+    pub server_offer_file: Option<PathBuf>,
 }
 
 impl Default for LaunchOptions {
@@ -140,6 +149,8 @@ impl Default for LaunchOptions {
             web: None,
             records_dir: None,
             bots: None,
+            identity_token: None,
+            server_offer_file: None,
         }
     }
 }
@@ -230,6 +241,13 @@ impl LaunchOptions {
                     };
                 }
                 "--cert-hash" => cert_hash = Some(next_value(&mut args, "--cert-hash")?),
+                "--identity-token" => {
+                    options.identity_token = Some(next_value(&mut args, "--identity-token")?);
+                }
+                "--server-offer-file" => {
+                    let value = next_value(&mut args, "--server-offer-file")?;
+                    options.server_offer_file = Some(PathBuf::from(value));
+                }
                 "--bots" => {
                     let value = next_value(&mut args, "--bots")?;
                     bot_count = Some(value.parse::<u32>().ok().filter(|count| (1..=MAX_BOTS_PER_PROCESS).contains(count)).ok_or_else(|| {
@@ -284,6 +302,16 @@ impl LaunchOptions {
                 ));
             }
             _ => {}
+        }
+        if options.identity_token.is_some() && !matches!(options.net, NetLaunch::Client { .. }) {
+            return Err(format!(
+                "--identity-token only makes sense with --connect; {LAUNCH_USAGE}"
+            ));
+        }
+        if options.server_offer_file.is_some() && !matches!(options.net, NetLaunch::Server { .. }) {
+            return Err(format!(
+                "--server-offer-file only makes sense with --server; {LAUNCH_USAGE}"
+            ));
         }
         match web_directory {
             Some(directory) => {
@@ -348,6 +376,43 @@ impl LaunchOptions {
 
 /// Shown after every URL launch-option error (browser builds).
 const URL_USAGE: &str = "usage: page URL `?commands=<path to .cmds>&seed=<whole number>&real_time=1&lean_scene=1&sound=1&connect=<https://host:port>&cert_hash=<64 hex digits>` (all optional)";
+
+/// The play token in a page URL's fragment (`#play_token=<token>`, possibly among other `&` parts),
+/// percent-decoded; `None` without one or when it is empty. The website's Play page frames a build at
+/// `<build_url>#play_token=<token>` (a fragment never reaches a server log or a Referer). Pure.
+pub fn play_token_of_fragment(fragment: &str) -> Option<String> {
+    fragment
+        .trim_start_matches('#')
+        .split('&')
+        .find_map(|part| part.strip_prefix("play_token="))
+        .map(percent_decode)
+        .filter(|token| !token.is_empty())
+}
+
+/// Decodes `%XX` escapes (a play token is URL-safe; this only guards against an encoded copy).
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = bytes.get(index + 1..index + 3).and_then(|pair| {
+            std::str::from_utf8(pair)
+                .ok()
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        });
+        match (bytes[index], hex) {
+            (b'%', Some(value)) => {
+                out.push(value);
+                index += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
 
 impl LaunchOptions {
     /// Reads the browser page's URL query, already split into decoded `(key, value)` pairs
@@ -502,6 +567,46 @@ mod tests {
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string())),
         )
+    }
+
+    #[test]
+    fn the_play_token_comes_from_the_fragment() {
+        assert_eq!(
+            play_token_of_fragment("#play_token=rpt1.ab.cd"),
+            Some("rpt1.ab.cd".to_string())
+        );
+        assert_eq!(
+            play_token_of_fragment("#x=1&play_token=rpt1%2Eab"),
+            Some("rpt1.ab".to_string())
+        );
+        assert_eq!(play_token_of_fragment(""), None);
+        assert_eq!(play_token_of_fragment("#play_token="), None);
+        assert_eq!(play_token_of_fragment("#other=1"), None);
+    }
+
+    #[test]
+    fn identity_token_and_offer_file_need_their_side() {
+        let client = LaunchOptions::parse(
+            [
+                "--connect",
+                "https://127.0.0.1:5000",
+                "--identity-token",
+                "t1",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(client.identity_token, Some("t1".to_string()));
+        let server = LaunchOptions::parse(
+            ["--server", "0", "--server-offer-file", "o.json"].map(String::from),
+        )
+        .unwrap();
+        assert_eq!(server.server_offer_file, Some(PathBuf::from("o.json")));
+        let wrong = LaunchOptions::parse(["--identity-token", "t1"].map(String::from)).unwrap_err();
+        assert!(wrong.contains("only makes sense with --connect"), "{wrong}");
+        let wrong =
+            LaunchOptions::parse(["--server-offer-file", "o.json"].map(String::from)).unwrap_err();
+        assert!(wrong.contains("only makes sense with --server"), "{wrong}");
     }
 
     #[test]
