@@ -19,7 +19,11 @@ use retreat_engine::{
     register_licensed_asset_source,
 };
 
-const MAX_UPDATES: u32 = 200;
+/// Longest a test script may take. A wall-clock limit, not a count of updates: the asset loads run
+/// on IO threads while `app.update()` returns at once, so 200 updates (the old limit) took 20 ms and
+/// on a busy PC (a parallel cargo build) a file load outlasted them: five of these tests failed or
+/// passed by chance (found 2026-12-10).
+const MAX_WALL_TIME: Duration = Duration::from_secs(20);
 
 fn run_script(text: &str, drawn: bool) -> (AppExit, Option<String>, App) {
     let mut app = App::new();
@@ -42,7 +46,8 @@ fn run_script(text: &str, drawn: bool) -> (AppExit, Option<String>, App) {
     }
     app.world_mut()
         .spawn((Name::new("placeholder"), Visibility::default()));
-    for _ in 0..MAX_UPDATES {
+    let started = std::time::Instant::now();
+    while started.elapsed() < MAX_WALL_TIME {
         app.update();
         if let Some(exit) = app.should_exit() {
             let failure = app
@@ -52,8 +57,9 @@ fn run_script(text: &str, drawn: bool) -> (AppExit, Option<String>, App) {
                 .map(String::from);
             return (exit, failure, app);
         }
+        std::thread::sleep(Duration::from_millis(1));
     }
-    panic!("the script did not finish within {MAX_UPDATES} updates");
+    panic!("the script did not finish within {MAX_WALL_TIME:?}");
 }
 
 fn placeholder_visibility(app: &mut App) -> Visibility {
