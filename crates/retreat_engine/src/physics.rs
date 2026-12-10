@@ -426,10 +426,16 @@ fn configure_character_bodies(world: &mut World) {
 /// (`Transform`, [`PhysicsVelocity`]). Runs after each step, and after a rewind or a server
 /// correction, so game code never reads a pose from the future.
 pub(crate) fn sync_body_readouts(world: &mut World) {
-    let mut owners = world.query_filtered::<(Entity, &PhysicsProxy), Without<RetiredEntity>>();
+    // Fixed bodies are skipped: they never move (motion requests on them are refused) and their
+    // velocity is zero, so their readouts never change. A map is mostly fixed bodies, and this
+    // runs after every step, rewind and correction (Dungeon-Crawler's 180 m mines: 2,000 bodies,
+    // 0.3 ms a server tick before, 2026-12-10).
+    let mut owners =
+        world.query_filtered::<(Entity, &PhysicsBody, &PhysicsProxy), Without<RetiredEntity>>();
     let owners: Vec<(Entity, Entity)> = owners
         .iter(world)
-        .map(|(owner, proxy)| (owner, proxy.entity()))
+        .filter(|(_, body, _)| body.kind != PhysicsBodyKind::Fixed)
+        .map(|(owner, _, proxy)| (owner, proxy.entity()))
         .collect();
     let mut sets = world.query::<&RapierRigidBodySet>();
     let Ok(set) = sets.single(world) else {

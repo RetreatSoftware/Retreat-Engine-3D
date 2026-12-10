@@ -149,6 +149,7 @@ pub(crate) fn add_snapshot_bookkeeping(app: &mut App) {
     app.init_resource::<BodyListVersion>()
         .init_resource::<FixedBodiesBeforeRetirement>()
         .init_resource::<FixedBodyZoneChanges>()
+        .init_resource::<PhysicsRestores>()
         .add_observer(note_body_component_added)
         .add_observer(note_body_component_removed)
         .add_observer(note_rapier_body_added)
@@ -606,8 +607,17 @@ fn restore(
     }
     snapshot.requests.restore(world);
     sync_body_readouts(world);
+    if let Some(mut restores) = world.get_resource_mut::<PhysicsRestores>() {
+        restores.0 += 1;
+    }
     Ok(())
 }
+
+/// How many restores this world has made. A restore can write a fixed body's colliders back (a map
+/// zone or retirement change inside the window), so whoever keeps something about fixed colliders
+/// between ticks (`intangibility.rs`) checks them all again when the count moves.
+#[derive(Resource, Default)]
+pub(crate) struct PhysicsRestores(pub(crate) u64);
 
 /// Removes the Rapier bodies (and colliders) of `proxies`, in the reverse of the order Rapier
 /// received them. Rapier reuses freed slots last-freed first, so the replay that spawns the same

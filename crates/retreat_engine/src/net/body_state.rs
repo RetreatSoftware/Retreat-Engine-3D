@@ -31,6 +31,16 @@ pub struct BodyState {
 
 /// The state of every physics body, sorted by name.
 pub fn read_body_states(world: &mut World) -> Vec<BodyState> {
+    read_states_of(world, |_, _| true)
+}
+
+/// The state of every body `wanted` keeps (its description and `Replicated`), sorted by name. The
+/// filter runs before anything is copied, so the skipped bodies cost no name or description copy.
+fn read_states_of(
+    world: &mut World,
+    wanted: impl Fn(&PhysicsBody, &Replicated) -> bool,
+) -> Vec<BodyState> {
+    let default_replicated = Replicated::default();
     let mut owners = world.query_filtered::<(
         &Name,
         &PhysicsBody,
@@ -39,6 +49,7 @@ pub fn read_body_states(world: &mut World) -> Vec<BodyState> {
     ), Without<RetiredEntity>>();
     let owner_list: Vec<(String, PhysicsBody, Entity, Replicated)> = owners
         .iter(world)
+        .filter(|(_, body, _, replicated)| wanted(body, replicated.unwrap_or(&default_replicated)))
         .map(|(name, body, proxy, replicated)| {
             (
                 name.as_str().to_string(),
@@ -89,15 +100,19 @@ pub fn read_body_states(world: &mut World) -> Vec<BodyState> {
 /// `Replicated` lists at least one kind. This is the one rule for "is replicated": the server's
 /// state, the client's history and the client's apply step all use it. Fixed bodies never move and
 /// every machine has them from its own scene, so they are not sent.
-fn is_replicated_body(kind: PhysicsBodyKind, synced: &[SyncedKind]) -> bool {
-    kind != PhysicsBodyKind::Fixed && !synced.is_empty()
+fn is_replicated_body(kind: PhysicsBodyKind, syncs_something: bool) -> bool {
+    kind != PhysicsBodyKind::Fixed && syncs_something
 }
 
 /// The state of every replicated body (see `is_replicated_body`), sorted by name.
+///
+/// Fixed bodies are left out before their state is read: the server reads this every tick, and a
+/// map is mostly fixed bodies (Dungeon-Crawler's 180 m mines in twelve slots: 2,000 bodies, of
+/// which about 70 move; reading all and dropping the fixed ones cost about 1 ms a tick, 2026-12-10).
 pub fn read_replicated_body_states(world: &mut World) -> Vec<BodyState> {
-    let mut states = read_body_states(world);
-    states.retain(|state| is_replicated_body(state.description.kind, &state.synced));
-    states
+    read_states_of(world, |body, replicated| {
+        is_replicated_body(body.kind, !replicated.kinds.is_empty())
+    })
 }
 
 /// Puts every replicated dynamic body's synced pose (position and rotation) on the wire's steps
@@ -201,10 +216,14 @@ pub fn apply_body_states(world: &mut World, states: &[BodyState]) -> ApplyReport
     let proxies: Vec<(String, Entity, Replicated)> = owners
         .iter(world)
         .filter_map(|(name, body, proxy, replicated)| {
-            let replicated = replicated.cloned().unwrap_or_default();
-            let kinds: Vec<SyncedKind> = replicated.kinds.iter().copied().collect();
-            is_replicated_body(body.kind, &kinds)
-                .then(|| (name.as_str().to_string(), proxy.entity(), replicated))
+            let syncs_something = replicated.is_none_or(|replicated| !replicated.kinds.is_empty());
+            is_replicated_body(body.kind, syncs_something).then(|| {
+                (
+                    name.as_str().to_string(),
+                    proxy.entity(),
+                    replicated.cloned().unwrap_or_default(),
+                )
+            })
         })
         .collect();
     let mut report = ApplyReport::default();

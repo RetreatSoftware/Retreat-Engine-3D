@@ -11,9 +11,10 @@ use retreat_engine::net::link::LinkConditions;
 use retreat_engine::{EffectLog, NetPosePlugin, RenderSmoothingPlugin, VisualEffectsPlugin};
 use retreat_engine_api::{
     AppCommandExt, AppNetStateExt, CommandArgs, CommandOutcome, CommandResult, DrawnPose,
-    EffectTime, Intangible, NetPose, NetState, NetViewTick, PhysicsBody, PhysicsControlSystems,
-    PhysicsVelocitySet, RayCast, RemoteInterpolation, RemoveNetEntity, RetiredEntity, SphereVisual,
-    VisualEffect, VisualEffects, cast_ray, spawn_predicted,
+    EffectTime, Intangible, NetPose, NetState, NetViewTick, PhysicsBody, PhysicsBodyKind,
+    PhysicsControlSystems, PhysicsShape, PhysicsVelocitySet, RayCast, RemoteInterpolation,
+    RemoveNetEntity, RetiredEntity, SphereVisual, VisualEffect, VisualEffects, cast_ray,
+    spawn_predicted,
 };
 use serde::{Deserialize, Serialize};
 
@@ -438,6 +439,67 @@ fn an_intangible_body_is_walked_through_ignored_by_casts_and_keeps_its_ground() 
         .translation
         .x;
     assert!(pushed < 0.0, "solid again, it is pushed along: {pushed}");
+}
+
+/// A fixed body's collision groups are written only when it may have changed (`intangibility.rs`):
+/// a wall made intangible long after it was built lets a walker through, and solid again stops it.
+#[test]
+fn a_fixed_wall_made_intangible_later_is_walked_through_and_stops_the_walker_once_solid() {
+    let mut app = walking_app();
+    retreat_engine::net::prepare_simulation_app(&mut app);
+    let world = app.world_mut();
+    let wall = world
+        .spawn((
+            Name::new("wall"),
+            PhysicsBody {
+                kind: PhysicsBodyKind::Fixed,
+                shape: PhysicsShape::Cuboid {
+                    half_extents: Vec3::new(0.2, 2.0, 2.0),
+                },
+                shape_offset: Vec3::ZERO,
+            },
+            Transform::from_xyz(2.0, 0.9, 0.0),
+        ))
+        .id();
+    let walker = world
+        .spawn((
+            Name::new("walker"),
+            PhysicsBody::character(0.5, 0.4),
+            Transform::from_xyz(0.0, 0.9, 0.0),
+            Walks(2.0),
+        ))
+        .id();
+    let walker_x = |app: &mut App| {
+        app.world()
+            .get::<Transform>(walker)
+            .expect("walker")
+            .translation
+            .x
+    };
+    for _ in 0..128 {
+        retreat_engine::net::simulate_tick(app.world_mut());
+    }
+    let stopped = walker_x(&mut app);
+    assert!(stopped < 1.7, "the solid wall stops the walker: {stopped}");
+    app.world_mut().entity_mut(wall).insert(Intangible);
+    for _ in 0..128 {
+        retreat_engine::net::simulate_tick(app.world_mut());
+    }
+    let through = walker_x(&mut app);
+    assert!(
+        through > 3.0,
+        "walked through the intangible wall: {through}"
+    );
+    app.world_mut().entity_mut(wall).remove::<Intangible>();
+    app.world_mut().entity_mut(walker).insert(Walks(-2.0));
+    for _ in 0..128 {
+        retreat_engine::net::simulate_tick(app.world_mut());
+    }
+    let back = walker_x(&mut app);
+    assert!(
+        back > 2.3,
+        "solid again, the wall stops the walker from the other side: {back}"
+    );
 }
 
 #[test]
