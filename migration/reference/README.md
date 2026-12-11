@@ -18,3 +18,7 @@ Vulkan.
   and `verify/hot_reload/texture.cmds` (needs its driver; `scripts/verify/hot_reload_texture.sh` passes, in
   `scripts/verify/hot_reload/`).
 - Not captured: `scripts/verify/windowed/` (needs a window), browser runs, network `--browser`.
+
+Also: `commands.txt` (every command id the sandbox registers, from the unknown-command error; usage strings and
+client permission are in the frozen source) and `saves/` (real save files: a script with
+`save.use_platform_backend`; `score.add`/`score.save`, `save.write`).
