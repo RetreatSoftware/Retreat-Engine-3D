@@ -30,6 +30,7 @@ import { join } from "node:path";
 
 import { expandGateList } from "./gate_list.mjs";
 import { applyGatePriority } from "./gate_priority.mjs";
+import { pruneTarget } from "./target_size.mjs";
 import { RISK_LEVELS, blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
 import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timing_selection.mjs";
 
@@ -251,6 +252,8 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
     return 0;
   }
 
+  // Before anything builds: a folder over the size limit is cleaned (target_size.mjs).
+  pruneTarget(root, print);
   mkdirSync(logDir, { recursive: true });
   for (const file of readdirSync(logDir)) if (file.endsWith(".log")) unlinkSync(join(logDir, file));
   // Any finished-task check (every risk) starts from no old pictures, so the ones left are this run's.
