@@ -1,0 +1,10 @@
+# Records the fixed tick each test.record line runs on. The first line of a script is line 1; this is line 1.
+test.record
+
+test.record
+wait 3
+test.record
+test.counter_add
+wait_until 20 test.counter_at_least 1
+test.record
+quit

@@ -21,6 +21,7 @@ std::expected<void, engine_api::AppError> AppRunner::start() {
     }
     app_.run_schedule(Schedule::Startup);
     started_ = true;
+    first_update_done_ = false;
     return {};
 }
 
@@ -35,7 +36,9 @@ void AppRunner::update(DurationNs real_delta_ns) {
     world.resource<RealTime>().advance(real_delta);
 
     // Decided once per frame, before PreUpdate: a system that pauses or resumes affects the next frame.
-    const bool ticking = !virtual_time.paused();
+    const bool starts_clock = first_update_runs_no_tick_ && !first_update_done_;
+    first_update_done_ = true;
+    const bool ticking = !virtual_time.paused() && !starts_clock;
     DurationNs virtual_delta = 0;
     if (ticking) {
         virtual_delta =

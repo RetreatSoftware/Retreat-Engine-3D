@@ -8,7 +8,9 @@
 //      OneTickPerUpdate: one tick unless paused), each App::run_fixed_tick(Live),
 //   4. Update, PostUpdate, Last.
 // Pausing VirtualTime therefore stops simulation time while frames keep running ("pending work costs no tick").
-// The Rust build's quirk that the first scripted update runs no tick is NOT carried over.
+// The Rust build's quirk that the first scripted update runs no tick (Bevy starts its clock there) is kept for
+// scripts, as an option: set_first_update_runs_no_tick(true) makes the first update after start() a clock start
+// (no virtual time, no tick), so the N-th script line runs on tick N exactly as in migration/reference (E2).
 #pragma once
 
 #include <cstdint>
@@ -41,8 +43,15 @@ public:
         return mode_;
     }
 
+    // The first update after start() advances no virtual time and runs no fixed tick (every later update runs
+    // as usual). Command scripts turn it on: it is how the Rust build's N-th line ran on tick N.
+    void set_first_update_runs_no_tick(bool enabled) {
+        first_update_runs_no_tick_ = enabled;
+    }
+
     // One frame. `real_delta_ns` is the wall-clock time since the previous frame (ignored in OneTickPerUpdate
-    // except for RealTime statistics). FatalError before start().
+    // except for RealTime statistics, which the script's pending-work timeout reads: a driver that runs a script
+    // passes the real delta anyway, or a stuck `snapshot` never times out). FatalError before start().
     void update(engine_api::DurationNs real_delta_ns);
 
     // Extra live ticks outside the accumulator (tick pacing's catch-up): TickKind::CatchUp, virtual time and
@@ -53,6 +62,8 @@ private:
     engine_api::App& app_;
     TimeMode mode_ = TimeMode::RealTime;
     bool started_ = false;
+    bool first_update_runs_no_tick_ = false;
+    bool first_update_done_ = false;
 };
 
 }  // namespace retreat::engine_core

@@ -126,9 +126,10 @@ private:
     DurationNs elapsed_ns_ = 0;
 };
 
-// What kind of fixed tick is running. The driver sets it around every tick; the script runner and screen-only
-// clocks (animation time) run only on Live ticks ("anything advanced per tick for the screen skips replayed and
-// catch-up ticks"). Replay is set by rollback code.
+// What kind of fixed tick is running. The driver sets it around every tick. Screen-only clocks (animation time)
+// run only on Live ticks ("anything advanced per tick for the screen skips replayed and catch-up ticks"); the
+// script runner skips only Replay ticks (catch-up ticks run script lines, as in the Rust build). Replay is set by
+// rollback code.
 enum class TickKind : std::uint8_t { Live, CatchUp, Replay };
 
 struct TickContext {

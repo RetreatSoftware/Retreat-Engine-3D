@@ -27,7 +27,9 @@ TEST(Names, find_by_name_finds_the_one_entity) {
     const Entity fox = world.spawn_named("fox").value();
     EXPECT_EQ(world.find_by_name("fox").value(), fox);
     const auto name = world.name_of(fox);
-    ASSERT_TRUE(name.has_value());
+    if (!name.has_value()) {
+        FAIL() << "expected a value";
+    }
     EXPECT_EQ(*name, "fox");
 }
 
@@ -79,7 +81,9 @@ TEST(Names, a_name_view_survives_other_entities_losing_theirs_and_set_name_accep
     const Entity first = world.spawn_named("a").value();
     const Entity last = world.spawn_named("b").value();
     const auto view = world.name_of(last);
-    ASSERT_TRUE(view.has_value());
+    if (!view.has_value()) {
+        FAIL() << "expected a value";
+    }
     ASSERT_TRUE(world.despawn(first));
     EXPECT_EQ(*view, "b");
     ASSERT_TRUE(world.set_name(last, *view));
