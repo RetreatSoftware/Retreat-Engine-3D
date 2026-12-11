@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { firstFailingPrefix } from "./bisect_prefix.mjs";
-import { batchRisk, checkCommandForRisk, ensureQueueFolders, listPending, queueFolder, releaseRunner, removePending, takeRunner, writeResult } from "./check_queue.mjs";
+import { batchRisk, checkCommandForRisk, ensureQueueFolders, listPending, queueFolder, releaseRunner, removePending, takeRunner, workFolder, writeResult } from "./check_queue.mjs";
 import {
   dropSubmissionRef,
   ensureWorkClone,
@@ -96,7 +96,7 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   const pending = listPending(folder);
   if (pending.length === 0) return false;
   const batch = pending.filter((entry) => entry.originUrl === pending[0].originUrl);
-  const workPath = join(folder, "work", workFolderName(pending[0].originUrl));
+  const workPath = join(workFolder(folder), workFolderName(pending[0].originUrl));
   const logName = (suffix) => join(folder, "logs", `${batch[0].id}-${suffix}.log`);
   const setAll = (entries, status, note) => entries.forEach((entry) => writeResult({ id: entry.id, status, note, label: entry.label }, folder));
 

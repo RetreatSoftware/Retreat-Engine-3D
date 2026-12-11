@@ -42,9 +42,10 @@ export function describeFailure(result) {
   return result.status === 0 ? "" : `git exited with status ${result.status} and no message`;
 }
 
-/** A folder name for a repository's origin URL (letters, digits and `_`, the tail of the URL). */
+/** A short folder name for a repository's origin URL: its last path segment (`Retreat-Engine-3D`, no `.git`) in letters, digits and `_`. */
 export function workFolderName(originUrl) {
-  return originUrl.replace(/[^A-Za-z0-9]+/g, "_").slice(-80);
+  const last = originUrl.replace(/[\\/]+$/, "").replace(/\.git$/, "").split(/[\\/:]/).pop();
+  return last.replace(/[^A-Za-z0-9]+/g, "_").slice(-40);
 }
 
 /** Clones `originUrl` into `workPath` once and sets the identity of the merge commits. */
