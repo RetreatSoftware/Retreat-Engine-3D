@@ -1,0 +1,101 @@
+{
+  "decode": [
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (not valid JSON: EOF while parsing a value at line 1 column 0); delete it with `save.delete m` or fix the stored text",
+      "text": ""
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (not valid JSON: expected ident at line 1 column 2); delete it with `save.delete m` or fix the stored text",
+      "text": "not json"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (not valid JSON: EOF while parsing an object at line 1 column 1); delete it with `save.delete m` or fix the stored text",
+      "text": "{"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (`format` is missing or not a whole number); delete it with `save.delete m` or fix the stored text",
+      "text": "[]"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (`format` is missing or not a whole number); delete it with `save.delete m` or fix the stored text",
+      "text": "{}"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` has format 2, but this engine reads up to 1; update the engine",
+      "text": "{\"format\":2,\"module\":\"m\",\"version\":1,\"data\":1}"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (it belongs to module `other`, not `m`); delete it with `save.delete m` or fix the stored text",
+      "text": "{\"format\":1,\"module\":\"other\",\"version\":1,\"data\":1}"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (`module` is missing or not text); delete it with `save.delete m` or fix the stored text",
+      "text": "{\"format\":1,\"version\":1,\"data\":1}"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (`version` is missing or not a whole number); delete it with `save.delete m` or fix the stored text",
+      "text": "{\"format\":1,\"module\":\"m\",\"data\":1}"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (`version` is missing or not a whole number); delete it with `save.delete m` or fix the stored text",
+      "text": "{\"format\":1,\"module\":\"m\",\"version\":-1,\"data\":1}"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (`data` is missing); delete it with `save.delete m` or fix the stored text",
+      "text": "{\"format\":1,\"module\":\"m\",\"version\":1}"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (`format` is missing or not a whole number); delete it with `save.delete m` or fix the stored text",
+      "text": "{\"format\":\"1\",\"module\":\"m\",\"version\":1,\"data\":1}"
+    },
+    {
+      "module": "m",
+      "result": "the save of module `m` is damaged (not valid JSON: trailing characters at line 1 column 47); delete it with `save.delete m` or fix the stored text",
+      "text": "{\"format\":1,\"module\":\"m\",\"version\":1,\"data\":1}x"
+    }
+  ],
+  "invalid_module_id": "`bad id` is not a valid module id for saving; use letters, digits, `_` and `-` only",
+  "is_valid_module_id": [
+    [
+      "",
+      false
+    ],
+    [
+      "a",
+      true
+    ],
+    [
+      "A_b-1",
+      true
+    ],
+    [
+      "a b",
+      false
+    ],
+    [
+      "a.b",
+      false
+    ],
+    [
+      "a/b",
+      false
+    ],
+    [
+      "ç",
+      false
+    ]
+  ],
+  "version_too_new": "the data of module `m` is version 3, but this module reads up to 2; update the module"
+}

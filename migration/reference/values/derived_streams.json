@@ -1,0 +1,5546 @@
+[
+  {
+    "first_u64_hex": [
+      "4193fd1b681dcd25",
+      "646238d518a1c003",
+      "90a716bbbcd893df",
+      "886fd38d14063fa5"
+    ],
+    "key": "",
+    "seed": "0",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "7e1d500daa3bc1cb",
+      "0ba214dba1e75149",
+      "e67d2d6423bb075e",
+      "5e16130ae61fb4ce"
+    ],
+    "key": "1",
+    "seed": "0",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "0749d2aa970d535f",
+      "f41e916d7f5abee8",
+      "958ae28786512151",
+      "e3c5c91a213a72c5"
+    ],
+    "key": "east_rat/1",
+    "seed": "0",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "8ea7e20699e209a6",
+      "0ca1fb544ed50ab7",
+      "a448cc4d247364e7",
+      "1166f559b532061c"
+    ],
+    "key": "east_rat/2",
+    "seed": "0",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "0f6e71808d0e6eae",
+      "98fb100d26e1d802",
+      "991be83c67dea28c",
+      "27c15329322d9220"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "0",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "7e52da7512804de5",
+      "7456e8df2950f401",
+      "29eb003f1eba4b3c",
+      "e76764bfe85db88b"
+    ],
+    "key": "chest/17/3",
+    "seed": "0",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "1eee9f975a6d29f1",
+      "28d13e76c90abad6",
+      "f72ea03895b97cc8",
+      "a3e50336cc53b4c1"
+    ],
+    "key": "chave/ç",
+    "seed": "0",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "f5a98fc698504d6f",
+      "5371b18885652e7a",
+      "75928a39763e7174",
+      "2ef634e425df3bcf"
+    ],
+    "key": "",
+    "seed": "0",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "afff22fa4ac67480",
+      "7ba2ed4164b36970",
+      "0eb05d35e196b3ea",
+      "4025f53b928808b0"
+    ],
+    "key": "1",
+    "seed": "0",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "9cbd0253e07d2cc4",
+      "271bb1213c1441aa",
+      "f4745ada33b3a9ac",
+      "cb4c9e3a6b420bf4"
+    ],
+    "key": "east_rat/1",
+    "seed": "0",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "66abff23fdc90247",
+      "23fef2b72c5658a2",
+      "1ddd683ddd8165de",
+      "446ab1d9668dbcea"
+    ],
+    "key": "east_rat/2",
+    "seed": "0",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "70bf14a1b3ff68c2",
+      "a8c58db8b230a77f",
+      "90ef88698cd3f209",
+      "393da360208798f5"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "0",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "798f024ab8cfef3a",
+      "a9fe04b0a747d915",
+      "be983d495f3e3960",
+      "c9702c6d170f23d9"
+    ],
+    "key": "chest/17/3",
+    "seed": "0",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "d9e23908a6ea0e00",
+      "626f91017417c2d9",
+      "79a202a8b0fdedf4",
+      "f580814b09d09444"
+    ],
+    "key": "chave/ç",
+    "seed": "0",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "133f1979895270b4",
+      "0a7a7da9bd56c9d4",
+      "e7de4e3b60d260cd",
+      "a27c876d71cd78f7"
+    ],
+    "key": "",
+    "seed": "0",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "883da5f25311019a",
+      "20fa0d4b099cf4c0",
+      "f042813755438394",
+      "64a9b39c30e2faeb"
+    ],
+    "key": "1",
+    "seed": "0",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "6d1d42cd0ddc31b3",
+      "32fb24d38cfc86a9",
+      "2d13ff9267a0a3ed",
+      "00b93ac7912ceccf"
+    ],
+    "key": "east_rat/1",
+    "seed": "0",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "1596dd5017cec7ca",
+      "47dd47daa231d2f9",
+      "18cd36b163272534",
+      "69c728a4e890c51a"
+    ],
+    "key": "east_rat/2",
+    "seed": "0",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "21a7da4846c2ab2f",
+      "5ba70766fc42a9c9",
+      "f9e92c1aea779d62",
+      "a67c4807a5316998"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "0",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "a110476cda12413b",
+      "91eaf41c7ebffa7d",
+      "b52555a08306f556",
+      "e75c7860cdbf16ba"
+    ],
+    "key": "chest/17/3",
+    "seed": "0",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "238a72e63e8784fa",
+      "3abcb2505c29db91",
+      "9a8613e5f2ac12c2",
+      "9003ac9e7784b610"
+    ],
+    "key": "chave/ç",
+    "seed": "0",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "22f5c6f29342f964",
+      "808409bf4cf8abc8",
+      "0eb08db793b76a65",
+      "d6ccc53a635eb0b1"
+    ],
+    "key": "",
+    "seed": "0",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "c83d930a30caea9d",
+      "fe959fa5257b933d",
+      "34c4c1ffc3bfdedb",
+      "9ab6445ddb3abadb"
+    ],
+    "key": "1",
+    "seed": "0",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "5b2b6287c497473b",
+      "c37592c9faff0dff",
+      "f9d2a87cbf5cc7b5",
+      "9339643de5db7ca7"
+    ],
+    "key": "east_rat/1",
+    "seed": "0",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "9d91c589608a17f1",
+      "98c61f7d135f17c4",
+      "01739566de1580b0",
+      "2c57411780f7e54e"
+    ],
+    "key": "east_rat/2",
+    "seed": "0",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "2109b7690c4ba73f",
+      "2181ef55fc1a6999",
+      "19092b8e0b23bcc3",
+      "cd6cda083685d507"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "0",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "9c2860a888295351",
+      "fb82137864eba1d5",
+      "93b1ae65e8d27f12",
+      "97b686c83d574b40"
+    ],
+    "key": "chest/17/3",
+    "seed": "0",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "17dcc7ba6b28f166",
+      "a35c36c5aa5aa8f8",
+      "a1b7a6abf08658cf",
+      "a15ca1ac6933de18"
+    ],
+    "key": "chave/ç",
+    "seed": "0",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "ec62b557199bb9bf",
+      "ca305461b9b983cb",
+      "6e97f98c2427f3d0",
+      "6adffad5d29947c2"
+    ],
+    "key": "",
+    "seed": "0",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "8a8cdb97c5819dc3",
+      "96f1d9b816500f58",
+      "6da8edcafdd43f16",
+      "13a8ac337a8c7cd1"
+    ],
+    "key": "1",
+    "seed": "0",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "8f72577b9f934982",
+      "74f6bd1c622a7a56",
+      "051fc62ac80ce5b0",
+      "cee3d7377dd6828f"
+    ],
+    "key": "east_rat/1",
+    "seed": "0",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "d0fb67003eede20e",
+      "68a930e12dd295af",
+      "6d1aa4501d0629bf",
+      "2c093048540ae079"
+    ],
+    "key": "east_rat/2",
+    "seed": "0",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "6b07f3756bb8fd98",
+      "7d2b8f17151067e2",
+      "8b276515995b01cd",
+      "04bda4b0d349b30b"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "0",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "e048dfc1e3049fb1",
+      "649f73ac3e076726",
+      "d1e959ca0a5b3680",
+      "f48843f89e236f16"
+    ],
+    "key": "chest/17/3",
+    "seed": "0",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "183e96697f433f7a",
+      "cd540e51088b9796",
+      "6ac3f107a4ab1036",
+      "aa76200031998fa6"
+    ],
+    "key": "chave/ç",
+    "seed": "0",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "b2d71163f81e1416",
+      "391a56e355b6fe83",
+      "1bf9ecc5633cc5d4",
+      "41363e3a6b3bc48a"
+    ],
+    "key": "",
+    "seed": "0",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "10e527e5bbb2dbef",
+      "767823d70eced8fc",
+      "c560d67d494e8e2f",
+      "afcc469d1c76e806"
+    ],
+    "key": "1",
+    "seed": "0",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "850f4e7d5017b90f",
+      "fc36a369cea92134",
+      "167f3933731bf8fd",
+      "66748afecfd5282f"
+    ],
+    "key": "east_rat/1",
+    "seed": "0",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "2d35d231eb8afc58",
+      "df3955ef2461b4d5",
+      "f12c45b0957f2a6d",
+      "4119c2737e700557"
+    ],
+    "key": "east_rat/2",
+    "seed": "0",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "4864f272340c744f",
+      "2ad1a89d0ff10e31",
+      "545c1d98e82d9df0",
+      "a00e727a92da9975"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "0",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "9a80558981dbda38",
+      "6b5e13e1d768b5e4",
+      "ad56261d7cf71ca5",
+      "9e290cb6761c1f37"
+    ],
+    "key": "chest/17/3",
+    "seed": "0",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "7526260934fbf6e7",
+      "6aef85c14a752ee9",
+      "cfc25e8c95112642",
+      "4551f54384c82375"
+    ],
+    "key": "chave/ç",
+    "seed": "0",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "5e38f31c3ed717bc",
+      "aeb7b3bbc3f91483",
+      "08af0dea7a350f1c",
+      "61beb781ada9a0ae"
+    ],
+    "key": "",
+    "seed": "0",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "2bd63236bfa44d8c",
+      "52b55e56542a3a7e",
+      "25d4130a0e68f896",
+      "edab37506237563c"
+    ],
+    "key": "1",
+    "seed": "0",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "8c23fb63edd3d00e",
+      "8f67bceee1d94fe6",
+      "dd7f9dc41fbff74a",
+      "e7472090982a6fbf"
+    ],
+    "key": "east_rat/1",
+    "seed": "0",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "58cda188f2532ccf",
+      "dbc273a274318a81",
+      "c89be1b9945b07eb",
+      "03357955ff941fa0"
+    ],
+    "key": "east_rat/2",
+    "seed": "0",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "fa69be9116a1e66c",
+      "eb9d79dd0983c00b",
+      "190524d482589f41",
+      "decda0e8c6159a45"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "0",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "8670e5f671645095",
+      "6dc4e4ac917a56cf",
+      "1a2e002358d8df04",
+      "65ad4c9525debf3f"
+    ],
+    "key": "chest/17/3",
+    "seed": "0",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "6fce38c4c9b49fc8",
+      "57296b247d285fdc",
+      "b76af5f08d68c433",
+      "6aefa99b7912a15c"
+    ],
+    "key": "chave/ç",
+    "seed": "0",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "870a8efe92a7310b",
+      "3f62123465720428",
+      "bec9ad7cff7b0d56",
+      "7fced81c72ecb25a"
+    ],
+    "key": "",
+    "seed": "0",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "32db523a9d8d658f",
+      "deffb37cf65ade54",
+      "f16ad038be8818dc",
+      "bba7a0ad8f8f4322"
+    ],
+    "key": "1",
+    "seed": "0",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "7596331513108f31",
+      "5133be342d6b2b9c",
+      "9635f5264bb6550e",
+      "f6c332e8d892929c"
+    ],
+    "key": "east_rat/1",
+    "seed": "0",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "86a8708b5f66c81f",
+      "1011d9c6451bb7a5",
+      "641a36c18198fd4a",
+      "17bb67a74dc1b4ec"
+    ],
+    "key": "east_rat/2",
+    "seed": "0",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "b2365ff3701a3488",
+      "f8b06a5766578054",
+      "670a93b4d33dff37",
+      "846ef1ba69980d71"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "0",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "1585d4f20befd0a9",
+      "6f87ac4bc0ca41fa",
+      "ad8ac04576bb3511",
+      "3bd016fbda3c7bc0"
+    ],
+    "key": "chest/17/3",
+    "seed": "0",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "2d1671361c035367",
+      "11d6926761e14357",
+      "45da50ab3f571fce",
+      "cd19777a4cc8ca4f"
+    ],
+    "key": "chave/ç",
+    "seed": "0",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "14681df3075459cb",
+      "22696a67f8a0b89d",
+      "2b17d5256600860f",
+      "703a7cdfd86727c0"
+    ],
+    "key": "",
+    "seed": "1",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "a1be3b4448457a1a",
+      "2a00022100833f5a",
+      "37dea31c9a9e1413",
+      "109f4526295aeadb"
+    ],
+    "key": "1",
+    "seed": "1",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "631e81c858ffa4ac",
+      "feed0f96e630feb9",
+      "17c741a5b153041b",
+      "88a93b864457a3f1"
+    ],
+    "key": "east_rat/1",
+    "seed": "1",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "4d839ef2b27e2855",
+      "c0b5d8691641124d",
+      "fe70c8a289d9ccf0",
+      "3aeab294580763d7"
+    ],
+    "key": "east_rat/2",
+    "seed": "1",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "ddcdd8345d755e86",
+      "673c3889776b3cff",
+      "591edb99c487042c",
+      "2e6a57237d1ca568"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "76a9cb0c07ac820d",
+      "23301b2ca1298ca7",
+      "012bdb14619c7472",
+      "61f539ff3a7a0c0f"
+    ],
+    "key": "chest/17/3",
+    "seed": "1",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "741d5aca55bfdc24",
+      "a9804976f3e54d4d",
+      "d0d5e229fbcfe455",
+      "aad5bbe36bac4cf8"
+    ],
+    "key": "chave/ç",
+    "seed": "1",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "6f9d9fa1cf533bc0",
+      "ac6a7456a5be2f70",
+      "1ece335ca4b65d87",
+      "922819ad00ff06e7"
+    ],
+    "key": "",
+    "seed": "1",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "f34dd74cf14415e8",
+      "2b2c4a0fac1e5767",
+      "cf2a1b004b2ad16f",
+      "8488d6ee796d93a8"
+    ],
+    "key": "1",
+    "seed": "1",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "006f934198bf8ac2",
+      "cc019a6a014a86e3",
+      "3dd497240a4ed152",
+      "70889d8600b9fdde"
+    ],
+    "key": "east_rat/1",
+    "seed": "1",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "4980a31605a055db",
+      "25f02fefe8c8fcb0",
+      "5e909ed2b2cc3569",
+      "cd76b46a1aea403e"
+    ],
+    "key": "east_rat/2",
+    "seed": "1",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "ebc6c1a2e2d052b5",
+      "57b0db943a123707",
+      "cd7b096fff302f63",
+      "8e2af4a6d2bfcbe9"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "7e4e81fedeac84d6",
+      "6a047f2178f12aa5",
+      "ebccf7f870a58fce",
+      "9ee1254ab3e7037d"
+    ],
+    "key": "chest/17/3",
+    "seed": "1",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "6de1d93a23ce73e3",
+      "6a92aae030a495a0",
+      "ee247184072169eb",
+      "39dad04e9f6e9d45"
+    ],
+    "key": "chave/ç",
+    "seed": "1",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "abf6b723fd626b86",
+      "4b41d85d1ba6e8d2",
+      "53525ee3b7e5e851",
+      "a300c367cfee658f"
+    ],
+    "key": "",
+    "seed": "1",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "916b2aac50e15e8b",
+      "20fab40ba6b4e966",
+      "20bd06488ceffffd",
+      "5b58324e982afa07"
+    ],
+    "key": "1",
+    "seed": "1",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "61f4501231ee7c9c",
+      "4b77fe7218dc1f03",
+      "36f5b98189f8f912",
+      "9a548c505bf810a6"
+    ],
+    "key": "east_rat/1",
+    "seed": "1",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "ee61fb237969d759",
+      "c0bd4bbf3c17e693",
+      "4fc775b1ee342bca",
+      "7a658efe8f0c09bf"
+    ],
+    "key": "east_rat/2",
+    "seed": "1",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "b924d4be5badabac",
+      "31c4adc817939eb3",
+      "a10623923ca4e984",
+      "df3ac7335a55f3e7"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "2ebc69dfde495dc7",
+      "e4b494029cd80ee5",
+      "83b9657ad8122dc8",
+      "c60f8097fd3fe2d4"
+    ],
+    "key": "chest/17/3",
+    "seed": "1",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "f7cd8f683e47b157",
+      "80a67ff9eb94b0f7",
+      "3dda788f6fedb963",
+      "2c89f34980e6168b"
+    ],
+    "key": "chave/ç",
+    "seed": "1",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "d2546a5d5c6b0576",
+      "852576a39afa066e",
+      "a636921504a50f3f",
+      "4a2b575fcbc2d644"
+    ],
+    "key": "",
+    "seed": "1",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "94f8e52580d574b9",
+      "26f62bb3f4c49385",
+      "1b4bce6e76673183",
+      "86dc5a3646fa84a3"
+    ],
+    "key": "1",
+    "seed": "1",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "fc7f09897e8f8ff2",
+      "60be24f374881a93",
+      "e8d357661ab667aa",
+      "3e7c8acbdb6549bf"
+    ],
+    "key": "east_rat/1",
+    "seed": "1",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "22b786862e10b37f",
+      "f7d0388cbd90bc2b",
+      "125057f008a281d7",
+      "37cf1fdccd3b4c74"
+    ],
+    "key": "east_rat/2",
+    "seed": "1",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "3f8a7e3525754e4c",
+      "80b5a86373bda69c",
+      "6ed0342d527943f6",
+      "df4b1ef02f5d4ef9"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "022f49e875883d8a",
+      "b49e5638ec6a5d6d",
+      "bacea25d3550c945",
+      "35145e59f1c1b554"
+    ],
+    "key": "chest/17/3",
+    "seed": "1",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "161dc0cbe483e61c",
+      "455120082b6e82e5",
+      "c12aa118a05b51a4",
+      "a6c30748c4a5596c"
+    ],
+    "key": "chave/ç",
+    "seed": "1",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "034fa4713a1fcb13",
+      "39bc71d6f407ae59",
+      "97f6db8f640860fe",
+      "e2df262a10d7e95e"
+    ],
+    "key": "",
+    "seed": "1",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "54114073b8518d41",
+      "1fb06c7186c26136",
+      "fa78850395bfb5c0",
+      "bc6c536a585c7d53"
+    ],
+    "key": "1",
+    "seed": "1",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "18cadd5c92c8d9a8",
+      "175a726e7e3cee6f",
+      "279bfbe3f43c601a",
+      "d65bbfbb837887a4"
+    ],
+    "key": "east_rat/1",
+    "seed": "1",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "f731dcb2daddeca0",
+      "b9699d53a2c60d2a",
+      "930a5ea6d5643e4b",
+      "4b3386df84f69bc0"
+    ],
+    "key": "east_rat/2",
+    "seed": "1",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "1be07d38ebff960d",
+      "add69c6b6d221af3",
+      "6371d4466056fa3f",
+      "3f1928933a3d834c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "635bd7a910558c67",
+      "2e5e43f9c8b5f8b4",
+      "f2acfba7ad237634",
+      "2fb883576d2e8f98"
+    ],
+    "key": "chest/17/3",
+    "seed": "1",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "cd3c3b7ea8175fdc",
+      "51ff07fba3dff752",
+      "52eda4ff663f8e8c",
+      "81aa05a527d0b390"
+    ],
+    "key": "chave/ç",
+    "seed": "1",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "489aa0fe029a602c",
+      "dfdad0dff88a02ed",
+      "1378415026bff894",
+      "5a24a4519a10639f"
+    ],
+    "key": "",
+    "seed": "1",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "0c2baaa378bd64a0",
+      "c0a943e4586b0f13",
+      "25c5d9bc0d77310e",
+      "0b0b24d5ad98b321"
+    ],
+    "key": "1",
+    "seed": "1",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "e94b3b3f08b610de",
+      "fc2644aa21e45750",
+      "27e2047ca07c2d2d",
+      "7d0f846b8dbf1d17"
+    ],
+    "key": "east_rat/1",
+    "seed": "1",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "5b9e6817512a4bcd",
+      "95c4f103e579a7c0",
+      "05b1d85cdb08a528",
+      "3e384b20aa3b80ed"
+    ],
+    "key": "east_rat/2",
+    "seed": "1",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "e83758d829c7e005",
+      "454f2c37a6bf8660",
+      "1200e068f5bb6b83",
+      "bd294db0aef34629"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "57d1c99f80eae074",
+      "f16ff48f8856c639",
+      "6484aff4ee5ad5e7",
+      "cdfaca9d460d0e28"
+    ],
+    "key": "chest/17/3",
+    "seed": "1",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "df8ba5683848199c",
+      "641ac3fb9e510727",
+      "598a55a8b5d11386",
+      "1900d39e90a79b8e"
+    ],
+    "key": "chave/ç",
+    "seed": "1",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "18c11e6c6ffad149",
+      "d0c6cded107484b6",
+      "1d1f7fa1f6260e23",
+      "43b508de79715a0b"
+    ],
+    "key": "",
+    "seed": "1",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "7fd605a21f31ae5e",
+      "48a90a391cee35e2",
+      "47c4e61de64cf238",
+      "49e39b769dd8c66f"
+    ],
+    "key": "1",
+    "seed": "1",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "b0c8a5e410e1fe42",
+      "dfbd5252a155495c",
+      "27711a657d95899f",
+      "71165fb39f08dbd2"
+    ],
+    "key": "east_rat/1",
+    "seed": "1",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "c5fa26f219b6a853",
+      "6d57c454a7b06774",
+      "373631a6dfaac8e0",
+      "9289436dfee25594"
+    ],
+    "key": "east_rat/2",
+    "seed": "1",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "dce6e0b1f38d847e",
+      "cada9e0ab73064c2",
+      "a827e7e5592993bb",
+      "af9b5ff94d8fc01c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "bc0e2e1f36d305b3",
+      "4218052150154838",
+      "c54b3cab4df23f09",
+      "2513bd787d8a7774"
+    ],
+    "key": "chest/17/3",
+    "seed": "1",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "166e6c24b636dd47",
+      "e09eaa0e404cc51c",
+      "d4d61a7b33cd5604",
+      "cb12e242e37c7431"
+    ],
+    "key": "chave/ç",
+    "seed": "1",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "6e7707837cdf61b0",
+      "a66351541ff9a138",
+      "5e84d54405b36bf3",
+      "80ac1405a43a1596"
+    ],
+    "key": "",
+    "seed": "1",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "1287ccc0309e35c4",
+      "9a0ac2dbfdc946d9",
+      "9ff4c1288430aaf9",
+      "2835756cde5c5c50"
+    ],
+    "key": "1",
+    "seed": "1",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "9653be30fe8275e6",
+      "1c7ed62f4c8d743c",
+      "ea05101788cd5bee",
+      "8a91dfa47867456b"
+    ],
+    "key": "east_rat/1",
+    "seed": "1",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "db1b4a65e5c9adba",
+      "29ac2a199c3fe64a",
+      "b2afcab39ab13106",
+      "d38f3523e90d8ea3"
+    ],
+    "key": "east_rat/2",
+    "seed": "1",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "a1641ab984951a23",
+      "0874e905592db770",
+      "bea6851550a467fb",
+      "00bbfa6870ce92c4"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "80183293d93adb62",
+      "000c5ee469d22669",
+      "e0538e799161bc08",
+      "607a72424bd63d46"
+    ],
+    "key": "chest/17/3",
+    "seed": "1",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "06de46425282315f",
+      "6a48810c33f79cbd",
+      "b5c69e68cea757a8",
+      "1ed200a05131df4e"
+    ],
+    "key": "chave/ç",
+    "seed": "1",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "59da30aec6b93241",
+      "675405b7e57534f3",
+      "d85a4545c3ae8086",
+      "c990df594d06b2f0"
+    ],
+    "key": "",
+    "seed": "2",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "ae9f23fb8a0bc7bb",
+      "a75f1125d70cc203",
+      "56175e96d075759a",
+      "43eac452ad776369"
+    ],
+    "key": "1",
+    "seed": "2",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "1c805c9c3438959f",
+      "853813330a80e8ae",
+      "ea6791eb17afceca",
+      "03c42d780df59f68"
+    ],
+    "key": "east_rat/1",
+    "seed": "2",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "2552a07ff7e4061a",
+      "2189d55e69188664",
+      "2d6deb7b3221361c",
+      "89d71a68c51e3607"
+    ],
+    "key": "east_rat/2",
+    "seed": "2",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "69f49f7d8cc0b70e",
+      "7f892fed4a8d78cb",
+      "fa5305906ed928be",
+      "186d22fde30bbdfb"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "2",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "7638fa8e8e05d084",
+      "433522a2a88d0155",
+      "01f797d122389303",
+      "912004bf3d877d46"
+    ],
+    "key": "chest/17/3",
+    "seed": "2",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "d91c2be011108c61",
+      "5713ace0f1ed4ecf",
+      "9d6ad547b8b23cd8",
+      "38fd842087b0006b"
+    ],
+    "key": "chave/ç",
+    "seed": "2",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "3809f80b5aa6a38d",
+      "02ea07680d2bb6c0",
+      "401dae6600893f37",
+      "87056897b58c0738"
+    ],
+    "key": "",
+    "seed": "2",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "e40da15433669090",
+      "a26bcbd21a76b404",
+      "363b2be257d69c70",
+      "53358c59a7393553"
+    ],
+    "key": "1",
+    "seed": "2",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "b6f18666c72b51e8",
+      "6af1cf5426c26203",
+      "6fe9180df231e0cd",
+      "3ae40071e17120ef"
+    ],
+    "key": "east_rat/1",
+    "seed": "2",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "6f36c9387219a106",
+      "110578a4ec32bdfa",
+      "a406349a8c0e31c3",
+      "c3a31a43ac837541"
+    ],
+    "key": "east_rat/2",
+    "seed": "2",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "c0189189ce14fc5d",
+      "05850e5d41800d5f",
+      "8154c113b7c116bc",
+      "68a68c5d06a6a419"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "2",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "a91699889c80df4f",
+      "9c94ef0cc13a95e1",
+      "bfd4156d6dcdf826",
+      "2fd6570a14eb933a"
+    ],
+    "key": "chest/17/3",
+    "seed": "2",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "0365088d6bb994aa",
+      "62c52ce856557311",
+      "3b65ad44a5727389",
+      "e7424958fa576432"
+    ],
+    "key": "chave/ç",
+    "seed": "2",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "856907e2363a29c5",
+      "b989a68b73fdcf1c",
+      "3ae705af9b0d0466",
+      "d2fc04e3c1db7f88"
+    ],
+    "key": "",
+    "seed": "2",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "79893ac50fbbec71",
+      "387b5383576ce186",
+      "7e2716a23822f2ff",
+      "c58aeb1dc1b86f21"
+    ],
+    "key": "1",
+    "seed": "2",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "cc66cb240757acf5",
+      "21e541e279e1f777",
+      "047c2b817e6e37aa",
+      "800f1523c9b17e7c"
+    ],
+    "key": "east_rat/1",
+    "seed": "2",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "7a0c89c442bec8d9",
+      "99a98c9701e5dab3",
+      "73239e2d35446a58",
+      "293a50b0d5a5a853"
+    ],
+    "key": "east_rat/2",
+    "seed": "2",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "57256c0b75cfae97",
+      "eacefffa1bcb8d80",
+      "98b06ba0553e719a",
+      "398fdc02c99e18f6"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "2",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "9596869374fa0e1d",
+      "847d5f3cceb0a15e",
+      "cbdad91104a411dd",
+      "cf12223168f6fc71"
+    ],
+    "key": "chest/17/3",
+    "seed": "2",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "a9975cb35cffc811",
+      "a3be1a7819bbdd3d",
+      "08b78c71d5b6f215",
+      "7ddac704d330ade1"
+    ],
+    "key": "chave/ç",
+    "seed": "2",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "e2913b91bb18f7fa",
+      "ea344ef91869f7bb",
+      "cd4ac79583265d19",
+      "9cf76de04db23592"
+    ],
+    "key": "",
+    "seed": "2",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "70096cbaa16f7ac1",
+      "196e44e0d4775cc0",
+      "904b9698a57b6467",
+      "a10178f1e6e7db12"
+    ],
+    "key": "1",
+    "seed": "2",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "c46144e57d39afce",
+      "37458eff98fb3627",
+      "057a78a1ba5d4b0e",
+      "dfb663ae8b5b5adc"
+    ],
+    "key": "east_rat/1",
+    "seed": "2",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "4b4d8ddb07d02dfe",
+      "007458669bf48be5",
+      "7c6b74dace82a85d",
+      "d02239c5905ba45b"
+    ],
+    "key": "east_rat/2",
+    "seed": "2",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "dbc1d0f385f6ccf7",
+      "c56fe8774d844475",
+      "8386aaed29133149",
+      "9199ab4edef9abea"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "2",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "4e37fc7e6a9a2955",
+      "32aba6f9fad1b058",
+      "8cb25889edb719a1",
+      "c5c3289a1e06d9f6"
+    ],
+    "key": "chest/17/3",
+    "seed": "2",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "a08f8ac3d2827f97",
+      "b4e1b4688f260d28",
+      "3d4631c6199290a9",
+      "dd7ac697de8fb293"
+    ],
+    "key": "chave/ç",
+    "seed": "2",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "9202abb16b09327e",
+      "744f06e199d40a45",
+      "b894f394cc5a1a4f",
+      "95561489e9b2a6fd"
+    ],
+    "key": "",
+    "seed": "2",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "1aab4b4184312d63",
+      "4d3ee7e704ff3a45",
+      "5d28c26410a5329b",
+      "82250973c8138e13"
+    ],
+    "key": "1",
+    "seed": "2",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "4387bc68deba595b",
+      "c98a6dd6a88e40d1",
+      "f74382e1b9c10f79",
+      "6eed64304c2b8eee"
+    ],
+    "key": "east_rat/1",
+    "seed": "2",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "9251fbdd90bc0bcc",
+      "0c8e84ae8ea5e468",
+      "28a74d82338dbbf0",
+      "7612cfb4470bd257"
+    ],
+    "key": "east_rat/2",
+    "seed": "2",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "60addd27d800990f",
+      "c89ed46e0d35635a",
+      "f47c1327c200f450",
+      "b64ad476ac0a964c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "2",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "85319c90fd0e71ae",
+      "4402711b3ec8f4a1",
+      "446e68a1aeef0270",
+      "62ecab6d03e5ffe8"
+    ],
+    "key": "chest/17/3",
+    "seed": "2",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "cc85c0624f4ba109",
+      "db804000de43edaf",
+      "3e413ed06b29939e",
+      "98a510c3417e79e3"
+    ],
+    "key": "chave/ç",
+    "seed": "2",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "4f60d1623b1a12a4",
+      "2b643449bc386f12",
+      "e632f137e3862c18",
+      "b1aad94c9f1e2222"
+    ],
+    "key": "",
+    "seed": "2",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "15fda567d2fc7a61",
+      "07b5581c25333743",
+      "8b64fa8a6d8c7134",
+      "a08ef97563e26f5e"
+    ],
+    "key": "1",
+    "seed": "2",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "bb472939f9ae3992",
+      "d33128d52f6cc18f",
+      "41e0c4084bb13673",
+      "3e1e18b4d8691f5e"
+    ],
+    "key": "east_rat/1",
+    "seed": "2",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "750b8c96dd350aa4",
+      "51045b2d38b36666",
+      "64494fff98161efe",
+      "f54607a93431017a"
+    ],
+    "key": "east_rat/2",
+    "seed": "2",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "99280894c4294148",
+      "6e16cd7dac7a26e0",
+      "271e58d6cb22a0a0",
+      "5808237010852558"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "2",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "00112b349322ab5b",
+      "8d75d86d960af572",
+      "b417f2f2e5743a37",
+      "7ee86044b9389eaf"
+    ],
+    "key": "chest/17/3",
+    "seed": "2",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "03518274767088da",
+      "12c91f0b254268c2",
+      "64a6ea6e796a8a22",
+      "495964ffbdde3224"
+    ],
+    "key": "chave/ç",
+    "seed": "2",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "32857563efde20ef",
+      "7e70f1e0356640d3",
+      "e3ff0d314c82e801",
+      "ce235c6f707cfc3a"
+    ],
+    "key": "",
+    "seed": "2",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "ee591280ba371a16",
+      "ba35ceb7cdc4505d",
+      "81e6f84b5e1b5a28",
+      "fe70c665474ca306"
+    ],
+    "key": "1",
+    "seed": "2",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "243cdd030799479e",
+      "d9589d051e377103",
+      "30e598f1032a5f08",
+      "c2b179949f63dfef"
+    ],
+    "key": "east_rat/1",
+    "seed": "2",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "cb31e8f5c2f4bf8b",
+      "fefad1ede353d46a",
+      "bdc3786b42f274b7",
+      "a708e03836cec6c1"
+    ],
+    "key": "east_rat/2",
+    "seed": "2",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "7b7a7a320062bafd",
+      "1a5bd13087da46a7",
+      "0f433e5d97ac411f",
+      "b0ca9aabc4c5f288"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "2",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "d34ac385a941306b",
+      "c651a64586119de2",
+      "6d9d8337fc2b8213",
+      "aca3e121bf7d14ed"
+    ],
+    "key": "chest/17/3",
+    "seed": "2",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "b5d891c214ae4eda",
+      "8171ea3a05e3b2b2",
+      "7911a718c0837108",
+      "4c7bc87c68d9b363"
+    ],
+    "key": "chave/ç",
+    "seed": "2",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "c155ce5ca2c3a2bf",
+      "e7828a38f0dfa4f6",
+      "0402da8fbb6c6e05",
+      "6aaae19a9c478f19"
+    ],
+    "key": "",
+    "seed": "2",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "e5ef84087617f140",
+      "5337c4a04b778ab1",
+      "ff70e75a6d04e1f7",
+      "8f4aa4e5531edcaf"
+    ],
+    "key": "1",
+    "seed": "2",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "db4ab91e532a7980",
+      "1f54b6bf917ddc84",
+      "d2854438ea3cf742",
+      "021ab212e46cfadc"
+    ],
+    "key": "east_rat/1",
+    "seed": "2",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "12d1fcea2471368b",
+      "193f2a0416ca42c7",
+      "ea9d2fd8070dd821",
+      "7ba79569d2cd8cfd"
+    ],
+    "key": "east_rat/2",
+    "seed": "2",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "2f2f48828538beaf",
+      "5a25ff5c417371cf",
+      "0f1e41b2796ff98f",
+      "a883e309fbd43070"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "2",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "c461533de3e3acd2",
+      "854f6218efa74fbc",
+      "2472237ccb11976f",
+      "55db37bbbff5bb04"
+    ],
+    "key": "chest/17/3",
+    "seed": "2",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "c7908808c548e4fd",
+      "049239b79dab1e4a",
+      "38e0ba842cd602e0",
+      "cd6411ab46f0ee88"
+    ],
+    "key": "chave/ç",
+    "seed": "2",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "d2f655e36a07a1ec",
+      "4edcac06ee9db7ce",
+      "267e0cb4c468b9d1",
+      "34c45ea32d5ca0ff"
+    ],
+    "key": "",
+    "seed": "7",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "f1d07488f138d1e7",
+      "926d5405204ef972",
+      "e0a806599c111a7f",
+      "e3ac00c068eb17bc"
+    ],
+    "key": "1",
+    "seed": "7",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "fb744b387f5ac0c2",
+      "81ccf7f586ccbad5",
+      "a9588949b240f36c",
+      "abcc9340edb765b8"
+    ],
+    "key": "east_rat/1",
+    "seed": "7",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "06a5c9b970eb5549",
+      "510ffb54cd14aa96",
+      "7e2be6924529337c",
+      "e9e54fa00baa10ce"
+    ],
+    "key": "east_rat/2",
+    "seed": "7",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "22e87afc77659a3d",
+      "e93fce9a2a022971",
+      "a4cdcc6006419fc6",
+      "70497af887a3e76e"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "7",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "79f4339af12cad09",
+      "683e18c99fcf1cf7",
+      "cb96f2acced956a5",
+      "93bd5bb26017c3a8"
+    ],
+    "key": "chest/17/3",
+    "seed": "7",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "70bc6028c50e070e",
+      "ad4dd4100b9604d2",
+      "fdefeae57d47a742",
+      "2e30b9175235e9ee"
+    ],
+    "key": "chave/ç",
+    "seed": "7",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "cb145286df22e632",
+      "213150315684145c",
+      "ab85b7179582b86c",
+      "5cb6e1f1c3bb6f85"
+    ],
+    "key": "",
+    "seed": "7",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "954f52dec82e08ba",
+      "8cbae40338f8bbbe",
+      "aaa0654cd11109cd",
+      "bb8eaff5fa4f0a9b"
+    ],
+    "key": "1",
+    "seed": "7",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "e841c87f463d3aff",
+      "4b571fe18834f94b",
+      "228b37e30b2c9549",
+      "4a14ddb706f7d190"
+    ],
+    "key": "east_rat/1",
+    "seed": "7",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "58a60c58a6261126",
+      "5aae78c2e308b82a",
+      "2eeb7b41a5c0b67c",
+      "2c9ab9216a1a9097"
+    ],
+    "key": "east_rat/2",
+    "seed": "7",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "899c0f9c74f92460",
+      "960207199308fe4e",
+      "be3f9ba260afd84e",
+      "cd5ebdecfa183b1c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "7",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "f2c847dff781aa5b",
+      "98f876d327054e32",
+      "0b867bd8f9650b12",
+      "e7b25f85fbef520c"
+    ],
+    "key": "chest/17/3",
+    "seed": "7",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "48e7b5293a9bc190",
+      "e2ec69f9b104b5ad",
+      "b0e975ffebebc789",
+      "be350ed53bdf7ae5"
+    ],
+    "key": "chave/ç",
+    "seed": "7",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "3b0559143ecdca8f",
+      "80fefbb1507f0183",
+      "da7eb919ad8e34e6",
+      "15be6627799c60d4"
+    ],
+    "key": "",
+    "seed": "7",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "709d05dbdd3d4d2a",
+      "f8f1e80544489e87",
+      "3b3b8f01935d24ce",
+      "ef3b40839512ca9b"
+    ],
+    "key": "1",
+    "seed": "7",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "133fcf5aa1e9465f",
+      "f56064a28bf013da",
+      "dd08698a01986ecc",
+      "c45c9c54269f79a5"
+    ],
+    "key": "east_rat/1",
+    "seed": "7",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "b8280be1c1b3ccfa",
+      "89bb6e4d0773b785",
+      "df99c9e711ed2169",
+      "272d673d3b0801fe"
+    ],
+    "key": "east_rat/2",
+    "seed": "7",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "12593f159b8ca076",
+      "484d0610af11c887",
+      "ca392f479000b03c",
+      "ed3bc2744e82ba22"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "7",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "6b46470fa43c2858",
+      "06c49fe624b27075",
+      "12db1ecc0e2de9db",
+      "ae18d409700e8c17"
+    ],
+    "key": "chest/17/3",
+    "seed": "7",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "bf8f66d57b89bfba",
+      "41e37ade3c43ec75",
+      "34a3a3696a64a57b",
+      "744c9f586fb8c59e"
+    ],
+    "key": "chave/ç",
+    "seed": "7",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "665233c2859fc813",
+      "0fe43e43087a7535",
+      "4e0a81c623cccc2c",
+      "7118e29440dfbe79"
+    ],
+    "key": "",
+    "seed": "7",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "7504657f57a918f1",
+      "ece9ed3b3363bf6f",
+      "14bfcd9382065c51",
+      "54dc14f192abb886"
+    ],
+    "key": "1",
+    "seed": "7",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "c8f9edac2dc923f2",
+      "36291ea6dbbd5879",
+      "ea744f045bbd5d4e",
+      "160fadb12c2c55fd"
+    ],
+    "key": "east_rat/1",
+    "seed": "7",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "6235c8e3a3cfdb14",
+      "b7e4375989113d6d",
+      "2c20ae04d34a0f37",
+      "4f438e9f6b4a7670"
+    ],
+    "key": "east_rat/2",
+    "seed": "7",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "bee8bd9c7c0e1f07",
+      "c7cd433ce9098655",
+      "b2ae18957cb55d8b",
+      "03ec94264920b550"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "7",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "0546d20bcf9e5e61",
+      "9ca4d7f1b43b2b8a",
+      "b7c1368f554fc91b",
+      "c233f5735268d7f2"
+    ],
+    "key": "chest/17/3",
+    "seed": "7",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "9f5c08e081e97b31",
+      "04a460764feaa449",
+      "85cdd341a6463e9e",
+      "5f58ff5759caa5df"
+    ],
+    "key": "chave/ç",
+    "seed": "7",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "947c40efdd8615b7",
+      "0c8fca8b5ad52451",
+      "a6a805cac46f1a40",
+      "18a0715812293a30"
+    ],
+    "key": "",
+    "seed": "7",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "b960a83be6c397f3",
+      "fcb2a30cff7978f5",
+      "1feab207eb754b64",
+      "c76fbcb164f90e3c"
+    ],
+    "key": "1",
+    "seed": "7",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "efdedf22b7532b0b",
+      "1b38ee16ec32c930",
+      "c985cb17fc726eec",
+      "a0d9be371cbd336e"
+    ],
+    "key": "east_rat/1",
+    "seed": "7",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "a5ad5ac268f893f3",
+      "977b186ac062e05f",
+      "f5955fe8ef80baca",
+      "6fafec16e3fbaaac"
+    ],
+    "key": "east_rat/2",
+    "seed": "7",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "0d8fb23258f5f288",
+      "4554229878583e95",
+      "45543db9f3b2f38d",
+      "e327d190467fc16c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "7",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "bf654e518e61fac0",
+      "7694e2799c7f3522",
+      "e5e5f4d229280b29",
+      "b872044171077683"
+    ],
+    "key": "chest/17/3",
+    "seed": "7",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "86de9b45a3d3b439",
+      "15958ec2287a57ca",
+      "09305714f260b013",
+      "e168cab3dd3c94b9"
+    ],
+    "key": "chave/ç",
+    "seed": "7",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "0bea5f944160cb91",
+      "15d3d2bddcca7fd5",
+      "a1b0fbdbddc2057e",
+      "5ecebe3b894c1ad9"
+    ],
+    "key": "",
+    "seed": "7",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "15df24fa6dce8106",
+      "8f3ccbd689535cfd",
+      "7db5722ed697da00",
+      "e500ff8969c5f9a4"
+    ],
+    "key": "1",
+    "seed": "7",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "d47107333ef89741",
+      "94a3058f312dbde0",
+      "d1fd1af1c2a0d45f",
+      "8a5c57d50d3985b7"
+    ],
+    "key": "east_rat/1",
+    "seed": "7",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "f545c3f437f09b10",
+      "595511e158f785c5",
+      "1073fa7a81e49315",
+      "3b221d9a4df51f5f"
+    ],
+    "key": "east_rat/2",
+    "seed": "7",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "319c6929b44ee4e3",
+      "839f2fc685941c5b",
+      "aa180de6355476d2",
+      "f901f23962f0b9d5"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "7",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "a7e391b6ca17b291",
+      "4cdb0a8f4a9990db",
+      "6e7b578aa0418857",
+      "1ff5640f6c9a5582"
+    ],
+    "key": "chest/17/3",
+    "seed": "7",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "97b847a08851560d",
+      "d3c8b49a683253c5",
+      "2aa3e68b679bbd7c",
+      "34fe00144d58a7d0"
+    ],
+    "key": "chave/ç",
+    "seed": "7",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "013b7cbab0236ffe",
+      "b5199f6bd9095ab6",
+      "b527ad396490f6ca",
+      "fbf70ed8f997dade"
+    ],
+    "key": "",
+    "seed": "7",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "976c97b7e375a3e7",
+      "8b776d6db6299c31",
+      "d1e49e1ead3a5c7f",
+      "54681486487d5ea8"
+    ],
+    "key": "1",
+    "seed": "7",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "ab61eb0e56b89012",
+      "790781c26bc24cc1",
+      "f0bc7c51d40936ed",
+      "debc108dc8a4966d"
+    ],
+    "key": "east_rat/1",
+    "seed": "7",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "e7d2db9b8ef529a9",
+      "2beb5d78330d0345",
+      "49ceec2de92b038d",
+      "b4054e3392ddba10"
+    ],
+    "key": "east_rat/2",
+    "seed": "7",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "ac7fff0c87e70ce4",
+      "1958e24d69b1efe1",
+      "c2fd377e7be39582",
+      "ac8b9c51ac203ba9"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "7",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "6102f585db7543ff",
+      "6097ea073431863d",
+      "0afa458ca94e9cec",
+      "39576566e7201758"
+    ],
+    "key": "chest/17/3",
+    "seed": "7",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "2184399f7a1505b7",
+      "244a200547956674",
+      "28ffd88202298282",
+      "79c36b6d03ae7dfd"
+    ],
+    "key": "chave/ç",
+    "seed": "7",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "756a851b82e2b8a7",
+      "89a84bc61d17d8d7",
+      "51a53f6fc7cbfa3f",
+      "90b6b77147cf1027"
+    ],
+    "key": "",
+    "seed": "7",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "61ba7623c48724e4",
+      "419a1275aafbd0fd",
+      "0f453f2b6f6c6ae3",
+      "4267d762b6198922"
+    ],
+    "key": "1",
+    "seed": "7",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "ec07d63898d83c02",
+      "0ea012f10442e1c1",
+      "1b6e2f44aacf9162",
+      "fbf972a34f9d9f6f"
+    ],
+    "key": "east_rat/1",
+    "seed": "7",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "e9c7a2736314df62",
+      "95044639e90f4715",
+      "b9a55c340144da1c",
+      "a07ef660a8317e7e"
+    ],
+    "key": "east_rat/2",
+    "seed": "7",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "98ce45448dbe21ac",
+      "35b6e27b5e449c99",
+      "b8fc4535cc8c421e",
+      "b9e71f5120b33ffe"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "7",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "3f6c7182778114de",
+      "d51c19d0c84689f8",
+      "49bc120ff1f43abb",
+      "8ac81f8fdeeddfbc"
+    ],
+    "key": "chest/17/3",
+    "seed": "7",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "6fbe402e5ebd0894",
+      "c7c155b347da94d6",
+      "658011185e878cc2",
+      "6e52b0094d7ee37e"
+    ],
+    "key": "chave/ç",
+    "seed": "7",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "d976ea9845b29b0c",
+      "48de591aa463e4f9",
+      "c94124ec39359217",
+      "c5053a695c7db06c"
+    ],
+    "key": "",
+    "seed": "42",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "78882ef3519a1723",
+      "75ace4e59c488bd4",
+      "0aa856436e3fdc7a",
+      "01e5a90e52d6ca7f"
+    ],
+    "key": "1",
+    "seed": "42",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "1d8d0579c3ea8deb",
+      "2d87ce4309c3a051",
+      "34602af3bff73e9b",
+      "f142bd9d7964c39f"
+    ],
+    "key": "east_rat/1",
+    "seed": "42",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "253facc492b90a30",
+      "fee9d9deff952868",
+      "6d9564a30175836c",
+      "30790364e62f7768"
+    ],
+    "key": "east_rat/2",
+    "seed": "42",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "fcf05e91008539fc",
+      "0273e2730b5f931b",
+      "524044ff28ea4c95",
+      "80f1854dda511ad4"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "42",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "e739561b04cbe4bc",
+      "f29d5f45b233f37f",
+      "92aadfb80e8735ac",
+      "3e2e41ab08333f93"
+    ],
+    "key": "chest/17/3",
+    "seed": "42",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "2cfe5c8218d8c5ab",
+      "af04a6aede33419e",
+      "29c4b48c25ed7af3",
+      "cd82b5808bb7b73f"
+    ],
+    "key": "chave/ç",
+    "seed": "42",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "6078bdd80601c121",
+      "71f23791dbeeb5bf",
+      "693c4ab02ee1c9c8",
+      "c1d26468c18586fd"
+    ],
+    "key": "",
+    "seed": "42",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "6b8629ef02058882",
+      "60be891ba01edd26",
+      "2e1a2c907fdb9cac",
+      "c2ed3a14e1ad33c1"
+    ],
+    "key": "1",
+    "seed": "42",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "fd9e537616149989",
+      "81c2f8e7e76f65ae",
+      "5c127f612871eaed",
+      "42e821abbe77a1cd"
+    ],
+    "key": "east_rat/1",
+    "seed": "42",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "a9dc314a23b3e616",
+      "1c28f8dc4850c2f2",
+      "57dd84a69fd2f531",
+      "3c9f168babeb4c09"
+    ],
+    "key": "east_rat/2",
+    "seed": "42",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "eeaa30bc79d4e188",
+      "20009a58d1d182f8",
+      "f0c6eb1dabdf2e73",
+      "aaa705862740d406"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "42",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "af0d5d1b3b17cae2",
+      "190a3ff5dc1c9050",
+      "003b6d092ca227d4",
+      "ec7e3d2ac61a0d49"
+    ],
+    "key": "chest/17/3",
+    "seed": "42",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "49b0d29648dd2c05",
+      "bc9976659494dff8",
+      "5f27562118656400",
+      "a38e931072980252"
+    ],
+    "key": "chave/ç",
+    "seed": "42",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "0a765360d3f02554",
+      "1cee2d2b6d92f460",
+      "33e1f5e044ac1ea6",
+      "7ebebb01b0cdcfd0"
+    ],
+    "key": "",
+    "seed": "42",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "fadc7c7b8dbecf21",
+      "96ea22c79038601c",
+      "4d0623bca1c12922",
+      "6a5878e8a4a9e95b"
+    ],
+    "key": "1",
+    "seed": "42",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "8483d5e4ac7f4f2f",
+      "4e688e871c926201",
+      "c9e6e8f858a393ac",
+      "1bce5c364e35cec0"
+    ],
+    "key": "east_rat/1",
+    "seed": "42",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "2d5ad7f699e4d367",
+      "f7ff1c783f10ce27",
+      "639b11624e4095b9",
+      "6fd09325af52a072"
+    ],
+    "key": "east_rat/2",
+    "seed": "42",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "b7f9ad8c426c88cf",
+      "754687d3828abbf1",
+      "c753ae034c4b9b33",
+      "d491e9e08372758c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "42",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "e2321b31948b86b5",
+      "baf1f8992167d5da",
+      "e8c3b25fa19ee34c",
+      "eaddd0aba59aefb0"
+    ],
+    "key": "chest/17/3",
+    "seed": "42",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "68f7960f1166e88b",
+      "70b6ec069649fcb4",
+      "1fb43f9bd2fe231b",
+      "f2736e68e5037d92"
+    ],
+    "key": "chave/ç",
+    "seed": "42",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "053fee394ed62372",
+      "e33f968d5e6550a5",
+      "c6027e07718b9eaf",
+      "7fa1c7e43f1b5846"
+    ],
+    "key": "",
+    "seed": "42",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "3579676bc7c2d725",
+      "e7c91ddd29dc6983",
+      "31fdd0ccb90ca86a",
+      "9bdebe6e2bb42c76"
+    ],
+    "key": "1",
+    "seed": "42",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "a3a97af8da63d44a",
+      "974415f536a51f59",
+      "a0ae3d52089d0f19",
+      "dec493ad31b45e86"
+    ],
+    "key": "east_rat/1",
+    "seed": "42",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "3807e6be9c00e22f",
+      "d960c2ffbffc4f9a",
+      "ca3055019c6fdeff",
+      "4fbbc21c2fe9a095"
+    ],
+    "key": "east_rat/2",
+    "seed": "42",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "00c92ac30452018f",
+      "0a3175096eadd011",
+      "b674ab898a3b0a4b",
+      "b3daa35971d7d28a"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "42",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "748506d34da8960f",
+      "59fc4290f3f30d60",
+      "649f362a086389be",
+      "6619c35b8af526b4"
+    ],
+    "key": "chest/17/3",
+    "seed": "42",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "77b61f882e83e92e",
+      "ba40d58fbb1e9a0d",
+      "b41d0e1775381b40",
+      "dfa0a7ec51c0294e"
+    ],
+    "key": "chave/ç",
+    "seed": "42",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "97a3e12507cad25d",
+      "4af961e982c18d08",
+      "38f799b55b4140ee",
+      "09d9fc58874c3a6d"
+    ],
+    "key": "",
+    "seed": "42",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "ae65e742a1b75326",
+      "89579400cdba92c7",
+      "ecd87af4d574ef76",
+      "5d8d3efbdb631a48"
+    ],
+    "key": "1",
+    "seed": "42",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "801542c565eeb01e",
+      "af2d850ee286c51d",
+      "0f3b4490abac92c4",
+      "2fdfa0e9ab2eac00"
+    ],
+    "key": "east_rat/1",
+    "seed": "42",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "b934812d85aff1f8",
+      "788546de22f29436",
+      "c3f22f28b28fc19f",
+      "d45d7c2a1e4fdb93"
+    ],
+    "key": "east_rat/2",
+    "seed": "42",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "44b350f9736b9a1d",
+      "983aa7b434226df0",
+      "5af3d42462dee7eb",
+      "3932b1131e0d717c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "42",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "ba05dd5c1987b7b5",
+      "7b05b6558772ee24",
+      "c22ed33dac285ce9",
+      "517ea807eb00c8c7"
+    ],
+    "key": "chest/17/3",
+    "seed": "42",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "575519ff1b8d3921",
+      "f9c87065d5013e38",
+      "2fb9c1c4564b7b9b",
+      "b6ff4304d8d304bf"
+    ],
+    "key": "chave/ç",
+    "seed": "42",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "257567df25d4d349",
+      "115f07b247469665",
+      "9db152672c14ec8a",
+      "a4f550f05455b42c"
+    ],
+    "key": "",
+    "seed": "42",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "c98c4fb25ef92621",
+      "6cb588484624d862",
+      "a26aa5db7d2edf67",
+      "7c67df9cfd046c55"
+    ],
+    "key": "1",
+    "seed": "42",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "8d1786cd1d6da33f",
+      "302093bfb808a369",
+      "07527e1fde27d787",
+      "a7ca8912d4b830df"
+    ],
+    "key": "east_rat/1",
+    "seed": "42",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "d7d403f2125bf08b",
+      "f5c41ffddc9eebc1",
+      "75c959a7a0a91776",
+      "1feb1a3a2bce6765"
+    ],
+    "key": "east_rat/2",
+    "seed": "42",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "1dd0c2bbae64b3b8",
+      "cb7f0e7f50e4f0f1",
+      "4609793e7af1cb25",
+      "c57b2204b9e8b900"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "42",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "3efb1385c3d5475b",
+      "fc73ac6dbb720055",
+      "02bd778c5c35fd4c",
+      "6672731b7efa754c"
+    ],
+    "key": "chest/17/3",
+    "seed": "42",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "7a41f1dea8679b5c",
+      "7814fad65c219390",
+      "3a87fd705185b682",
+      "04c93b1ff0e060c4"
+    ],
+    "key": "chave/ç",
+    "seed": "42",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "bece34ae8623b2b8",
+      "b5410edc65158b0a",
+      "b162988cb6bd04d3",
+      "fadcde897cd343a4"
+    ],
+    "key": "",
+    "seed": "42",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "2f141b6f088c033a",
+      "79e9235578403f7f",
+      "e849c63f6fb9e2a0",
+      "c96e0cbea6fbed79"
+    ],
+    "key": "1",
+    "seed": "42",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "8b01c2be319cbb9f",
+      "f54c3cb80b619341",
+      "630f12b405fe74ab",
+      "bb9c807242e8c259"
+    ],
+    "key": "east_rat/1",
+    "seed": "42",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "ad45b47fef26513e",
+      "6e4e0176361da1e9",
+      "ca9f315494e1f1c0",
+      "1d0f7c78f85b639b"
+    ],
+    "key": "east_rat/2",
+    "seed": "42",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "60f9889bd80c2917",
+      "8b5d8c735b14473a",
+      "aaf2f2e03c56df78",
+      "be7204657d21ba28"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "42",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "fc9a3697be944995",
+      "3717074d95e6a988",
+      "cc785479d62fea32",
+      "2b23bc2bf7ca5e6d"
+    ],
+    "key": "chest/17/3",
+    "seed": "42",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "7dd0569e514d1f9c",
+      "4a017b8741559a08",
+      "52c6494f76f98794",
+      "cbda65d4db93c755"
+    ],
+    "key": "chave/ç",
+    "seed": "42",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "680bdaa48ddf90e3",
+      "afa9d176d9f89185",
+      "b924aa527211ef58",
+      "13f67da714273851"
+    ],
+    "key": "",
+    "seed": "42",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "0d230dc81baa6a7b",
+      "b6697c9266d83e8f",
+      "f6ca8de1b9705994",
+      "914dd214b8cff4c6"
+    ],
+    "key": "1",
+    "seed": "42",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "ec15e95f2c3e8ec4",
+      "c13d6cc73261edb8",
+      "c675944e2dd6f3ec",
+      "d2a1984731c5ee2d"
+    ],
+    "key": "east_rat/1",
+    "seed": "42",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "f6986cacd388aaee",
+      "cdff74cb1cdb57d8",
+      "e5715115683e8c62",
+      "b23dca29c3835c35"
+    ],
+    "key": "east_rat/2",
+    "seed": "42",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "7589346e3fac68c5",
+      "cd16b2aea6a42000",
+      "30b4205afa1c1f18",
+      "0f129497ed7ece50"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "42",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "4b3bfb7db4cb18a1",
+      "6b944687ee4d1e3e",
+      "56ce1bc4b4e8a9e0",
+      "924893ddf4ae9009"
+    ],
+    "key": "chest/17/3",
+    "seed": "42",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "90c783f42b3c4625",
+      "d1acd26699644a79",
+      "afb34153d8121191",
+      "8627b1fc1816feec"
+    ],
+    "key": "chave/ç",
+    "seed": "42",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "546d7298b69f2d96",
+      "0786afc5ae863de9",
+      "8453ff66ddeece6f",
+      "27c5fd2406d2b219"
+    ],
+    "key": "",
+    "seed": "1234567",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "1c20227b843b9b99",
+      "5a22b216158dcda9",
+      "8452d5015fbe665f",
+      "b3ec9683394f04eb"
+    ],
+    "key": "1",
+    "seed": "1234567",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "c95b8c24840da3d4",
+      "f82db6cc2a9a046b",
+      "0b2fb32b1ddbdfa3",
+      "51c513f81555c2ec"
+    ],
+    "key": "east_rat/1",
+    "seed": "1234567",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "f4df118ee9fb2d1b",
+      "981d6702692b446c",
+      "c86f661a7ac93ef4",
+      "3b800bea1a988350"
+    ],
+    "key": "east_rat/2",
+    "seed": "1234567",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "1edbcb5fdb856e60",
+      "6ee9b13959a14af7",
+      "39b0d94152e4364e",
+      "202040d3330b0a4f"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1234567",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "2b5c34f78f2dfd48",
+      "9b897f7956485b74",
+      "bfdcd123958689c0",
+      "93551cba2b7164fb"
+    ],
+    "key": "chest/17/3",
+    "seed": "1234567",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "212fac6e9d8abcb0",
+      "89b3815942199108",
+      "6cc297c1221cf57e",
+      "aca496febf5bbbd1"
+    ],
+    "key": "chave/ç",
+    "seed": "1234567",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "4e81ec506a7a7176",
+      "658781289be1126f",
+      "a18797eebde99050",
+      "ececd2f3226eb23f"
+    ],
+    "key": "",
+    "seed": "1234567",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "fbe997dcf447cb77",
+      "b4be4dde8fe03be9",
+      "7a0eba06e9b5f92f",
+      "e1671d1a27858fcc"
+    ],
+    "key": "1",
+    "seed": "1234567",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "6d155a0ca3544ca1",
+      "b7788d462a20f4de",
+      "35aa05862b436fdd",
+      "8f1c996fe96e78e4"
+    ],
+    "key": "east_rat/1",
+    "seed": "1234567",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "1ce12faf6c7a8af2",
+      "7fd206d6692dc425",
+      "c50155314f3fa4bc",
+      "268f36f6b28c050c"
+    ],
+    "key": "east_rat/2",
+    "seed": "1234567",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "86fe4a02bbffccf2",
+      "baa34acbe327c3fd",
+      "77803f8ea675fcc9",
+      "df3b15078666bbd6"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1234567",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "f76cbffe784f7eb0",
+      "14477315037dfb08",
+      "24760de5f1acba57",
+      "8f4c9216c6604f91"
+    ],
+    "key": "chest/17/3",
+    "seed": "1234567",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "f7bdcf331ffda8bf",
+      "ff0820db1bfa3f9f",
+      "77e9754150f26972",
+      "16ecaaf87ffc0ee4"
+    ],
+    "key": "chave/ç",
+    "seed": "1234567",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "fd37595341d82044",
+      "ca821757d6de9d2f",
+      "77b0a951fd79812c",
+      "3a186aecaf37166e"
+    ],
+    "key": "",
+    "seed": "1234567",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "bdca9782784bcf31",
+      "7248d6d41f208a1e",
+      "ba9da12fa841a9ae",
+      "a3ae003c4f9a4bd9"
+    ],
+    "key": "1",
+    "seed": "1234567",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "491156b34c0487eb",
+      "edfedbc6753e1920",
+      "36dba066726108f1",
+      "5c621a4f04ca26bf"
+    ],
+    "key": "east_rat/1",
+    "seed": "1234567",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "c801099f87f5e09c",
+      "55c33f9ff6161c87",
+      "035759aeccaae9b4",
+      "4a8a5ebd424baaae"
+    ],
+    "key": "east_rat/2",
+    "seed": "1234567",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "e99e06d445c7726f",
+      "e83bef4b51159693",
+      "265754257fd5f134",
+      "57c4758543973f46"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1234567",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "6bd06865768e5d7b",
+      "0b578db57bbceaf0",
+      "19dbf11d89c0e3f1",
+      "8a5cfa6d00378a31"
+    ],
+    "key": "chest/17/3",
+    "seed": "1234567",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "366cc3557c1fdf0d",
+      "72e0034192e85530",
+      "29561e8ace546e9b",
+      "01984f68ee599ea4"
+    ],
+    "key": "chave/ç",
+    "seed": "1234567",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "c6454a850867236f",
+      "c6401497f9b03d69",
+      "61f91fdedc6b24d6",
+      "73ec68aa16135ac0"
+    ],
+    "key": "",
+    "seed": "1234567",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "9f0e69eb41e117fc",
+      "38674420b5dc328c",
+      "7417c2c97aaf64eb",
+      "66a09f28f1aedd66"
+    ],
+    "key": "1",
+    "seed": "1234567",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "835a4f4b5b147e7e",
+      "913881b6b50ca90b",
+      "ff13f908aaf6bde6",
+      "181fb829ab4f8ed5"
+    ],
+    "key": "east_rat/1",
+    "seed": "1234567",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "473538a0843cc750",
+      "d1bfe985f897b44f",
+      "9c4769e207259325",
+      "656458680ba6fad2"
+    ],
+    "key": "east_rat/2",
+    "seed": "1234567",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "a8f8e5758deac021",
+      "d08822039ff42b5b",
+      "23dbcf0db559bc92",
+      "f69437f009442c12"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1234567",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "22a6398b8bd6ead4",
+      "2bbd57ab83fab309",
+      "622c9d1d627778f7",
+      "1d27dea9d89ac0ef"
+    ],
+    "key": "chest/17/3",
+    "seed": "1234567",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "abc5f28cb79dff01",
+      "a7bc7a534cd8909b",
+      "aae38b7629f715d4",
+      "4f78a7096af6d12c"
+    ],
+    "key": "chave/ç",
+    "seed": "1234567",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "3efac06f1031c665",
+      "f8a4f39e32425b6e",
+      "dace68376ea3e571",
+      "36d95c4402d2715c"
+    ],
+    "key": "",
+    "seed": "1234567",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "f2571d47c2f4d793",
+      "e24f180fd17f0bcb",
+      "7241e079b46893d5",
+      "c1a5ec501c1fb2e2"
+    ],
+    "key": "1",
+    "seed": "1234567",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "e56d62491ece35d8",
+      "29dd045604326c98",
+      "1dc12e7607f9d6b9",
+      "8e125ae2b487347e"
+    ],
+    "key": "east_rat/1",
+    "seed": "1234567",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "54b80f0084457b01",
+      "02adaaf92c65321a",
+      "3f7bfd3eb4cec007",
+      "021d44db1a975008"
+    ],
+    "key": "east_rat/2",
+    "seed": "1234567",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "a8f4df0e5f3cab13",
+      "d0a492c3800cb9f6",
+      "af9a7dbc2c3d30ef",
+      "371797e84a06d2ab"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1234567",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "3529d95b1860ef87",
+      "12dcf6b36adf81df",
+      "78a489c36270d415",
+      "a52fee3887e1e1c0"
+    ],
+    "key": "chest/17/3",
+    "seed": "1234567",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "8825b6a0fa9e8cfc",
+      "e1d5e039a4513ba2",
+      "6e017d981cb2f55e",
+      "dce07a5d3472a358"
+    ],
+    "key": "chave/ç",
+    "seed": "1234567",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "c805cda186e094e4",
+      "604acecdfc9e3787",
+      "6f21072a210740e3",
+      "f476ddd4b13ddd05"
+    ],
+    "key": "",
+    "seed": "1234567",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "42d1a0d005854196",
+      "aea12535d5e409f8",
+      "93f5c23d719033a6",
+      "90436b77c162e50c"
+    ],
+    "key": "1",
+    "seed": "1234567",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "4a011a3bb3422a4a",
+      "baca882e87ec2de6",
+      "b0cd67422aeb09af",
+      "0a53f94c1b2f22cc"
+    ],
+    "key": "east_rat/1",
+    "seed": "1234567",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "97351906c2761e60",
+      "c16d1331506d546a",
+      "7c25bb7068747b09",
+      "2fc496346950a302"
+    ],
+    "key": "east_rat/2",
+    "seed": "1234567",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "2c9a6330aae95e55",
+      "d1c61481c256f95c",
+      "d4fc603eae1455c2",
+      "03fc3547d682bcf7"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1234567",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "ec6594e022d857bc",
+      "0addb72c8cf47b1e",
+      "2bacb5f506842b0f",
+      "ed9fd76d4745c1f4"
+    ],
+    "key": "chest/17/3",
+    "seed": "1234567",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "d7a87f21cbf02831",
+      "983dce7d29ad9199",
+      "a6d497935bf62c45",
+      "614f866f1518e339"
+    ],
+    "key": "chave/ç",
+    "seed": "1234567",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "898e8abd3b77afc8",
+      "0c646f1cc368ecfa",
+      "cd300e4bbe175c98",
+      "1ef6015cacd90c81"
+    ],
+    "key": "",
+    "seed": "1234567",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "9e977c2ec6d9eab8",
+      "0e6472d259326ecc",
+      "49a52c801168bfe1",
+      "4771c064f91afa6e"
+    ],
+    "key": "1",
+    "seed": "1234567",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "c5d0d326ff7a00fe",
+      "4430c7b149080497",
+      "028077108186740f",
+      "4a3a4a832d18e639"
+    ],
+    "key": "east_rat/1",
+    "seed": "1234567",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "cfff41397010032a",
+      "aca77b86d9ebe4a0",
+      "34cf29ac93acf4a1",
+      "c364e370362e9328"
+    ],
+    "key": "east_rat/2",
+    "seed": "1234567",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "415ee1a117b69c93",
+      "91b9dd9b70f4ccb8",
+      "f67a8d6a5d1b5652",
+      "40cf9c1268341880"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1234567",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "c4d5292aaf1eb580",
+      "2538cfe075f9d147",
+      "c2bf535ffad26fdc",
+      "a5f71bddd8155775"
+    ],
+    "key": "chest/17/3",
+    "seed": "1234567",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "464b43d1dee67541",
+      "0a6079735ae4b9c6",
+      "dc2e89e409886bf4",
+      "f22c2cdf0f28fd69"
+    ],
+    "key": "chave/ç",
+    "seed": "1234567",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "4acb9135d2fb6891",
+      "84605d641a17f6e9",
+      "398507e35f67c4d1",
+      "d82787bfea37f994"
+    ],
+    "key": "",
+    "seed": "1234567",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "86b7b6f4e47c55be",
+      "c52f6878eeeac4ec",
+      "d9827b314575e062",
+      "c09e646ec0e33582"
+    ],
+    "key": "1",
+    "seed": "1234567",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "b500dc9bec9b6b2c",
+      "d91da5c0f2335fa3",
+      "0340e00c893e8272",
+      "1a8e8613ffdb4a5f"
+    ],
+    "key": "east_rat/1",
+    "seed": "1234567",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "f7c62e62e43087ce",
+      "c6bd7365d56afa29",
+      "ca2f0f8605b43992",
+      "e09e620f08733720"
+    ],
+    "key": "east_rat/2",
+    "seed": "1234567",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "eb666bd720a9fecc",
+      "4dba8c5d8e6c1bc7",
+      "22a292d3c454bdbc",
+      "1c9f40766dac3d67"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "1234567",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "fd5c136e4b39960f",
+      "edb8e8faf600c6e3",
+      "de47705f04363fc4",
+      "268a6f8bf31be759"
+    ],
+    "key": "chest/17/3",
+    "seed": "1234567",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "6447e8bba074a862",
+      "0c44021c2bebcb0f",
+      "92a92b2b3aa29e32",
+      "69c32d73744a9463"
+    ],
+    "key": "chave/ç",
+    "seed": "1234567",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "858ecfd28c02a931",
+      "1cb4003a87297282",
+      "cd16b7ba8c51925b",
+      "1af1b419ef0e5cd2"
+    ],
+    "key": "",
+    "seed": "3735928559",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "a0636acf8f81eb4f",
+      "51a7d52f8670fc29",
+      "16968567ccbc5d0a",
+      "9ef2cb89ba1795cf"
+    ],
+    "key": "1",
+    "seed": "3735928559",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "7ba4999366967365",
+      "c56112e2738fb954",
+      "11c648a580f522d9",
+      "48415b7ead3f8d6d"
+    ],
+    "key": "east_rat/1",
+    "seed": "3735928559",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "eac52cc3c7446210",
+      "b5bf29204822c185",
+      "aad7118cd281fc65",
+      "a521c1c282d8ec4c"
+    ],
+    "key": "east_rat/2",
+    "seed": "3735928559",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "2fd62d5159b4e186",
+      "e2a029439d28aeee",
+      "24624f039a12995c",
+      "198886f064e3a3e6"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "3735928559",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "f28b4e3e0b26e1b0",
+      "47e9211708c7cc63",
+      "c8b6548b4c0695d1",
+      "73837309f9d2fd88"
+    ],
+    "key": "chest/17/3",
+    "seed": "3735928559",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "acc8275307d60f08",
+      "3a9630584a82af91",
+      "0a5cf5304046f010",
+      "1a90c649f5366abb"
+    ],
+    "key": "chave/ç",
+    "seed": "3735928559",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "83853cd3d4151f94",
+      "b54fdf80cc571113",
+      "ff53f0e512f1d2f8",
+      "437c7a876acd7872"
+    ],
+    "key": "",
+    "seed": "3735928559",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "9ffe1c8952134809",
+      "543295c464718a8a",
+      "a0cfc52ffcfa1334",
+      "68137d05b4b0a95a"
+    ],
+    "key": "1",
+    "seed": "3735928559",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "d04844f6c7d63229",
+      "870698c4d526c550",
+      "f6f842e5aaefbc6e",
+      "06868524a84b80bc"
+    ],
+    "key": "east_rat/1",
+    "seed": "3735928559",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "5320d3689671e19a",
+      "2de4c39c9c17bc80",
+      "29d6fcf90950bb87",
+      "5246228e9dd89e5b"
+    ],
+    "key": "east_rat/2",
+    "seed": "3735928559",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "7993cdabc7ab4bb4",
+      "2b62a93f518b79d3",
+      "0d7ee78695c97e14",
+      "ee8279e84564b6fc"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "3735928559",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "e568816f5a547854",
+      "7abc94618e423a6f",
+      "54183384f5986860",
+      "e359c858b152ef25"
+    ],
+    "key": "chest/17/3",
+    "seed": "3735928559",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "383353c7593e1127",
+      "0cfd5a59dc844058",
+      "000ca204bf730b11",
+      "2d1fe1b3b63b4aa3"
+    ],
+    "key": "chave/ç",
+    "seed": "3735928559",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "f8e69340033c6aea",
+      "91136d59a30c8736",
+      "1fe98817b9795225",
+      "39f69805d9a90296"
+    ],
+    "key": "",
+    "seed": "3735928559",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "a8aaf5e1ece80afd",
+      "71a14749b64d89be",
+      "1facc6b3a51cf308",
+      "481812e70a352664"
+    ],
+    "key": "1",
+    "seed": "3735928559",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "3566491951949005",
+      "60453c244cba28f9",
+      "459ecca086c6e343",
+      "13c573fee6041db5"
+    ],
+    "key": "east_rat/1",
+    "seed": "3735928559",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "92deebef8450d0ef",
+      "4ac90a09e4d2697a",
+      "a9a63444dd4405ef",
+      "483149c8859af9e7"
+    ],
+    "key": "east_rat/2",
+    "seed": "3735928559",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "79db33058f324669",
+      "273fbcc85e536d7e",
+      "c84a4df42748a4ac",
+      "20404e9f0d7ba91c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "3735928559",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "b30c571dddc0e37f",
+      "cc65b58418d86b31",
+      "841508a1e16190e3",
+      "c66e47eb9568128f"
+    ],
+    "key": "chest/17/3",
+    "seed": "3735928559",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "60dcb030fdac4627",
+      "00e91d0005da4779",
+      "04e45f10cb2e4969",
+      "47277cb44f6f451d"
+    ],
+    "key": "chave/ç",
+    "seed": "3735928559",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "fe69b8ea7a052c56",
+      "b3f4c0d4181a42a4",
+      "c144c0acd76fde28",
+      "d2a64e55b2b6eba8"
+    ],
+    "key": "",
+    "seed": "3735928559",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "ae87556b1a17cbbe",
+      "3ba3f497ee075996",
+      "b8671fab3b4adb4e",
+      "8d78f0bbaf4d6cc2"
+    ],
+    "key": "1",
+    "seed": "3735928559",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "0f84cae3b422c323",
+      "27c5c28c97043a78",
+      "23cfc9d46b50e848",
+      "b14a8ee4b28dd68c"
+    ],
+    "key": "east_rat/1",
+    "seed": "3735928559",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "1c85c1ef9ebe4341",
+      "e4d2cfb2b1cd240d",
+      "e69fd0eb02a9880e",
+      "3d70f1df92857429"
+    ],
+    "key": "east_rat/2",
+    "seed": "3735928559",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "6dcc3c874afdaa10",
+      "9b271704b66bc52b",
+      "12cc7267fd9d8066",
+      "0258c7138a70cb70"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "3735928559",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "7ebc2938db2a3461",
+      "c348c7b19962c9e1",
+      "e7dd76ed1fcbfdbe",
+      "68df37102d87c7a9"
+    ],
+    "key": "chest/17/3",
+    "seed": "3735928559",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "178424bddff13dff",
+      "d6e956797bf2d70d",
+      "32d58132904ece24",
+      "eeb946a1e9c875c3"
+    ],
+    "key": "chave/ç",
+    "seed": "3735928559",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "f5ad4714d3f8989d",
+      "cfde2e96130749b9",
+      "593be54dfda1256f",
+      "82781c2ea95f37f1"
+    ],
+    "key": "",
+    "seed": "3735928559",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "558f61a2978697da",
+      "dcdf3422e7473c13",
+      "c9c14198f8ef233a",
+      "258d2a81751b0315"
+    ],
+    "key": "1",
+    "seed": "3735928559",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "8ed23c3f1af7bf71",
+      "bec0d513fcb0e4b7",
+      "2aea8591f07eb54f",
+      "86739eba62a55945"
+    ],
+    "key": "east_rat/1",
+    "seed": "3735928559",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "2228249467568649",
+      "65aabd469ac5660a",
+      "978039973cf76d61",
+      "b080fa890d4b34bb"
+    ],
+    "key": "east_rat/2",
+    "seed": "3735928559",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "134db237d506e824",
+      "d5b814e11234ddbb",
+      "4438fed244183eee",
+      "d238ec5b51404489"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "3735928559",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "0f8fab5876762deb",
+      "ad0cc30da455cfa8",
+      "9d48989eb4dc9486",
+      "4386b2c6418de169"
+    ],
+    "key": "chest/17/3",
+    "seed": "3735928559",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "e0cab35d7cd52a29",
+      "bd448e5cc5f93141",
+      "c69f7b503d570d84",
+      "f616d5c9c3f26f7a"
+    ],
+    "key": "chave/ç",
+    "seed": "3735928559",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "11bfa136a77f9b97",
+      "34739cb9fb3595ba",
+      "b2a1047f881c8249",
+      "5f68ed270ab599c2"
+    ],
+    "key": "",
+    "seed": "3735928559",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "da5e1e5fa15b6851",
+      "145f34f82610fb37",
+      "f4fbfbb6869b926a",
+      "32023c30833615f3"
+    ],
+    "key": "1",
+    "seed": "3735928559",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "c488cfc3af64c390",
+      "90a59e214eb76600",
+      "bd0c50e752af6338",
+      "f7eff824b7b49a3f"
+    ],
+    "key": "east_rat/1",
+    "seed": "3735928559",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "3b93b6b5cdc141bb",
+      "efd80ff439317f4d",
+      "d8defe47ba06f91e",
+      "f3c2d237e24f638f"
+    ],
+    "key": "east_rat/2",
+    "seed": "3735928559",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "1397da4150c8b009",
+      "7f77692f8e1fd94b",
+      "a89d63ccad59b3f0",
+      "3f753f526c9aedd6"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "3735928559",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "10affe2e1592eb23",
+      "d700851e0af41156",
+      "3298514968a4fcce",
+      "5893667b437d6ca5"
+    ],
+    "key": "chest/17/3",
+    "seed": "3735928559",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "3f1a0aea47e5da72",
+      "1a87568c69e99791",
+      "03dd95ce3eb7af2a",
+      "54ba803913c76724"
+    ],
+    "key": "chave/ç",
+    "seed": "3735928559",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "c776780badfe6e34",
+      "97e63845e329f146",
+      "977464a5ca1684e6",
+      "be6537b10357c044"
+    ],
+    "key": "",
+    "seed": "3735928559",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "f4bc790e6bf3eef5",
+      "cd41c595e89f8a05",
+      "de2654180de5a639",
+      "5cfd9730bcbfb08f"
+    ],
+    "key": "1",
+    "seed": "3735928559",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "76e23f1150bbd63c",
+      "7164569734c8a4f9",
+      "5d3740ab1bfbce7f",
+      "917b99a8a500d339"
+    ],
+    "key": "east_rat/1",
+    "seed": "3735928559",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "fe39e1b717c888df",
+      "646d203dd771e52b",
+      "0bb4fdbb865cc05b",
+      "1572183ba6102b65"
+    ],
+    "key": "east_rat/2",
+    "seed": "3735928559",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "bca17670fb0827e7",
+      "50805211e3d9f501",
+      "0bf1a2b10ee86774",
+      "51ef7e4516e202b3"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "3735928559",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "a4077ddcc270960a",
+      "6465bc11630982b7",
+      "eda29d5a777d81c4",
+      "d891ccf8815be1b3"
+    ],
+    "key": "chest/17/3",
+    "seed": "3735928559",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "8194a7acf659e3d1",
+      "42bd6f78e64ca4b7",
+      "d5d2c0d04d2f5447",
+      "e5538ceb3164589f"
+    ],
+    "key": "chave/ç",
+    "seed": "3735928559",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "675b9e26004fcb8e",
+      "e9686729a09fc4b6",
+      "c39f9df64ed1ef4c",
+      "f7e4347d2e393188"
+    ],
+    "key": "",
+    "seed": "3735928559",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "7d9e9e0d6e629eb9",
+      "1b0e774db79c3942",
+      "9550ec797ed57efe",
+      "6ee76a9db8875f41"
+    ],
+    "key": "1",
+    "seed": "3735928559",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "fed1d331c3e9cd87",
+      "8126d4feb2e40875",
+      "8589dbacb644d4db",
+      "95f7fe45d1f64380"
+    ],
+    "key": "east_rat/1",
+    "seed": "3735928559",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "c744c2dc2355ccb9",
+      "9c4cefa5e52e0315",
+      "8271afc4ae822f0c",
+      "fa242fe7ac1d53cf"
+    ],
+    "key": "east_rat/2",
+    "seed": "3735928559",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "5f4e97bb309aee04",
+      "bae1404209604791",
+      "b01af494fa3305b3",
+      "afe271f9b112d048"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "3735928559",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "b2d824e875f9e7c8",
+      "6be37409642f9139",
+      "8c20254e8420a8e6",
+      "ad6f10407d44ea91"
+    ],
+    "key": "chest/17/3",
+    "seed": "3735928559",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "b3fdd975455b99da",
+      "df3ed24f91e3567c",
+      "73dbe2f31865e268",
+      "3b024e1b5d91f351"
+    ],
+    "key": "chave/ç",
+    "seed": "3735928559",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "1bfd62d6c7f9daa4",
+      "578afacb8e0947e5",
+      "63901f281b55605c",
+      "38d8b89b64740d0e"
+    ],
+    "key": "",
+    "seed": "9223372036854775808",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "6ef29ca592175c0c",
+      "cc270c727b148c23",
+      "2da727013090b481",
+      "61175e3f3ea2364c"
+    ],
+    "key": "1",
+    "seed": "9223372036854775808",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "296fc00bd8c95801",
+      "83ef225271209d2e",
+      "0e4904bef19e915e",
+      "b6598a0e47bda049"
+    ],
+    "key": "east_rat/1",
+    "seed": "9223372036854775808",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "0c553c4d045b3129",
+      "a063a06265f064dd",
+      "c60c19dbe4c9c25e",
+      "fe782f23cb7a881a"
+    ],
+    "key": "east_rat/2",
+    "seed": "9223372036854775808",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "da3bb033d9d2ac69",
+      "93084b7010230599",
+      "0c516f3ad4ab9253",
+      "140af14c186b8412"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "9223372036854775808",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "26d42de127f66f64",
+      "e477ca59c5edde95",
+      "7e924e47e2f09771",
+      "448272195f0dad8e"
+    ],
+    "key": "chest/17/3",
+    "seed": "9223372036854775808",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "7b157a11e7ec1e8c",
+      "f90046e37b08912a",
+      "cc121d2b463b2785",
+      "46386852917e970d"
+    ],
+    "key": "chave/ç",
+    "seed": "9223372036854775808",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "aa302c88cc3c000b",
+      "512df900afb1b3a9",
+      "d02bdd2ae326606c",
+      "f27db1febcce2087"
+    ],
+    "key": "",
+    "seed": "9223372036854775808",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "07d511f185203338",
+      "c8e2703d7073d147",
+      "97aaf4258d756d40",
+      "df10415a70c36725"
+    ],
+    "key": "1",
+    "seed": "9223372036854775808",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "bde3e4a81b9da382",
+      "ba52a6dc7f653c15",
+      "12d483cacf4c3c68",
+      "e4da3a9375967786"
+    ],
+    "key": "east_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "88b6051ba83d6a9d",
+      "c6c5c89fbea6938f",
+      "bdf691585cc34b25",
+      "4398db74f44d3994"
+    ],
+    "key": "east_rat/2",
+    "seed": "9223372036854775808",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "f1b89dec7b337ea4",
+      "03a472084dd8be16",
+      "0497f28dbf3bc1bb",
+      "e0aaa545b8c12989"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "70678cf2326c1fac",
+      "7a070ceb4065e4b9",
+      "701203173633789f",
+      "81eeeff0b5a2bfe9"
+    ],
+    "key": "chest/17/3",
+    "seed": "9223372036854775808",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "b9c99bcea99abec2",
+      "cc63ffa2031b8028",
+      "01002d3a1eb6f8a7",
+      "7fbc937e9ac3409f"
+    ],
+    "key": "chave/ç",
+    "seed": "9223372036854775808",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "63dc2b5075fd17e1",
+      "d2cb7395a9cb5afa",
+      "0c3ab23dfa085db6",
+      "bc32da091d23c7a9"
+    ],
+    "key": "",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "82eb0919e8b74bd1",
+      "266b52484eb4c0ce",
+      "db6228274857b3e7",
+      "d27735c770ea64ae"
+    ],
+    "key": "1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "5b405672d881d2c5",
+      "1ebbc85efdb3ced3",
+      "2f3a027a6d5574f1",
+      "5dd33e64e455f53d"
+    ],
+    "key": "east_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "7ac6cd5684672325",
+      "10dc14639efe8d51",
+      "d8a7682a1e168dca",
+      "53fef16e09d75e4d"
+    ],
+    "key": "east_rat/2",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "acee1e5bb4414a41",
+      "a66eef3abe9bedf7",
+      "d4170e1affd5f40c",
+      "6580afbdeea904be"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "7ce9d8e28be269bf",
+      "f7f5eacf5dceda2b",
+      "70ff12d0fdb928e6",
+      "b3bd6a8df3621622"
+    ],
+    "key": "chest/17/3",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "259be2e1a0e5af85",
+      "aee1413b305ee0f0",
+      "345a3914c80c2388",
+      "436e839dfd80bda9"
+    ],
+    "key": "chave/ç",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "0830b0043874ab05",
+      "6fc5f9753439cdb4",
+      "9c155e39e0d9284a",
+      "896705be728994cc"
+    ],
+    "key": "",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "18e46cf9288cfc1e",
+      "26264fd5af88d51e",
+      "7334fa2b3fa1ee06",
+      "f6abeb509dd15794"
+    ],
+    "key": "1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "153934d3f0f2353d",
+      "e4e27e929758f909",
+      "f1d843509738b36a",
+      "93a5472fe678d842"
+    ],
+    "key": "east_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "f3f1cf2196568ee4",
+      "001860f9d2b171fc",
+      "cbaae52e4d975a2f",
+      "3777cc38a9d129fd"
+    ],
+    "key": "east_rat/2",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "a3e6358b691c0e9f",
+      "c3f61cbfabd48f6e",
+      "7a54f03a3c64707d",
+      "c6c894e60f9802c0"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "d8df340fc8f5bfdd",
+      "9e9cae4e6380030a",
+      "3e2ddc66cfdafcc1",
+      "197a7a9e0bb7ddf0"
+    ],
+    "key": "chest/17/3",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "ca9637fd78b5085c",
+      "5df2ad2ecfa1940d",
+      "4123d636216dfa74",
+      "65d0e3120f3767e8"
+    ],
+    "key": "chave/ç",
+    "seed": "9223372036854775808",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "02937e2745d30e2d",
+      "ca0af562c4242b2d",
+      "7cb23a41a18332d3",
+      "26bc60c4789ee904"
+    ],
+    "key": "",
+    "seed": "9223372036854775808",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "e8c4819648581e0f",
+      "c8a68f8c4cfbf00c",
+      "4110fb00dd9b6eae",
+      "ea8c872a0ceb0111"
+    ],
+    "key": "1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "09b33bcccf7ee8bc",
+      "8d3be85ed8163779",
+      "d16c3c722a5fad32",
+      "8b573c68bf606fc2"
+    ],
+    "key": "east_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "32e899beebed2512",
+      "e91b4ca231c8d2d5",
+      "3536850e089c794e",
+      "61c41d577d927723"
+    ],
+    "key": "east_rat/2",
+    "seed": "9223372036854775808",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "7281cfced9146c37",
+      "ee9c43aeb270e6e2",
+      "aa52c995c5f28ba2",
+      "97007b3386931451"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "5d2936e382c97ca2",
+      "c1577d5b48479672",
+      "af94fc26f60af990",
+      "00fcf3e4e4affe87"
+    ],
+    "key": "chest/17/3",
+    "seed": "9223372036854775808",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "71ab9cb3d9810557",
+      "93f7fe398a4a42f6",
+      "20c0ec13fc4fb193",
+      "12270c7e4654b17b"
+    ],
+    "key": "chave/ç",
+    "seed": "9223372036854775808",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "3385ea417395f73f",
+      "c188f18c91026f2d",
+      "1e739df9ddab5f7c",
+      "9906c8afcfa18d04"
+    ],
+    "key": "",
+    "seed": "9223372036854775808",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "b10291d0aec4a081",
+      "751fd3493ddebd3c",
+      "09b9ea44759fe762",
+      "3f458e0a7a103a98"
+    ],
+    "key": "1",
+    "seed": "9223372036854775808",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "1e23441152469b86",
+      "5f1bcc100eaf01dd",
+      "7494fcb3e3c6c511",
+      "9d818d0181747be3"
+    ],
+    "key": "east_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "989cef5507febd77",
+      "3a5c9b1d72ff8231",
+      "b9d683d508cd6444",
+      "05c9d7a9b02c4b18"
+    ],
+    "key": "east_rat/2",
+    "seed": "9223372036854775808",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "5db53f3bf3f2552f",
+      "8c1b8fccd081fe12",
+      "c28929ddd1fd34c7",
+      "ce477e2e30816f90"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "d45840794b39b28a",
+      "fa15e53cdd780170",
+      "66e38bcd501cbba8",
+      "f3ff9492ec4ede61"
+    ],
+    "key": "chest/17/3",
+    "seed": "9223372036854775808",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "ce56549568c0dc55",
+      "bdc36e8128991d82",
+      "b247de6ccf083d67",
+      "7a9057129ac11ce3"
+    ],
+    "key": "chave/ç",
+    "seed": "9223372036854775808",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "24a97cf76e1110c2",
+      "93187a5b58189c95",
+      "48eb9b65ebe62071",
+      "be64b52cc9517693"
+    ],
+    "key": "",
+    "seed": "9223372036854775808",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "58aea35d8d222eb9",
+      "8acd50d2a1e4166c",
+      "c87a15d013efa3c4",
+      "26da74ea9cbe5d82"
+    ],
+    "key": "1",
+    "seed": "9223372036854775808",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "9c966e832c2547b6",
+      "978ed80e4c1bfb19",
+      "2ab9515f257812cd",
+      "8f2e06edaa1ae1f0"
+    ],
+    "key": "east_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "3647f54ab0b3eda9",
+      "bfcdccae56cf37ce",
+      "7cfc3c7f7f04d217",
+      "79e8927c2dd28f90"
+    ],
+    "key": "east_rat/2",
+    "seed": "9223372036854775808",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "68f153baed808f95",
+      "309820e98e0696e5",
+      "54ebee29f48c6f25",
+      "29c647eea8e1046f"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "03e7a6d1f6f8e376",
+      "510c67d4c7b6c118",
+      "5348acf7cf724d5c",
+      "70798eb30e3f1229"
+    ],
+    "key": "chest/17/3",
+    "seed": "9223372036854775808",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "e22a05f1a4c22f53",
+      "b45eda92e2b9a8ec",
+      "9ae00ae1e5c13449",
+      "00700c760be55c40"
+    ],
+    "key": "chave/ç",
+    "seed": "9223372036854775808",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "cfb091e0eda4696a",
+      "e614eaed16a6b2b7",
+      "063da1713e74bbbd",
+      "1852dddee8c2a280"
+    ],
+    "key": "",
+    "seed": "9223372036854775808",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "dce4d68b9aa90b43",
+      "f232d36dacd29d0e",
+      "acdeb28b87a6a7a6",
+      "05148e03428d9d1f"
+    ],
+    "key": "1",
+    "seed": "9223372036854775808",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "fb664a06e38f4893",
+      "95d4a777b8bfd03c",
+      "a414285f5837addf",
+      "74195a71845388b3"
+    ],
+    "key": "east_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "18848d08e5be6681",
+      "118187dea5c14dc5",
+      "ce40e86f18683c6d",
+      "01d0a21dd548f4cd"
+    ],
+    "key": "east_rat/2",
+    "seed": "9223372036854775808",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "0e4b22251d544bb4",
+      "0d44d8ebfffb931c",
+      "494373566853c0a9",
+      "b73822f0c0b0be83"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "9223372036854775808",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "aa3e42445cbce7fd",
+      "953953524d59e8dc",
+      "168b096bc47a9775",
+      "990c4beb3efc7c46"
+    ],
+    "key": "chest/17/3",
+    "seed": "9223372036854775808",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "bca59222e3e60e29",
+      "cc18c184b7fc8ea0",
+      "9533cf2e3ebeecce",
+      "a79a8eb6792b827d"
+    ],
+    "key": "chave/ç",
+    "seed": "9223372036854775808",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "07d5683cbd24011a",
+      "7c466e7f033a0edc",
+      "3ca6684e184f7ac1",
+      "13aeeb9dc767fbde"
+    ],
+    "key": "",
+    "seed": "18446744073709551615",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "c12f589a0131ca61",
+      "0310bad7d5096df0",
+      "a5a506cd8e7931ba",
+      "b0e36a8a2fd7a049"
+    ],
+    "key": "1",
+    "seed": "18446744073709551615",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "2c72f635bb3e3f4f",
+      "df4692d5d74e3f51",
+      "46253d1901d7ac19",
+      "ca5d5651b7896f0f"
+    ],
+    "key": "east_rat/1",
+    "seed": "18446744073709551615",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "427cceca8a29415f",
+      "8dbf6073bbf6f468",
+      "d65c4fd0af485997",
+      "718ef934a2fb6023"
+    ],
+    "key": "east_rat/2",
+    "seed": "18446744073709551615",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "2c7ea8811db65771",
+      "38d1e55feff22928",
+      "96a6b5b8c6f23b28",
+      "b3a654807ff92d0a"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "18446744073709551615",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "68d1538df788cfdf",
+      "96e8d39ea5c06f6d",
+      "bbb0f4a13e681cf4",
+      "7d32801d1a6e8c2b"
+    ],
+    "key": "chest/17/3",
+    "seed": "18446744073709551615",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "11c4a69acd2c6846",
+      "fe3293c5f79cf515",
+      "32f8fe43256cf9d4",
+      "b83876db4963a9a3"
+    ],
+    "key": "chave/ç",
+    "seed": "18446744073709551615",
+    "stream": ""
+  },
+  {
+    "first_u64_hex": [
+      "4c8ca5c7ce3337a4",
+      "a3ef3e68d327a91c",
+      "4a88d28b841731c6",
+      "eee760a069cd6654"
+    ],
+    "key": "",
+    "seed": "18446744073709551615",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "07edd23c1f339cdb",
+      "807bcbda43645ed7",
+      "27d4a82041066c19",
+      "702098f6b06faa63"
+    ],
+    "key": "1",
+    "seed": "18446744073709551615",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "84636738b7aceb88",
+      "aa2cb423f0e43234",
+      "fb79c6404a09e717",
+      "b58bc790af038541"
+    ],
+    "key": "east_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "c4e65ebfac2f5a13",
+      "c90306b74b7e61ac",
+      "dff1b74554f37b1a",
+      "75a76f252f7d4adb"
+    ],
+    "key": "east_rat/2",
+    "seed": "18446744073709551615",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "9d17e03842c30b1e",
+      "1c60f3b279b03008",
+      "5b1da18141d7220c",
+      "025822af0211d574"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "604c6f6e89cd3ea4",
+      "aca4fd2dabfca408",
+      "aaaafbc08c8e7aa2",
+      "6849443bf2df4e7f"
+    ],
+    "key": "chest/17/3",
+    "seed": "18446744073709551615",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "a25a9ac7cc2725a3",
+      "27dfa35dee306a4d",
+      "bc8c18bcaf368952",
+      "2f0761073a434f85"
+    ],
+    "key": "chave/ç",
+    "seed": "18446744073709551615",
+    "stream": "a"
+  },
+  {
+    "first_u64_hex": [
+      "9339b8910eb8da1b",
+      "a2232184e5207c48",
+      "dd555480c5c345f7",
+      "6b4537d4081e5a6c"
+    ],
+    "key": "",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "b887eda56a60f02f",
+      "44872e169886c504",
+      "4eb79fcc2523ade6",
+      "3c5de1c30a475dc8"
+    ],
+    "key": "1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "7a0828dee750e43c",
+      "3660bbfc126e41ac",
+      "7714174c88e387e6",
+      "d37b72eb9ac7bfd3"
+    ],
+    "key": "east_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "7babe59f4b91a23c",
+      "e1120d4d2eb9c0dd",
+      "0f91f96c00571c64",
+      "2182e5c7dfbc59e4"
+    ],
+    "key": "east_rat/2",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "db9a1fb1f315a0e2",
+      "2f765ab33ed74384",
+      "59e3d5127bf1c89a",
+      "99d056eccf6032f5"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "e2e728f54ea9affc",
+      "5e458b41b2a555eb",
+      "bba5b34d348a5104",
+      "9b7950cbbbe9cb74"
+    ],
+    "key": "chest/17/3",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "b0b15aba67835cd6",
+      "b9a9751bbeccac2d",
+      "2e4a6e775ec03cc4",
+      "cbd50c9184183212"
+    ],
+    "key": "chave/ç",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drop"
+  },
+  {
+    "first_u64_hex": [
+      "a800b743b10e9cea",
+      "215aa5630e39a976",
+      "98b2014d2a449a43",
+      "934117d18818a38f"
+    ],
+    "key": "",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "3358f4ca9967133d",
+      "6b426d95566ab004",
+      "17b9eecd82656fdf",
+      "b10581faea183094"
+    ],
+    "key": "1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "7b3d14e4625b016e",
+      "de9009354d482e29",
+      "25eb8811799d7709",
+      "cbaf9b9844a56edc"
+    ],
+    "key": "east_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "dafb8483d1c9a042",
+      "837f99d0721c66e8",
+      "dab347fed56057c4",
+      "edb811d6506a2b84"
+    ],
+    "key": "east_rat/2",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "6a5a543b70d92d89",
+      "e4918ed978280ae6",
+      "800941cb09e12bc8",
+      "d018d6c5cd5c3b2c"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "7a86e4719ee4ca0d",
+      "e0451becc79bd3b2",
+      "99d18bb059089a22",
+      "496553428628a2e6"
+    ],
+    "key": "chest/17/3",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "652c082c9d4d0f94",
+      "49173e4294971fcd",
+      "8174421c7adcbf82",
+      "d1c595350fd6f896"
+    ],
+    "key": "chave/ç",
+    "seed": "18446744073709551615",
+    "stream": "monsters.drops"
+  },
+  {
+    "first_u64_hex": [
+      "1e0f6c6b76160188",
+      "4a551ee0903ea141",
+      "14679b642f43a70a",
+      "b4efbaeea2cacdd5"
+    ],
+    "key": "",
+    "seed": "18446744073709551615",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "fa4ff17f731e2f33",
+      "470c3923068cb9bc",
+      "80fdcfafb961de9e",
+      "0d0b15ce566d3dba"
+    ],
+    "key": "1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "e9e859cec148a952",
+      "ed797d165a744f40",
+      "a26444aeba167294",
+      "e9ecae3ef8660384"
+    ],
+    "key": "east_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "ad102244a617be1f",
+      "115a15efb171cf50",
+      "ab05c5bf0075143a",
+      "ee40c128d5c36b01"
+    ],
+    "key": "east_rat/2",
+    "seed": "18446744073709551615",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "975035f0806c2eab",
+      "f8a994e814d23675",
+      "852212874990660c",
+      "2805a2fd86e0eecc"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "d16ae3748bffa7cf",
+      "70e38cb36edc7829",
+      "068faae0c5a226e7",
+      "f982caa283fdb4e0"
+    ],
+    "key": "chest/17/3",
+    "seed": "18446744073709551615",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "88a40b06bb48e6ae",
+      "d851524d1766bcf1",
+      "1e0349cef59e0832",
+      "e7ad00187f0e8daf"
+    ],
+    "key": "chave/ç",
+    "seed": "18446744073709551615",
+    "stream": "monsters.dro"
+  },
+  {
+    "first_u64_hex": [
+      "389496c9edfbd486",
+      "1e67284d5bdc28f8",
+      "fbb32edf39d63cc9",
+      "1c41b07f2259be7e"
+    ],
+    "key": "",
+    "seed": "18446744073709551615",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "edf3d0318c08eaf2",
+      "6e72ffd7f7d628e6",
+      "469286c30c95c924",
+      "5fba55f104584ac1"
+    ],
+    "key": "1",
+    "seed": "18446744073709551615",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "aad899e6bc3b18a9",
+      "18b1264ed589c5b3",
+      "687dc8fcf71c3568",
+      "5f4543f5eb70fdcf"
+    ],
+    "key": "east_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "ceadc97a2d76bf2a",
+      "6248ea434eb27cc7",
+      "590b7123895dc805",
+      "c044bc28dc7685ca"
+    ],
+    "key": "east_rat/2",
+    "seed": "18446744073709551615",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "52c1800da0e0f321",
+      "7d66302932bb611c",
+      "0da7ac76f40eb753",
+      "fe4db0b54b807e29"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "6556179d1b6f3023",
+      "fde4f0ff77fc128a",
+      "b578410a7345d43f",
+      "9819528a2ffeba00"
+    ],
+    "key": "chest/17/3",
+    "seed": "18446744073709551615",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "e35e30b9ce194819",
+      "88b2bf49b3360b26",
+      "7bdfa13bb45eb04d",
+      "fd0e1a95960afef9"
+    ],
+    "key": "chave/ç",
+    "seed": "18446744073709551615",
+    "stream": "loot.roll"
+  },
+  {
+    "first_u64_hex": [
+      "c8d9fc403cdca277",
+      "b0b24eff60f5c62e",
+      "b8c233e10a93cd1c",
+      "d639aa86b628b765"
+    ],
+    "key": "",
+    "seed": "18446744073709551615",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "cbc6328d979c9038",
+      "291280a3f923be89",
+      "f59920b04acc22f9",
+      "b114f45d99bc9f19"
+    ],
+    "key": "1",
+    "seed": "18446744073709551615",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "ee2e84d963f01c54",
+      "5b1cffd688093bb1",
+      "088c63257add214d",
+      "e2635f9f79a2f73a"
+    ],
+    "key": "east_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "67ed9489f5cf89e5",
+      "1a92d876146ab68a",
+      "bac1a26929defc92",
+      "88d12ecfa28eee4e"
+    ],
+    "key": "east_rat/2",
+    "seed": "18446744073709551615",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "0ba764c7812a5dca",
+      "c700bacb39292a33",
+      "1614ddc26f0afbb6",
+      "8cc2d6af7ba73dc2"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "dd800dfdb7d68812",
+      "dcd2d4d8ef4ec525",
+      "7adee3e854030691",
+      "054769636b10c4e0"
+    ],
+    "key": "chest/17/3",
+    "seed": "18446744073709551615",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "a75edc673eb107e8",
+      "d14d0b680d4dc74e",
+      "35da35c039ea84e0",
+      "7aa853273a759761"
+    ],
+    "key": "chave/ç",
+    "seed": "18446744073709551615",
+    "stream": "portal"
+  },
+  {
+    "first_u64_hex": [
+      "4a68d30298d986ed",
+      "4f81fc32331f071b",
+      "e588e0f4edaf6e94",
+      "5c3a3492a55dcb92"
+    ],
+    "key": "",
+    "seed": "18446744073709551615",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "6c0f619b6be66244",
+      "b910f21202bc7af2",
+      "828b6784b0763852",
+      "6ad873c3c6e98cd6"
+    ],
+    "key": "1",
+    "seed": "18446744073709551615",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "39fb47c5d976442b",
+      "796d2b2719f34f9f",
+      "c51601236eeb870d",
+      "75647756748569b4"
+    ],
+    "key": "east_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "fe7dabb93c270469",
+      "137c1f8b2f7679d8",
+      "1708dac16168df0d",
+      "8194c2b5a095d8ce"
+    ],
+    "key": "east_rat/2",
+    "seed": "18446744073709551615",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "63dd10836ef5e818",
+      "d872ab1940c594a2",
+      "ca22084f6799a129",
+      "056599c07c340127"
+    ],
+    "key": "pseast_rat/1",
+    "seed": "18446744073709551615",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "cc19607d9b440814",
+      "2a5d022b6145899a",
+      "2568032cc8c72e96",
+      "44214a74e9c15c51"
+    ],
+    "key": "chest/17/3",
+    "seed": "18446744073709551615",
+    "stream": "ünïcode.stream"
+  },
+  {
+    "first_u64_hex": [
+      "135a94e902ed6b3d",
+      "3ef82110a7b4a6e2",
+      "47256a6d888c61b0",
+      "8da0d1248a95ae04"
+    ],
+    "key": "chave/ç",
+    "seed": "18446744073709551615",
+    "stream": "ünïcode.stream"
+  }
+]

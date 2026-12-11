@@ -1,0 +1,390 @@
+use bevy::prelude::*;
+use retreat_engine::net::{interest_grid::*, quantize::*, tick_pacing::*};
+use retreat_engine_api::serde_json::{self, Value, json};
+use retreat_engine_api::*;
+use retreat_rng::RetreatRng;
+
+const SEEDS: [u64; 9] = [0, 1, 2, 7, 42, 1234567, 0xdead_beef, 1 << 63, u64::MAX];
+
+fn out(path: &str, value: &Value) {
+    let path = std::path::Path::new(&std::env::args().nth(1).unwrap()).join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, serde_json::to_string_pretty(value).unwrap() + "\n").unwrap();
+}
+fn hex(v: u64) -> String { format!("{v:016x}") }
+fn bits(v: f32) -> String { format!("{:08x}", v.to_bits()) }
+fn v3(v: Vec3) -> Value { json!([v.x, v.y, v.z]) }
+fn rect(r: PanelRect) -> Value { json!([r.left, r.top, r.width, r.height]) }
+
+fn rng() {
+    let seeds: Vec<Value> = SEEDS.iter().map(|&seed| {
+        let mut a = RetreatRng::from_seed(seed);
+        let u: Vec<String> = (0..64).map(|_| hex(a.next_u64())).collect();
+        let mut b = RetreatRng::from_seed(seed);
+        let f: Vec<String> = (0..64).map(|_| bits(b.next_f32())).collect();
+        let mut c = RetreatRng::from_seed(seed);
+        for _ in 0..10_000 { c.next_u64(); }
+        let ranges: Vec<Value> = [(-5.0f32, 5.0f32), (0.0, 1.0), (2.5, 2.5), (-1000.0, -1.0), (0.1, 0.3), (-1e6, 1e6)].iter().map(|&(min, max)| {
+            let mut d = RetreatRng::from_seed(seed);
+            let values: Vec<String> = (0..16).map(|_| bits(d.range_f32(min, max))).collect();
+            json!({"min": min, "max": max, "bits": values})
+        }).collect();
+        json!({"seed": seed.to_string(), "range_f32": ranges, "next_u64_hex": u, "next_f32_bits": f, "next_u64_after_10000_hex": hex(c.next_u64())})
+    }).collect();
+    out("core/rng_sequences.json", &json!(seeds));
+}
+fn streams() {
+    let streams = ["", "a", "monsters.drop", "monsters.drops", "monsters.dro", "loot.roll", "portal", "ünïcode.stream"];
+    let keys = ["", "1", "east_rat/1", "east_rat/2", "pseast_rat/1", "chest/17/3", "chave/ç"];
+    let mut cases = vec![];
+    for seed in SEEDS { for s in streams { for k in keys {
+        let mut r = SimulationSeed(seed).stream(s, k);
+        cases.push(json!({"seed": seed.to_string(), "stream": s, "key": k, "first_u64_hex": [hex(r.next_u64()), hex(r.next_u64()), hex(r.next_u64()), hex(r.next_u64())]}));
+    }}}
+    out("engine/derived_streams.json", &json!(cases));
+}
+
+fn data_samples() -> Vec<Value> {
+    let mut v = vec![
+        json!(null), json!(true), json!(0), json!(-5), json!(u64::MAX), json!(i64::MIN), json!(1.5), json!(0.1), json!(-0.0), json!(1.0), json!(100.0),
+        json!(1e21), json!(1e-7), json!(3.0e300), json!(f64::from(0.1f32)), json!(123456789.125),
+        json!(""), json!("plain"), json!("quote \" backslash \\ slash / nl \n tab \t cr \r bell \u{7} nul \u{0} del \u{7f}"), json!("ünïcode € 😀 \u{2028}"),
+        json!([]), json!({}), json!([1, [2, [3]], {"b": 1, "a": 2}]),
+        json!({"zeta": 1, "alpha": {"nested": [true, false, null]}, "Mid": "x", "_u": 1, "10": 1, "2": 2}),
+        json!({"score": 7, "name": "Ada", "position": [1.25, 0.0, -3.5]}),
+    ];
+    let mut r = RetreatRng::from_seed(99);
+    let floats: Vec<Value> = (0..200).map(|i| json!((f64::from(r.next_f32()) - 0.5) * 10f64.powi((i % 41) - 20))).collect();
+    v.push(Value::Array(floats));
+    v
+}
+fn saves() {
+    let cases: Vec<Value> = data_samples().iter().enumerate().map(|(i, d)| {
+        let module = ["highscore", "menu_2", "a-b"][i % 3];
+        let text = encode_save(module, i as u32, d);
+        assert!(decode_save(module, &text).is_ok());
+        json!({"module": module, "version": i, "written_text": text})
+    }).collect();
+    out("engine/save_documents.json", &json!(cases));
+    let bad = ["", "not json", "{", "[]", "{}", r#"{"format":2,"module":"m","version":1,"data":1}"#, r#"{"format":1,"module":"other","version":1,"data":1}"#,
+        r#"{"format":1,"version":1,"data":1}"#, r#"{"format":1,"module":"m","data":1}"#, r#"{"format":1,"module":"m","version":-1,"data":1}"#,
+        r#"{"format":1,"module":"m","version":1}"#, r#"{"format":"1","module":"m","version":1,"data":1}"#, r#"{"format":1,"module":"m","version":1,"data":1}x"#];
+    let errors: Vec<Value> = bad.iter().map(|t| json!({"module": "m", "text": t, "result": match decode_save("m", t) { Ok(s) => format!("ok version={} data={}", s.version, s.data), Err(e) => e.to_string() }})).collect();
+    let mut store = SaveStore::in_memory();
+    let newer = SavedData { version: 3, data: json!(1) }.check_not_newer_than("m", 2).unwrap_err().to_string();
+    let invalid = store.save("bad id", 1, &json!(1)).unwrap_err().to_string();
+    let ids: Vec<Value> = ["", "a", "A_b-1", "a b", "a.b", "a/b", "ç"].iter().map(|id| json!([id, is_valid_module_id(id)])).collect();
+    out("engine/save_errors.json", &json!({"decode": errors, "version_too_new": newer, "invalid_module_id": invalid, "is_valid_module_id": ids}));
+}
+fn records() {
+    let keys = [("account/ada", "profile"), ("character/ada/c1", "inventory"), ("market", "listing_3"), ("a-b_c/1", "x")];
+    let cases: Vec<Value> = data_samples().iter().enumerate().map(|(i, d)| {
+        let (o, p) = keys[i % keys.len()];
+        let key = RecordKey::new(o, p);
+        let text = encode_record(&key, i as u32, d);
+        assert!(decode_record(&key, &text).is_ok(), "{o} {p}");
+        json!({"owner": o, "part": p, "version": i, "written_text": text})
+    }).collect();
+    out("engine/record_documents.json", &json!(cases));
+    let key = RecordKey::new("account/ada", "profile");
+    let bad = ["", "not json", "{}", r#"{"format":99,"owner":"account/ada","part":"profile","version":1,"data":1}"#,
+        r#"{"format":1,"owner":"account/bob","part":"profile","version":1,"data":1}"#, r#"{"format":1,"owner":"account/ada","part":"other","version":1,"data":1}"#,
+        r#"{"format":1,"owner":"account/ada","version":1,"data":1}"#, r#"{"format":1,"owner":"account/ada","part":"profile","data":1}"#, r#"{"format":1,"owner":"account/ada","part":"profile","version":1}"#];
+    let errors: Vec<Value> = bad.iter().map(|t| json!({"text": t, "result": match decode_record(&key, t) { Ok(s) => format!("ok version={} data={}", s.version, s.data), Err(e) => e.to_string() }})).collect();
+    let long = "a".repeat(MAX_RECORD_SEGMENT_CHARS);
+    let longer = "a".repeat(MAX_RECORD_SEGMENT_CHARS + 1);
+    let segments: Vec<Value> = ["", "a", "A", "a b", "a/b", "a.b", "a_b-1", "ç", long.as_str(), longer.as_str()].iter().map(|s| json!({"text": s, "segment": is_valid_record_segment(s), "owner": is_valid_record_owner(s)})).collect();
+    let deep: Vec<Value> = (1..=MAX_OWNER_SEGMENTS + 1).map(|n| { let o = vec!["a"; n].join("/"); json!({"text": o.clone(), "owner": is_valid_record_owner(&o)}) }).collect();
+    let mut store = RecordStore::in_memory();
+    let invalid = store.write(RecordBatch::new().put(RecordKey::new("Bad", "p"), 1, json!(1))).unwrap_err().to_string();
+    let newer = StoredRecord { version: 5, data: json!(1) }.check_not_newer_than(&key, 4).unwrap_err().to_string();
+    let conflict = RecordError::Conflict { key: key.clone() }.to_string();
+    out("engine/record_errors.json", &json!({"decode": errors, "segments": segments, "owner_depth": deep, "invalid_key": invalid, "version_too_new": newer, "conflict": conflict}));
+}
+
+fn commands() {
+    const USAGE: &str = "demo.cmd <a> <b>";
+    let mut cases = vec![];
+    macro_rules! parse {
+        ($t:ty, $($value:expr),*) => { $( {
+            let args = CommandArgs::new("demo.cmd", USAGE, vec![$value.to_string()]);
+            let result = match args.parse::<$t>(0, "a") { Ok(v) => format!("ok {v}"), Err(e) => e.to_string() };
+            cases.push(json!({"type": stringify!($t), "value": $value, "result": result}));
+        } )* };
+    }
+    parse!(f32, "", "x", "1", "1.5", "-0", "+2", "1e3", "1e99", "nan", "NaN", "inf", "-infinity", ".5", "5.", "1,5", "0x10", "--1", "1.2.3", "0.1", "16777217", "1e-50");
+    parse!(f64, "", "x", "1e999", "0.1");
+    parse!(u32, "", "x", "-1", "+1", "1.5", "4294967295", "4294967296", "01", "-0");
+    parse!(u64, "", "x", "-1", "18446744073709551616");
+    parse!(i32, "", "x", "-", "+", "2147483648", "-2147483649");
+    parse!(i64, "9223372036854775808");
+    parse!(usize, "-1", "a");
+    parse!(u8, "256", "-1");
+    parse!(bool, "", "x", "1", "0", "True", "true", "false");
+    let args = CommandArgs::new("demo.cmd", USAGE, vec!["1".into()]);
+    let counts = json!({
+        "expect_count_0": args.expect_count(0).err().map(|e| e.to_string()),
+        "expect_count_2": args.expect_count(2).err().map(|e| e.to_string()),
+        "parse_missing_index_1": args.parse::<u32>(1, "b").err().map(|e| e.to_string()),
+        "failure": args.failure("no such thing; do X").to_string(),
+        "unknown_command": CommandError::UnknownCommand { id: "nope.cmd".into(), known_ids: vec!["a.b".into(), "c.d".into()] }.to_string(),
+    });
+    let lines: Vec<Value> = ["", "   ", "# c", "  # c", "a.b", "  a.b  x  y ", "a.b\tx\u{a0}y", "a.b x # not a comment", "#a.b", "a.b \"q r\""].iter()
+        .map(|l| json!({"line": l, "parsed": parse_command_line(l).map(|p| json!({"id": p.id, "args": p.args}))})).collect();
+    out("engine/command_errors.json", &json!({"usage": USAGE, "id": "demo.cmd", "parse": cases, "counts": counts, "lines": lines}));
+}
+
+fn nav() {
+    let base = NavGridSettings { min: Vec2::ZERO, max: Vec2::new(20.0, 10.0), cell: 0.5, floor_y: 0.0, agent_radius: 0.4, agent_height: 1.6, step_height: 0.3 };
+    let b = |a: [f32; 3], c: [f32; 3]| (Vec3::from(a), Vec3::from(c));
+    let mut grids: Vec<(String, NavGridSettings, Vec<(Vec3, Vec3)>)> = vec![
+        ("empty".into(), base, vec![]),
+        ("wall_with_gap".into(), base, vec![b([9.0, 0.0, 0.0], [11.0, 3.0, 8.0])]),
+        ("low_and_high".into(), base, vec![b([4.0, 0.0, 0.0], [5.0, 0.2, 10.0]), b([6.0, 2.0, 0.0], [7.0, 3.0, 10.0])]),
+        ("closed".into(), base, vec![b([9.0, 0.0, -1.0], [11.0, 3.0, 11.0])]),
+        ("slalom".into(), base, vec![b([4.0, 0.0, 0.0], [5.0, 3.0, 7.0]), b([8.0, 0.0, 3.0], [9.0, 3.0, 10.0]), b([12.0, 0.0, 0.0], [13.0, 3.0, 7.0]), b([16.0, 0.0, 3.0], [17.0, 3.0, 10.0])]),
+    ];
+    let mut r = RetreatRng::from_seed(5);
+    for n in 0..8 {
+        let s = NavGridSettings { min: Vec2::new(-12.0, -9.0), max: Vec2::new(13.0, 11.0), cell: [0.5, 0.75, 1.0, 0.4][n % 4], floor_y: 1.0, agent_radius: 0.3, agent_height: 1.8, step_height: 0.25 };
+        let boxes = (0..18).map(|_| {
+            let min = Vec3::new(r.next_f32() * 22.0 - 11.0, 1.0, r.next_f32() * 18.0 - 9.0);
+            (min, min + Vec3::new(r.next_f32() * 3.0 + 0.2, r.next_f32() * 2.0, r.next_f32() * 3.0 + 0.2))
+        }).collect();
+        grids.push((format!("random_{n}"), s, boxes));
+    }
+    let cases: Vec<Value> = grids.iter().map(|(name, s, boxes)| {
+        let g = NavGrid::from_boxes(*s, boxes);
+        let walk: Vec<String> = (0..g.rows).map(|row| (0..g.columns).map(|c| if g.is_walkable(UVec2::new(c, row)) { '.' } else { '#' }).collect()).collect();
+        let mut r = RetreatRng::from_seed(11);
+        let paths: Vec<Value> = (0..40).map(|_| {
+            let mut p = || Vec3::new(s.min.x + r.next_f32() * (s.max.x - s.min.x), s.floor_y, s.min.y + r.next_f32() * (s.max.y - s.min.y));
+            let (from, to) = (p(), p());
+            let path = g.find_path(from, to);
+            json!({"from": v3(from), "to": v3(to), "line_is_clear": g.line_is_clear(from, to), "path": path.as_ref().map(|p| p.iter().map(|v| v3(*v)).collect::<Vec<_>>()), "length": path.as_ref().map(|p| path_length(from, p))})
+        }).collect();
+        json!({"name": name, "settings": {"min": [s.min.x, s.min.y], "max": [s.max.x, s.max.y], "cell": s.cell, "floor_y": s.floor_y, "agent_radius": s.agent_radius, "agent_height": s.agent_height, "step_height": s.step_height},
+               "boxes": boxes.iter().map(|(a, c)| json!([v3(*a), v3(*c)])).collect::<Vec<_>>(), "columns": g.columns, "rows": g.rows, "walkable_rows": walk, "paths": paths})
+    }).collect();
+    let bad = [("min>=max", NavGridSettings { max: Vec2::ZERO, ..base }), ("cell0", NavGridSettings { cell: 0.0, ..base }), ("agent_height_neg", NavGridSettings { agent_height: -1.0, ..base }),
+        ("radius_neg", NavGridSettings { agent_radius: -0.5, ..base }), ("step_nan", NavGridSettings { step_height: f32::NAN, ..base }), ("floor_inf", NavGridSettings { floor_y: f32::INFINITY, ..base }), ("too_many", NavGridSettings { cell: 0.01, ..base })];
+    let errors: Vec<Value> = bad.iter().map(|(n, s)| json!([n, s.validate().err()])).collect();
+    out("engine/nav_grid.json", &json!({"grids": cases, "settings_errors": errors}));
+}
+
+fn quantization() {
+    let mut r = RetreatRng::from_seed(21);
+    let mut f = move |scale: f32| (r.next_f32() - 0.5) * 2.0 * scale;
+    let mut inputs: Vec<Vec3> = vec![Vec3::ZERO, Vec3::new(-0.0, 1.0, -1.0), Vec3::splat(POSITION_STEP * 0.5), Vec3::splat(-POSITION_STEP * 1.5), Vec3::new(1e9, -1e9, f32::MAX), Vec3::new(f32::INFINITY, f32::NEG_INFINITY, f32::NAN)];
+    for i in 0..300 { let s = 10f32.powi(i % 7 - 3); inputs.push(Vec3::new(f(s), f(s), f(s))); }
+    let vectors: Vec<Value> = inputs.iter().flat_map(|v| [("position", POSITION_STEP), ("velocity", VELOCITY_STEP)].map(|(k, step)| {
+        let q = quantize_vec3(*v, step);
+        let d = dequantize_vec3(q, step);
+        json!({"kind": k, "in_bits": [bits(v.x), bits(v.y), bits(v.z)], "units": q, "out_bits": [bits(d.x), bits(d.y), bits(d.z)]})
+    })).collect();
+    let mut quats = vec![Quat::IDENTITY, -Quat::IDENTITY, Quat::from_xyzw(1.0, 0.0, 0.0, 0.0), Quat::from_xyzw(0.0, 1.0, 0.0, 0.0), Quat::from_xyzw(0.5, 0.5, 0.5, 0.5), Quat::from_xyzw(-0.5, 0.5, -0.5, 0.5), Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0), Quat::from_xyzw(1e-6, 0.0, 0.0, 1.0)];
+    for _ in 0..400 { quats.push(Quat::from_xyzw(f(1.0), f(1.0), f(1.0), f(1.0)).normalize()); }
+    let rotations: Vec<Value> = quats.iter().map(|q| {
+        let w = quantize_rotation(*q);
+        let d = dequantize_rotation(w);
+        let wire = match w { WireRotation::Identity => json!("identity"), WireRotation::SmallestThree { largest, rest } => json!({"largest": largest, "rest": rest}) };
+        json!({"in_bits_xyzw": q.to_array().map(bits), "wire": wire, "out_bits_xyzw": d.to_array().map(bits)})
+    }).collect();
+    out("engine/quantization.json", &json!({"position_step": POSITION_STEP, "velocity_step": VELOCITY_STEP, "vectors": vectors, "rotations": rotations}));
+}
+
+const VIEWPORTS: [(f32, f32); 6] = [(1280.0, 720.0), (1920.0, 1080.0), (800.0, 600.0), (390.0, 844.0), (320.0, 240.0), (2560.0, 1080.0)];
+const ANCHORS: [PanelAnchor; 4] = [PanelAnchor::TopLeft, PanelAnchor::TopRight, PanelAnchor::BottomLeft, PanelAnchor::Center];
+const DIRECTIONS: [PanelDirection; 2] = [PanelDirection::Row, PanelDirection::Column];
+
+fn leak(s: String) -> &'static str { Box::leak(s.into_boxed_str()) }
+fn entries(n: usize) -> &'static [UiButtonEntry] {
+    Box::leak((0..n).map(|i| { let id = leak(format!("e{i}")); UiButtonEntry { id, label: id, command_line: "x.y" } }).collect::<Vec<_>>().into_boxed_slice())
+}
+fn fields(n: usize) -> &'static [UiTextField] {
+    Box::leak((0..n).map(|i| { let id = leak(format!("f{i}")); UiTextField { id, placeholder: id, max_chars: 8, submit_command: "x.set", clear_on_submit: true, empty_submit_line: None } }).collect::<Vec<_>>().into_boxed_slice())
+}
+fn layout_json(l: &PanelLayout) -> Value {
+    json!({"bounds": rect(l.bounds), "title": l.title.map(rect), "fields": l.fields.iter().map(|f| json!([f.id, rect(f.rect)])).collect::<Vec<_>>(), "buttons": l.buttons.iter().map(|b| json!([b.id, rect(b.rect)])).collect::<Vec<_>>()})
+}
+
+fn panels() {
+    let mut cases = vec![];
+    for (w, h) in VIEWPORTS { for a in ANCHORS { for d in DIRECTIONS { for title in [false, true] { for (nf, ne) in [(0, 0), (0, 1), (0, 4), (0, 12), (2, 2), (1, 0), (0, 30)] {
+        let l = compute_panel_layout(fields(nf), entries(ne), title, a, d, Vec2::new(w, h));
+        cases.push(json!({"viewport": [w, h], "anchor": format!("{a:?}"), "direction": format!("{d:?}"), "has_title": title, "fields": nf, "entries": ne, "layout": layout_json(&l)}));
+    }}}}}
+    out("engine/panel_layout.json", &json!(cases));
+    let mut stacks = vec![];
+    let specs: [(&'static str, PanelAnchor, PanelDirection, Option<&'static str>, usize, bool); 10] = [
+        ("b_tools", PanelAnchor::TopLeft, PanelDirection::Row, None, 3, true), ("a_menu", PanelAnchor::TopLeft, PanelDirection::Column, Some("Menu"), 4, true),
+        ("right_a", PanelAnchor::TopRight, PanelDirection::Column, Some("A"), 2, true), ("right_b", PanelAnchor::TopRight, PanelDirection::Row, None, 2, true),
+        ("low_a", PanelAnchor::BottomLeft, PanelDirection::Row, None, 5, true), ("low_b", PanelAnchor::BottomLeft, PanelDirection::Column, None, 2, true),
+        ("mid", PanelAnchor::Center, PanelDirection::Column, Some("Mid"), 3, true), ("hidden", PanelAnchor::TopLeft, PanelDirection::Row, None, 2, false),
+        ("dbg_test", PanelAnchor::TopRight, PanelDirection::Row, None, 2, true), ("none", PanelAnchor::TopLeft, PanelDirection::Row, None, 0, true)];
+    for (w, h) in VIEWPORTS { for debug in [false, true] {
+        let mut p = UiPanels::default();
+        for (id, anchor, direction, title, n, visible) in specs { p.register(UiPanel { id, title, anchor, direction, entries: entries(n), visible }); }
+        p.set_debug_shown(debug);
+        let l: Vec<Value> = p.layouts(Vec2::new(w, h)).iter().map(|(id, l)| json!({"panel": id, "layout": layout_json(l)})).collect();
+        stacks.push(json!({"viewport": [w, h], "debug_shown": debug, "layouts": l}));
+    }}
+    let spec_json: Vec<Value> = specs.iter().map(|(id, a, d, t, n, v)| json!({"id": id, "anchor": format!("{a:?}"), "direction": format!("{d:?}"), "title": t, "entries": n, "visible": v})).collect();
+    let field = UiTextField { id: "f", placeholder: "p", max_chars: 5, submit_command: "chat.say", clear_on_submit: true, empty_submit_line: Some("chat.close") };
+    let text: Vec<Value> = ["", "  ", " hi ", "abcdefgh", "a\nb\rc", "ünïcödé"].iter().map(|t| json!({"text": t, "fit": fit_text_field(&field, t), "submit_line": text_field_submit_line(&field, t)})).collect();
+    out("engine/panel_stacking.json", &json!({"panels_registered": spec_json, "cases": stacks, "text_field": {"max_chars": 5, "submit_command": "chat.say", "empty_submit_line": "chat.close", "cases": text}}));
+}
+
+fn item(id: &str, x: u32, y: u32, w: u32, h: u32, rotated: bool) -> UiGridItem {
+    UiGridItem { id: id.into(), x, y, size: UVec2::new(w, h), rotated, color: Color::WHITE, image: None, label: id.into(), tooltip: vec![] }
+}
+#[allow(clippy::too_many_arguments)]
+fn view(title: &str, columns: u32, rows: u32, visible_rows: u32, shape: UiGridShape, items: Vec<UiGridItem>, order: i32, footer: &str) -> UiGridView {
+    UiGridView { title: title.into(), columns, rows, visible_rows, shape, items, drop_command: "inventory.move".into(), order, footer: footer.into() }
+}
+fn view_json(id: &str, v: &UiGridView) -> Value {
+    let slots = match &v.shape { UiGridShape::Cells => None, UiGridShape::Slots(s) => Some(s.iter().map(|s| json!({"label": s.label, "x": s.x, "y": s.y, "size": [s.size.x, s.size.y]})).collect::<Vec<_>>()) };
+    json!({"id": id, "title": v.title, "columns": v.columns, "rows": v.rows, "visible_rows": v.visible_rows, "slots": slots, "order": v.order, "footer": v.footer, "drop_command": v.drop_command,
+        "items": v.items.iter().map(|i| json!({"id": i.id, "x": i.x, "y": i.y, "size": [i.size.x, i.size.y], "rotated": i.rotated})).collect::<Vec<_>>()})
+}
+fn grids() {
+    let slot = |label: &str, x, y, w, h| UiGridSlot { label: label.into(), x, y, size: UVec2::new(w, h) };
+    let inv = view("Inventory", 10, 6, 0, UiGridShape::Cells, vec![item("sword", 0, 0, 1, 3, false), item("shield", 2, 0, 2, 2, false), item("bow", 4, 3, 1, 4, true), item("gem", 9, 5, 1, 1, false)], 1, "12 gold");
+    let equip = view("Equipment", 6, 6, 0, UiGridShape::Slots(vec![slot("head", 2, 0, 2, 2), slot("weapon", 0, 2, 2, 4), slot("chest", 2, 2, 2, 3), slot("ring", 4, 2, 1, 1)]), vec![item("helm", 0, 0, 2, 2, false), item("staff", 1, 0, 1, 5, false)], 0, "");
+    let chest = view("Chest", 8, 20, 6, UiGridShape::Cells, vec![item("a", 0, 0, 2, 2, false), item("b", 3, 8, 3, 1, false)], 1, "");
+    let sets: Vec<Vec<(&str, &UiGridView)>> = vec![vec![], vec![("inventory", &inv)], vec![("inventory", &inv), ("equipment", &equip)], vec![("chest", &chest), ("inventory", &inv), ("equipment", &equip)]];
+    let mut layouts = vec![];
+    for (w, h) in VIEWPORTS { for set in &sets { for (top, bottom) in [(0.0, 0.0), (60.0, 0.0), (60.0, 120.0)] {
+        let l = compute_grid_layout_between(set, Vec2::new(w, h), top, bottom);
+        let windows: Vec<Value> = l.windows.iter().map(|win| {
+            let v = set.iter().find(|s| s.0 == win.grid).unwrap().1;
+            let scroll = v.max_scroll().min(5);
+            let items: Vec<Value> = v.items.iter().map(|i| { let r = item_rect(v, win, l.cell, scroll, i); json!({"id": i.id, "rect": rect(r), "tooltip_3_lines": rect(tooltip_rect(r, 3, Vec2::new(w, h)))}) }).collect();
+            json!({"grid": win.grid, "rect": rect(win.rect), "title": rect(win.title), "cells": rect(win.cells), "footer": win.footer.map(rect), "scrollbar": win.scrollbar.map(rect), "scroll_for_items": scroll, "items": items})
+        }).collect();
+        layouts.push(json!({"viewport": [w, h], "grids": set.iter().map(|s| s.0).collect::<Vec<_>>(), "reserved_top": top, "reserved_bottom": bottom, "cell": l.cell, "windows": windows}));
+    }}}
+    let mut queries = vec![];
+    for (id, v) in [("inventory", &inv), ("equipment", &equip), ("chest", &chest)] {
+        let l = compute_grid_layout(&[(id, v)], Vec2::new(1280.0, 720.0), 0.0);
+        let win = &l.windows[0];
+        let scroll = v.max_scroll().min(2);
+        let mut r = RetreatRng::from_seed(3);
+        let points: Vec<Value> = (0..80).map(|_| {
+            let p = Vec2::new(win.rect.left - 10.0 + r.next_f32() * (win.rect.width + 20.0), win.rect.top - 10.0 + r.next_f32() * (win.rect.height + 20.0));
+            json!({"point": [p.x, p.y], "scroll": scroll, "cell_at": cell_at(win, l.cell, scroll, p).map(|c| [c.x, c.y]), "item_at": item_at(v, win, l.cell, scroll, p).map(|i| i.id.clone())})
+        }).collect();
+        let spots: Vec<Value> = [(1, 1), (1, 3), (3, 1), (2, 2), (4, 4), (11, 1), (1, 7)].iter().map(|&(w, h)| {
+            let size = UVec2::new(w, h);
+            let drops: Vec<Value> = [(0, 0, 0, 0), (9, 5, 0, 0), (5, 3, 1, 1), (2, 2, 9, 9), (0, 5, 0, 2)].iter().map(|&(cx, cy, gx, gy)| {
+                let origin = drop_origin(v, UVec2::new(cx, cy), UVec2::new(gx, gy), size).map(|o| [o.x, o.y]);
+                json!({"cell": [cx, cy], "grab": [gx, gy], "origin": origin})
+            }).collect();
+            let spot = first_free_spot(v, size).map(|(x, y, t)| json!([x, y, t]));
+            let fits: Vec<String> = (0..v.rows.min(8)).map(|y| (0..v.columns).map(|x| if fits_at(v, "new", size, x, y) { '1' } else { '0' }).collect()).collect();
+            json!({"size": [w, h], "first_free_spot": spot, "fits_at_new_item": fits, "drop_origin": drops})
+        }).collect();
+        queries.push(json!({"grid": id, "points": points, "spots": spots, "drop_command_line": drop_command_line(v, "sword", 3, 4, true), "ui_text_width_Inventory_16": ui_text_width("Inventory", 16.0)}));
+    }
+    let one = || item("a", 0, 0, 1, 1, false);
+    let invalid: Vec<Value> = vec![view("x", 0, 1, 0, UiGridShape::Cells, vec![], 0, ""), view("x", 2, 2, 0, UiGridShape::Cells, vec![item("a b", 0, 0, 1, 1, false)], 0, ""), view("x", 2, 2, 0, UiGridShape::Cells, vec![one(), item("a", 1, 1, 1, 1, false)], 0, ""), view("x", 2, 2, 0, UiGridShape::Cells, vec![item("a", 1, 1, 2, 2, false)], 0, ""), view("x", 2, 2, 0, UiGridShape::Cells, vec![item("a", 0, 0, 0, 1, false)], 0, ""), view("x", 2, 2, 0, UiGridShape::Cells, vec![one(), item("b", 0, 0, 1, 1, false)], 0, ""), view("x", 2, 2, 0, UiGridShape::Slots(vec![]), vec![one()], 0, "")]
+        .iter().map(|v| json!({"view": view_json("x", v), "error": v.validate().err()})).collect();
+    out("engine/grid_layout.json", &json!({"views": [view_json("inventory", &inv), view_json("equipment", &equip), view_json("chest", &chest)], "layouts": layouts, "queries": queries, "invalid_views": invalid}));
+}
+
+fn hud() {
+    use HudAnchor::*;
+    let panel = Some(Color::BLACK);
+    let widgets: Vec<(&'static str, HudAnchor, HudKind, &str, Option<Color>)> = vec![
+        ("cross", Center, HudKind::Crosshair { size: 16.0 }, "", None),
+        ("status", TopLeft, HudKind::Text { font_size: 20.0 }, "status", None),
+        ("hint", TopCenter, HudKind::Text { font_size: 16.0 }, "hint", panel),
+        ("hint2", TopCenter, HudKind::Text { font_size: 16.0 }, "more", panel),
+        ("score", TopRight, HudKind::Text { font_size: 24.0 }, "score", panel),
+        ("minimap", TopRight, HudKind::Map { size: 160.0 }, "", None),
+        ("prompt", Center, HudKind::Text { font_size: 18.0 }, "press", None),
+        ("empty", BottomLeft, HudKind::Text { font_size: 18.0 }, "", None),
+        ("health", BottomLeft, HudKind::Bar { width: 220.0, height: 18.0, stack: Some("vitals") }, "", None),
+        ("mana", BottomLeft, HudKind::Bar { width: 180.0, height: 12.0, stack: Some("vitals") }, "", None),
+        ("level", BottomLeft, HudKind::Badge { size: 56.0, stack: "vitals" }, "", None),
+        ("line_a", BottomCenter, HudKind::Text { font_size: 14.0 }, "a", panel),
+        ("line_b", BottomCenter, HudKind::Text { font_size: 14.0 }, "b", panel),
+        ("xp", BottomCenter, HudKind::Bar { width: 400.0, height: 8.0, stack: None }, "", None),
+        ("ammo", BottomRight, HudKind::Text { font_size: 28.0 }, "30", None),
+    ];
+    let states: Vec<HudState> = widgets.iter().map(|(id, anchor, kind, text, p)| HudState { widget: HudWidget { id, anchor: *anchor, kind: *kind, visible: true }, text: text.to_string(), visible: true, style: HudStyle { panel: *p, ..default() }, fill: 1.0, map: default() }).collect();
+    let refs: Vec<&HudState> = states.iter().collect();
+    let mut cases = vec![];
+    for (w, h) in VIEWPORTS { for (tl, tr, bl) in [(0.0, 0.0, 0.0), (100.0, 40.0, 60.0)] {
+        let blocks = compute_hud_layout(&refs, Vec2::new(w, h), HudOccupied { top_left: tl, top_right: tr, bottom_left: bl });
+        cases.push(json!({"viewport": [w, h], "occupied": {"top_left": tl, "top_right": tr, "bottom_left": bl},
+            "blocks": blocks.iter().map(|b| json!({"anchor": format!("{:?}", b.anchor), "rect": rect(b.rect), "has_panel": b.panel.is_some(), "stack": b.stack, "lines": b.lines.iter().map(|(id, r)| json!([id, rect(*r)])).collect::<Vec<_>>()})).collect::<Vec<_>>()}));
+    }}
+    let spec: Vec<Value> = widgets.iter().map(|(id, a, k, t, p)| json!({"id": id, "anchor": format!("{a:?}"), "kind": format!("{k:?}"), "text": t, "panel": p.is_some()})).collect();
+    out("engine/hud_layout.json", &json!({"widgets": spec, "cases": cases}));
+}
+
+fn interest() {
+    let mut r = RetreatRng::from_seed(31);
+    let zones = ["town", "mine"];
+    let mut cases = vec![];
+    for (n, radius) in [None, Some(10.0), Some(25.0), Some(0.5)].into_iter().enumerate() {
+        let entities: Vec<InterestEntity> = (0..60).map(|i| {
+            let private = if i % 9 == 0 { Some(1 + (i % 3) as u32) } else { None };
+            let zoned = if i % 11 == 0 { None } else { Some((zones[i % 2], Vec3::new((r.next_f32() - 0.5) * 80.0, r.next_f32() * 4.0, (r.next_f32() - 0.5) * 80.0), i % 13 == 0)) };
+            InterestEntity { private, zoned }
+        }).collect();
+        let grid = InterestGrid::build(&entities, radius);
+        let queries: Vec<Value> = (0..8).map(|q| {
+            let viewer = if q == 7 { None } else { Some((zones[q % 2], Vec3::new((r.next_f32() - 0.5) * 60.0, 1.0, (r.next_f32() - 0.5) * 60.0))) };
+            let id = 1 + (q % 3) as u32;
+            let a = grid.audience(id, viewer, |i| i % 4 == 0);
+            json!({"client": id, "viewer": viewer.map(|(z, p)| json!([z, v3(p)])), "was_seen": "index % 4 == 0", "visible": a.visible.iter().map(|v| if *v { '1' } else { '0' }).collect::<String>(), "zoned_visible": a.zoned_visible})
+        }).collect();
+        cases.push(json!({"case": n, "radius": radius, "entities": entities.iter().map(|e| json!({"private": e.private, "zoned": e.zoned.map(|(z, p, w)| json!([z, v3(p), w]))})).collect::<Vec<_>>(), "queries": queries}));
+    }
+    out("engine/interest.json", &json!(cases));
+}
+fn pacing() {
+    let drain: Vec<Value> = (-5..60).map(|s| json!({"slack": s, "goal": 2, "time_scale_bits": bits(drain_time_scale(s, 2)), "time_scale": drain_time_scale(s, 2)})).collect();
+    let mut sequences = vec![];
+    for seed in [1u64, 2, 3, 4] {
+        let mut r = RetreatRng::from_seed(seed);
+        let mut p = ClientPacing::default();
+        let mut tick = 0u64;
+        let steps: Vec<Value> = (0..200).map(|i| {
+            tick += 8;
+            let slack = match i % 50 { 10 => -300, 20..=25 => -((r.next_u64() % 10) as i64), _ => (r.next_u64() % 14) as i64 - 2 + seed as i64 };
+            p.on_report(TimingReport { slack, oldest_tick: tick });
+            let (time_scale, catch_up, jump) = (p.time_scale, p.catch_up, p.jump);
+            let adjust = r.next_u64() % 3 != 0 && (p.catch_up > 0 || p.jump > 0);
+            if adjust { p.adjusted(tick); }
+            json!({"slack": slack, "oldest_tick": tick, "time_scale": time_scale, "catch_up": catch_up, "jump": jump, "then_adjusted": adjust})
+        }).collect();
+        sequences.push(json!({"seed": seed, "steps": steps}));
+    }
+    let mut r = RetreatRng::from_seed(8);
+    let (mut next, mut spread) = (0u64, 0u64);
+    let schedule: Vec<Value> = (0..300).map(|_| {
+        next += r.next_u64() % 3;
+        let tick = (next + r.next_u64() % 8).saturating_sub(r.next_u64() % 8);
+        let before = spread;
+        let slot = schedule_input(next, tick, &mut spread);
+        json!({"next": next, "tick": tick, "spread_end_before": before, "slot": slot, "spread_end_after": spread})
+    }).collect();
+    out("engine/tick_pacing.json", &json!({"drain_time_scale": drain, "client_pacing": sequences, "schedule_input": schedule}));
+}
+
+fn journal() {
+    // Copied from platform/native_records.rs `encode_journal` (private): the commit journal's text.
+    let text = Value::Array(vec![
+        json!({"put": {"owner": "account/ada", "part": "profile", "text": encode_record(&RecordKey::new("account/ada", "profile"), 1, &json!({"n": 1}))}}),
+        json!({"delete": {"owner": "account/ada", "part": "old"}}),
+    ]).to_string();
+    out("engine/record_journal.json", &json!({"journal_file": "<records dir>/journal.json", "record_file": "<records dir>/<owner segments>/<part>.json", "lock_file": "<records dir>/.lock", "journal_text": text}));
+}
+
+fn main() {
+    rng(); streams(); saves(); records(); commands(); nav(); quantization(); panels(); grids(); hud(); interest(); pacing(); journal();
+    println!("ok");
+}
