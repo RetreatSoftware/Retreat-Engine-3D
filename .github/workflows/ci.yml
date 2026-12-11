@@ -60,13 +60,13 @@ jobs:
         run: |
           set -euo pipefail
           tools="$RUNNER_TEMP/build-tools"
-          mkdir -p "$tools"
+          mkdir -p "$tools/ninja"
           curl -sSfL -o "$RUNNER_TEMP/cmake.zip" \
             "https://github.com/Kitware/CMake/releases/download/v$PIN_CMAKE/cmake-$PIN_CMAKE-windows-x86_64.zip"
           curl -sSfL -o "$RUNNER_TEMP/ninja.zip" \
             "https://github.com/ninja-build/ninja/releases/download/v$PIN_NINJA/ninja-win.zip"
-          unzip -q "$RUNNER_TEMP/cmake.zip" -d "$tools"
-          unzip -q "$RUNNER_TEMP/ninja.zip" -d "$tools/ninja"
+          /c/Windows/System32/tar.exe -xf "$RUNNER_TEMP/cmake.zip" -C "$(cygpath -w "$tools")"
+          /c/Windows/System32/tar.exe -xf "$RUNNER_TEMP/ninja.zip" -C "$(cygpath -w "$tools/ninja")"
           cygpath -w "$tools/cmake-$PIN_CMAKE-windows-x86_64/bin" >> "$GITHUB_PATH"
           cygpath -w "$tools/ninja" >> "$GITHUB_PATH"
       - uses: mozilla-actions/sccache-action@v0.0.11
