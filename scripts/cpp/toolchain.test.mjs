@@ -39,3 +39,18 @@ test("the vcpkg dependencies are built with the pinned MSVC toolset", async () =
   const triplet = readFileSync(new URL("../../engine/cmake/triplets/x64-windows-static-release.cmake", import.meta.url), "utf8");
   assert.ok(triplet.includes(`set(VCPKG_PLATFORM_TOOLSET_VERSION ${pins.msvc_toolset})`));
 });
+
+test("the dawn overlay port is the pinned vcpkg's port plus the GLSL writer", async (context) => {
+  const { readdirSync, readFileSync, existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const overlay = fileURLToPath(new URL("../../engine/cmake/vcpkg-ports/dawn", import.meta.url));
+  const port = join(locations(pins).vcpkg, "ports", "dawn");
+  if (!existsSync(port)) return context.skip("no vcpkg on this machine");
+  const read = (folder, file) => readFileSync(join(folder, file), "utf8").replaceAll("\r\n", "\n");
+  assert.deepEqual(readdirSync(overlay).sort(), readdirSync(port).sort());
+  for (const file of readdirSync(port)) {
+    const ours = read(overlay, file).replace(/^[ \t]*-DTINT_BUILD_GLSL_WRITER=ON\n/m, "");
+    assert.equal(ours, read(port, file), `${file} differs: copy the port again and re-add the GLSL writer line`);
+  }
+});

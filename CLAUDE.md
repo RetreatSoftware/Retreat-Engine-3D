@@ -212,6 +212,46 @@ The snapshot numbers are 100 fresh copies kept alive; wasm is about as fast as n
 7. Golden hashes include the solver's constants and orders: re-record them only for an intended change. They are not comparable with the Rust `assert.state_hash` values.
 8. Positional aggregate initialisation is a tidy error (`modernize-use-designated-initializers`): give math types constructors, write other structs with field names.
 
+## C++ renderer
+
+Migration task R (the spike, 2026-12-11) in `engine/spikes/render/`: throwaway, for task R1 to lift (in `engine/spikes/`, not the task file's top-level `spikes/`, so it builds with the engine presets; top-level builds only). One lit textured mesh (Fox, unskinned) and one custom WGSL material draw the same on WebGPU natively (Dawn, D3D12), WebGPU in the browser and WebGL2 (`?gpu=webgl2`, and by itself when there is no WebGPU adapter).
+
+**Run:** `node scripts/cpp/cpp.mjs build native-release`, then `engine/build/native-release/spikes/render/retreat_spike_render [--headless] [--software] [--png f] [--instances n] [--frames n] [--time s]`. Browser: `build web-release`, then `node engine/spikes/render/web/shot.mjs engine/build/web-release/spikes/render out.png [--query gpu=webgl2] [--renderer swiftshader] [--no-webgpu-adapter]`.
+
+**Decisions**
+
+- **Dawn and Tint come from vcpkg**, as an overlay port (`engine/cmake/vcpkg-ports/dawn`: the baseline's port plus `-DTINT_BUILD_GLSL_WRITER=ON`). The stock port has no GLSL writer. vcpkg builds Dawn once per PC and CI cache; FetchContent would rebuild it in every worktree, and prebuilt Dawn is `/MD` without the GLSL writer. Raising the vcpkg pin means copying the new port and re-adding the line (an overlay silently wins over the baseline; `toolchain.test.mjs` fails until they match). Every engine preset installs Dawn and SDL3 from now on (about 1.9 GB per `vcpkg_installed` folder, native and web).
+- `emdawnwebgpu` comes from the same Dawn, not Emscripten's built-in port, so both targets use one `webgpu.h`. `tint` is a host tool (`dawn[tint-tools]` host dependency); SDL3, cgltf, stb and glm are vcpkg ports too.
+- **One `GpuDevice` interface** (`gpu_device.hpp`), creation asynchronous (the browser requires it), WGSL the only shader source.
+- **WebGL2 shaders:** Tint writes GLSL ES **3.10**; `glsl_es300.cpp` rewrites it to 3.00 (version line, `binding` and interstage `location` qualifiers; uniform block bindings are set from code). Tint also flips `gl_Position.y`, so the backend uses clockwise front faces, renders offscreen and flips in the present blit.
+- **Software rendering natively is WARP**, picked through `dawn::native` adapter enumeration: `forceFallbackAdapter` finds nothing on D3D12.
+- `dxcompiler.dll` and `dxil.dll` ship beside every native executable (Dawn loads them at run time).
+
+**Numbers** (12-thread PC, RX 7600, 1280x720, release; the spike is a fraction of an engine, so compare sizes and times as lower bounds)
+
+| | C++ spike | Bevy sandbox today |
+|---|---|---|
+| Native exe | 9.6 MB + 19.5 MB DXC DLLs | 114.8 MB |
+| Wasm (+ JS), Brotli | 519 KB (+147 KB), 230 KB | 30.2 MB, 6.9 MB |
+| Native start, headless: whole process (WARP: about 1 s) | 0.6-0.9 s | 1.2-1.3 s |
+| Browser start | WebGPU 0.9-1.2 s, WebGL2 0.3-0.5 s | 5.3-5.6 s |
+| Frame, 5000 instanced cubes | native 0.10 ms, WebGPU 0.11 ms, WebGL2 0.32 ms | 5.4 ms |
+
+How measured: Bevy `target/release/retreat_sandbox --headless --commands <script>` (a `snapshot` and `quit`; frame time `perf.frame_time` over a scene of `visual.set_box` cubes), web `build_web.mjs --release --assets sandbox/assets --no-scripts` timed from page open to script passed; the spike's start is its first frame read back, its frame time `--frames` offscreen frames. The frame times are not like for like: Bevy does PBR, shadows and per-entity work; the spike is one draw call and one light. Dawn's first build took 15 minutes (beside a Rust release build), the first configure 28 minutes in all; later presets and worktrees take it from vcpkg's binary cache. `engine/build/` was 2.3 GB after `native-debug`.
+
+**Risks and what R1 must do**
+
+- `GpuDevice` cannot destroy resources and has no mipmaps, multisampling, blending, several passes' attachments, dynamic offsets, indexed draws, a second bind group, non-float vertex formats, or (WebGL2) depth textures to sample for shadows. Design those before lifting it.
+- Present with a full-screen pass, not a texture copy (the copy needs the surface in the offscreen format).
+- Test the GLSL rewrite on every new shader feature; a shader that only runs on WebGPU is a bug under the WebGL2 baseline. A missing sampler or uniform block name is skipped silently (`bind_samplers` guesses Tint's combined-sampler names): fail loudly, or take the binding info from Tint's library API.
+- Colour space: only `lit.wgsl` encodes to sRGB; `stripes.wgsl` writes raw values. Convert in one stated place.
+- clang-tidy skips files that are not compiled natively (`main_web.cpp`, `webgl2_device.cpp`): lint them from a web compile database.
+- Not proven: SDL3 on the web (the page uses the canvas directly, and task U needs SDL3 input there), a fallback when `navigator.gpu` is missing or `requestDevice` fails, skinning and the file's normals (the Fox uses face normals). Native device creation waits without a timeout.
+- On the web a surface claims the canvas: create it only after the device exists, or the WebGL2 fallback gets no context.
+- The browser runner needs separate SwiftShader flags for a WebGPU adapter (`--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader`); they do not combine with ANGLE's SwiftShader flags. Once, with the shared launcher's tree kill, Chrome processes survived and kept profiles locked (not investigated); closing through DevTools (`Browser.close`) did not leave any.
+- CI builds Dawn on a cold vcpkg cache (long; not yet seen run). vcpkg's own builds do not go through sccache; its binary cache is what avoids rebuilds.
+- vcpkg holds one lock per PC, and every reconfigure runs `vcpkg install`: parallel sessions wait for each other.
+
 ## Open decisions (do not assume an answer)
 
 - Netcode details (decisions: WebTransport if testable without a certificate, binary messages, transforms and physics bodies replicated first, see FRAMEWORK.md §12; rollback in `physics_snapshot.rs`: `capture_physics` / `restore_physics` rewind Rapier, rigid-body transforms and `SimulationRng`; bodies spawned in the window are removed, bodies despawned directly in the window refuse the restore with `RollbackError::BodiesDespawned`; bodies are removed with `RemovePhysicsBody`, which retires them and defers the despawn past the window, see the Networking bullet): the model is decided (server-authoritative with client prediction, FRAMEWORK.md §12); transport, serialization, replication contract and test harness are open. Do not implement networking before they are decided.

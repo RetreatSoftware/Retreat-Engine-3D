@@ -94,7 +94,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: C:/vcpkg-binary-cache
-          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/cmake/triplets/**', 'engine/toolchain.json') }}
+          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}
           restore-keys: vcpkg-
       - name: Check out and bootstrap the pinned vcpkg
         shell: bash

@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { ENGINE_DIR, REPOSITORY_ROOT, buildEnvironment, probeToolchain, readPins, toolchainProblems } from "./toolchain.mjs";
 
@@ -64,6 +64,12 @@ function sources(extensions) {
   return result.stdout.split("\n").filter((file) => file && existsSync(join(REPOSITORY_ROOT, file)));
 }
 
+/** The files native-debug compiles, as lower-case absolute paths. */
+function compiledSources(databaseFile) {
+  const entries = JSON.parse(readFileSync(databaseFile, "utf8"));
+  return new Set(entries.map((entry) => resolve(entry.directory, entry.file).toLowerCase()));
+}
+
 const [command, preset] = process.argv.slice(2);
 const llvmBin = join(env.RETREAT_LLVM_ROOT, "bin");
 
@@ -77,7 +83,13 @@ if (command === "build" || command === "test") {
 } else if (command === "tidy") {
   // The compile database and the GoogleTest headers exist once native-debug is configured.
   configure("native-debug");
-  run(join(llvmBin, "clang-tidy.exe"), ["-p", join(ENGINE_DIR, "build", "native-debug"), "--quiet", ...sources(["cpp"])], REPOSITORY_ROOT);
+  const database = join(ENGINE_DIR, "build", "native-debug");
+  const compiled = compiledSources(join(database, "compile_commands.json"));
+  const all = sources(["cpp"]);
+  const files = all.filter((file) => compiled.has(resolve(REPOSITORY_ROOT, file).toLowerCase()));
+  // Web-only files (Emscripten headers) have no native compile entry. Named, so none is skipped silently.
+  for (const file of all) if (!files.includes(file)) console.log(`cpp: tidy skips ${file} (not compiled natively)`);
+  run(join(llvmBin, "clang-tidy.exe"), ["-p", database, "--quiet", ...files], REPOSITORY_ROOT);
 } else {
   fail(USAGE);
 }
