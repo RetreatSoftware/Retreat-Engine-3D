@@ -3,3 +3,6 @@ saves/
 /records/
 # Licensed art (the engine's licensed:// source) is local only, never committed.
 assets_licensed/
+# C++ build folders (engine/CMakePresets.json) and machine-local preset overrides.
+/engine/build/
+CMakeUserPresets.json

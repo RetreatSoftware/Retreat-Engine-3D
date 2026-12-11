@@ -1,0 +1,11 @@
+{
+  "llvm": "22.1.8",
+  "msvc_toolset": "14.52",
+  "windows_sdk": "10.0.26100.0",
+  "cmake": "4.1.2",
+  "ninja": "1.13.2",
+  "emsdk": "6.0.6",
+  "vcpkg_commit": "ec62869cdd9f80413abb5e4c1d8b68688df932f4",
+  "sccache": "0.21.0",
+  "node_major": 24
+}

@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.30...4.1)
+project(retreat_engine LANGUAGES CXX)
+
+# Off when a game or another repository fetches the engine, so it does not build the engine's tests.
+option(RETREAT_ENGINE_BUILD_TESTS "Build the engine's test executables" ${PROJECT_IS_TOP_LEVEL})
+option(RETREAT_SANITIZE "Build with AddressSanitizer and UBSan (native only)" OFF)
+
+include(cmake/retreat_targets.cmake)
+
+if(RETREAT_ENGINE_BUILD_TESTS)
+    enable_testing()
+    find_package(GTest CONFIG REQUIRED)
+endif()
+
+add_subdirectory(retreat_engine_probe)

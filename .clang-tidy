@@ -1,0 +1,29 @@
+# clang-tidy of the pinned LLVM (engine/toolchain.json), every warning an error.
+# Naming follows CPP_MIGRATION_TASKS.md: snake_case functions, variables and files, PascalCase types.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  clang-analyzer-*,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-slicing,
+  misc-const-correctness,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  performance-*,
+  readability-braces-around-statements,
+  readability-identifier-naming
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*[/\\]retreat_[a-z_]+[/\\](include|src|tests)[/\\].*'
+CheckOptions:
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.EnumConstantCase: CamelCase
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.VariableCase: lower_case
+  readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.PrivateMemberSuffix: _

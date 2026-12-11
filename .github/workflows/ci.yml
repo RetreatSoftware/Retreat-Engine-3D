@@ -32,3 +32,69 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace 
       - run: cargo check --workspace --target wasm32-unknown-unknown
+
+  # The C++ build (engine/, CLAUDE.md "C++ toolchain"), beside the Rust job until cutover. Windows, so
+  # CI uses the same presets, clang-cl and MSVC STL as the PC. Versions come from engine/toolchain.json;
+  # check_toolchain.mjs fails the job when a pin below disagrees with it.
+  cpp:
+    runs-on: windows-2025-vs2026
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Read the pinned versions
+        shell: bash
+        run: |
+          node -e '
+            const pins = require("./engine/toolchain.json");
+            for (const [name, value] of Object.entries(pins)) console.log(`PIN_${name.toUpperCase()}=${value}`);
+          ' >> "$GITHUB_ENV"
+          echo "VCPKG_ROOT=C:/vcpkg-pinned" >> "$GITHUB_ENV"
+          echo "VCPKG_BINARY_SOURCES=clear;files,C:/vcpkg-binary-cache,readwrite" >> "$GITHUB_ENV"
+      - uses: lukka/get-cmake@v4.1.2
+        with:
+          ninjaVersion: ${{ env.PIN_NINJA }}
+      - uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v${{ env.PIN_SCCACHE }}
+      - uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: ${{ env.PIN_EMSDK }}
+          actions-cache-folder: emsdk-cache
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: C:/retreat-tools
+          key: llvm-${{ env.PIN_LLVM }}
+      - name: Install the pinned LLVM
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="clang+llvm-$PIN_LLVM-x86_64-pc-windows-msvc.tar.xz"
+          curl -sSfL -o "$RUNNER_TEMP/llvm.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$PIN_LLVM/${name/+/%2B}"
+          mkdir -p "C:/retreat-tools/llvm-$PIN_LLVM"
+          /c/Windows/System32/tar.exe -xf "$RUNNER_TEMP/llvm.tar.xz" -C "C:/retreat-tools/llvm-$PIN_LLVM" --strip-components=1
+      - uses: actions/cache@v4
+        with:
+          path: C:/vcpkg-binary-cache
+          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/cmake/triplets/**', 'engine/toolchain.json') }}
+          restore-keys: vcpkg-
+      - name: Check out and bootstrap the pinned vcpkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p C:/vcpkg-binary-cache
+          git clone https://github.com/microsoft/vcpkg C:/vcpkg-pinned
+          git -C C:/vcpkg-pinned checkout "$PIN_VCPKG_COMMIT"
+          cmd //c "C:\\vcpkg-pinned\\bootstrap-vcpkg.bat -disableMetrics"
+      - run: node scripts/cpp/check_toolchain.mjs
+      - run: node --test scripts/cpp/toolchain.test.mjs
+      - run: node scripts/cpp/cpp.mjs format-check
+      - run: node scripts/cpp/cpp.mjs tidy
+      - run: node scripts/cpp/cpp.mjs test native-debug
+      - run: node scripts/cpp/cpp.mjs test web-dev
