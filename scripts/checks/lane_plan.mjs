@@ -44,6 +44,8 @@ export function coveredGates(selected) {
     .map((gate) => ({ name: gate.name, reason: `covered by ${gate.coveredBy}, which is in this run` }));
 }
 
+import { filesThatTouch } from "./timing_selection.mjs";
+
 /**
  * Risk levels of a finished task (the user's rule, 2026-12-10; how to choose one: root `CLAUDE.md`,
  * "When to run which checks"), lowest first. Only `high` runs the full check.
@@ -67,6 +69,17 @@ export function minRiskOf(gate) {
   return gate.minRisk ?? RISK_LEVELS.find((level) => RISK_POOLS[level].includes(gate.pool));
 }
 
+function runsAtRisk(gate, risk) {
+  return RISK_LEVELS.indexOf(minRiskOf(gate)) <= RISK_LEVELS.indexOf(risk);
+}
+
+/** True when the gate's `lowWhenChanged` rule picks a changed file, or the changes are unknown (`{ error }`). */
+function loweredByChange(gate, changed) {
+  if (!gate.lowWhenChanged || changed === null) return false;
+  if (!Array.isArray(changed)) return true;
+  return filesThatTouch(gate.lowWhenChanged, changed).length > 0;
+}
+
 /**
  * The gates a run executes, in list order.
  * - fast: the gates of mode "fast" or "both", plus the gates named in `verify` (with their needs).
@@ -74,9 +87,11 @@ export function minRiskOf(gate) {
  *   gate's own `minRisk`; default "high": all of them).
  * - only: just the named gates (names or `prefix:`), plus everything they need.
  * - skip: removes the named gates (a gate that needs a removed gate is then skipped when run).
+ * - changed: the changed files (or `{ error }` when git cannot tell): a gate with `lowWhenChanged` then runs at
+ *   any risk when one of them matches it (never skipped on doubt).
  * Throws when a selector matches no gate, so a typo does not silently run nothing.
  */
-export function selectGates(gates, { fast = false, verify = [], only = null, skip = [], risk = "high" } = {}) {
+export function selectGates(gates, { fast = false, verify = [], only = null, skip = [], risk = "high", changed = null } = {}) {
   if (!RISK_POOLS[risk]) throw new Error(`risk ${JSON.stringify(risk)} must be one of ${RISK_LEVELS.join(", ")}`);
   const byName = new Map(gates.map((gate) => [gate.name, gate]));
   const requireMatch = (selectors, option) => {
@@ -95,7 +110,7 @@ export function selectGates(gates, { fast = false, verify = [], only = null, ski
   } else if (fast) {
     chosen = gates.filter((gate) => gate.mode !== "full" || matchesSelector(gate.name, verify));
   } else {
-    chosen = gates.filter((gate) => gate.mode !== "fast" && RISK_LEVELS.indexOf(minRiskOf(gate)) <= RISK_LEVELS.indexOf(risk));
+    chosen = gates.filter((gate) => gate.mode !== "fast" && (runsAtRisk(gate, risk) || loweredByChange(gate, changed)));
   }
   const names = new Set();
   const add = (gate) => {

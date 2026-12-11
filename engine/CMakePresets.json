@@ -8,7 +8,8 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
-        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
+        "VCPKG_OVERLAY_TRIPLETS": "$env{RETREAT_CORESDK_CPP}/cmake/triplets",
+        "VCPKG_OVERLAY_PORTS": "$env{RETREAT_CORESDK_CPP}/cmake/vcpkg-ports",
         "VCPKG_HOST_TRIPLET": "x64-windows-static-release",
         "CMAKE_CXX_COMPILER_LAUNCHER": "sccache",
         "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
@@ -20,7 +21,7 @@
       "hidden": true,
       "inherits": "base",
       "cacheVariables": {
-        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchains/clang-cl.cmake",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "$env{RETREAT_CORESDK_CPP}/cmake/toolchains/clang-cl.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows-static-release",
         "VCPKG_INSTALLED_DIR": "${sourceDir}/build/vcpkg_installed/native",
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",

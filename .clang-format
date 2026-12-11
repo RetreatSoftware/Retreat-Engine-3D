@@ -1,4 +1,4 @@
-# clang-format of the pinned LLVM (engine/toolchain.json). Checked by `node scripts/cpp/cpp.mjs format-check`.
+# clang-format of the pinned LLVM (Retreat-CoreSDK cpp/toolchain.json). Checked by `node scripts/cpp/cpp.mjs format-check`.
 BasedOnStyle: Google
 IndentWidth: 4
 AccessModifierOffset: -4

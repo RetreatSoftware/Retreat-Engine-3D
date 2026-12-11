@@ -5,7 +5,7 @@ project(retreat_engine LANGUAGES CXX)
 option(RETREAT_ENGINE_BUILD_TESTS "Build the engine's test executables" ${PROJECT_IS_TOP_LEVEL})
 option(RETREAT_SANITIZE "Build with AddressSanitizer and UBSan (native only)" OFF)
 
-include(cmake/retreat_targets.cmake)
+include(retreat_deps.cmake)
 
 if(RETREAT_ENGINE_BUILD_TESTS)
     enable_testing()

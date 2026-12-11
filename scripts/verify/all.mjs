@@ -26,6 +26,9 @@ const RUNNER = "scripts/web/run_in_browser.mjs";
 /** C++ verify scripts: the `.cmds` the C++ sandbox passes (migration tasks E2/E3 add the first, with its app). */
 const CPP_VERIFY_SCRIPTS = [];
 
+/** C++ paths where a change can alter simulation bits: the release tests then run at low risk (`cppGates`). */
+const CPP_SIMULATION_MATH = ["engine/spikes/physics/**", "engine/retreat_engine_physics*/**", "engine/retreat_engine_math*/**", "engine/coresdk.pin", "engine/CMakePresets.json", "engine/retreat_deps.cmake"];
+
 /** A browser check: the runner on one script of the web build. */
 function browserCheck(name, script, options = []) {
   return { name: `browser:${name}`, pool: "browser", needs: ["web_build"], run: ["node", RUNNER, script, "--timeout", "1800", ...options] };
@@ -93,9 +96,9 @@ function networkCheck(name, scenario, { browser = false, servedPage = false } = 
 }
 
 export const ENGINE_GATES = [
-  ...cppGates({ verify: CPP_VERIFY_SCRIPTS }),
+  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, simulationMath: CPP_SIMULATION_MATH }),
   { name: "fmt", pool: "tool", mode: "both", run: ["cargo", "fmt", "--all", "--check"] },
-  { name: "node_tests", pool: "tool", run: ["node", "--test", "scripts/web/*.test.mjs", "scripts/checks/*.test.mjs", "scripts/dev/*.test.mjs", "scripts/cpp/*.test.mjs"] },
+  { name: "node_tests", pool: "tool", run: ["node", "--test", "scripts/web/*.test.mjs", "scripts/checks/*.test.mjs", "scripts/dev/*.test.mjs"] },
   { name: "build", pool: "cargo", uses: ["target-debug"], run: ["cargo", "build", "-p", "retreat_sandbox"] },
   { name: "test", pool: "cargo", mode: "both", uses: ["target-debug"], run: ["cargo", "test", "--workspace"], fastArgs: ["--workspace"] },
   { name: "clippy", pool: "cargo", uses: ["target-debug"], run: ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"] },

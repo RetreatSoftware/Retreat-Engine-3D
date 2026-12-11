@@ -10,5 +10,5 @@ test("the template for other repositories is a valid gate list with the Rust and
   process.env.RETREAT_CHECKS_DIR = dirname(fileURLToPath(import.meta.url));
   const { GATES } = await import("./template/all.mjs");
   const names = expandGateList(GATES, () => []).map((gate) => gate.name);
-  assert.deepEqual(names, ["fmt", "test", "clippy", "wasm32", "cpp_format", "cpp_native", "cpp_tidy", "cpp_web", "cpp_asan", "cpp_changed"]);
+  assert.deepEqual(names, ["fmt", "test", "clippy", "wasm32", "cpp_format", "cpp_native", "cpp_tidy", "cpp_web", "cpp_asan", "cpp_changed", "cpp_release_native", "cpp_release_web"]);
 });

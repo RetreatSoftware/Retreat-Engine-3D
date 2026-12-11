@@ -34,8 +34,8 @@ jobs:
       - run: cargo check --workspace --target wasm32-unknown-unknown
 
   # The C++ build (engine/, CLAUDE.md "C++ toolchain"), beside the Rust job until cutover. Windows, so
-  # CI uses the same presets, clang-cl and MSVC STL as the PC. Versions come from engine/toolchain.json;
-  # check_toolchain.mjs fails the job when a pin below disagrees with it.
+  # CI uses the same presets, clang-cl and MSVC STL as the PC. Versions come from cpp/toolchain.json of the
+  # CoreSDK commit in engine/coresdk.pin; `cpp.mjs check-toolchain` fails the job when a pin below disagrees.
   cpp:
     runs-on: windows-2025-vs2026
     env:
@@ -45,11 +45,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # The shared tooling (toolchain pins, triplets, overlay ports, tools) is Retreat-CoreSDK's, at the pin.
+      - name: Check out the pinned CoreSDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          url=$(sed -n 's/^url[[:space:]]*//p' engine/coresdk.pin | tr -d '\r')
+          commit=$(sed -n 's/^commit[[:space:]]*//p' engine/coresdk.pin | tr -d '\r')
+          mkdir C:/coresdk && cd C:/coresdk
+          git init --quiet && git fetch --quiet --depth 1 "$url" "$commit" && git checkout --quiet FETCH_HEAD
+          echo "RETREAT_CORESDK_DIR=C:/coresdk" >> "$GITHUB_ENV"
       - name: Read the pinned versions
         shell: bash
         run: |
           node -e '
-            const pins = require("./engine/toolchain.json");
+            const pins = require("C:/coresdk/cpp/toolchain.json");
             for (const [name, value] of Object.entries(pins)) console.log(`PIN_${name.toUpperCase()}=${value}`);
           ' >> "$GITHUB_ENV"
           echo "VCPKG_ROOT=C:/vcpkg-pinned" >> "$GITHUB_ENV"
@@ -98,9 +108,9 @@ jobs:
         id: vcpkg-cache
         with:
           path: C:/vcpkg-binary-cache
-          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}-${{ github.run_id }}
+          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/coresdk.pin') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}-
+            vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/coresdk.pin') }}-
             vcpkg-
       - name: Count the cached packages
         shell: bash
@@ -113,8 +123,7 @@ jobs:
           git clone https://github.com/microsoft/vcpkg C:/vcpkg-pinned
           git -C C:/vcpkg-pinned checkout "$PIN_VCPKG_COMMIT"
           cmd //c "C:\\vcpkg-pinned\\bootstrap-vcpkg.bat -disableMetrics"
-      - run: node scripts/cpp/check_toolchain.mjs
-      - run: node --test scripts/cpp/toolchain.test.mjs
+      - run: node scripts/cpp/cpp.mjs check-toolchain
       - run: node scripts/cpp/cpp.mjs format-check
       - run: node scripts/cpp/cpp.mjs tidy
       - run: node scripts/cpp/cpp.mjs test native-debug

@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.30...4.1)
 project(retreat_spike_net LANGUAGES CXX)
 
-include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/retreat_targets.cmake)
+include($ENV{RETREAT_CORESDK_CPP}/cmake/retreat_targets.cmake)
 
 if(EMSCRIPTEN)
     add_executable(spike_web src/web_client.cpp)

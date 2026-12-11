@@ -234,7 +234,15 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
   try {
     options = parseCheckArguments(argv);
     const all = expandGateList(entries, (dir) => readdirSync(join(root, dir)));
-    gates = selectGates(all, options);
+    // Only a full-check run reads the changes for this (a gate's `lowWhenChanged`).
+    const needsChanges = !options.fast && !options.only && all.some((gate) => gate.lowWhenChanged);
+    const changed = needsChanges ? changedFiles(root, options.base) : null;
+    gates = selectGates(all, { ...options, changed });
+    for (const gate of gates) {
+      if (gate.lowWhenChanged && RISK_LEVELS.indexOf(gate.minRisk) > RISK_LEVELS.indexOf(options.risk)) {
+        print(`${gate.name}: runs at ${options.risk} risk because a file it watches changed (or the changes are unknown)`);
+      }
+    }
   } catch (error) {
     console.error(`${title}: ${error.message}`);
     return 2;

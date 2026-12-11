@@ -1,2 +1,0 @@
-# One line ending for the overlay ports: vcpkg hashes their bytes, so CRLF checkouts would rebuild Dawn.
-vcpkg-ports/** text eol=lf

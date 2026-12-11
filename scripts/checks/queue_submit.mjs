@@ -75,6 +75,9 @@ export function submitHead(cwd, risk, folder = queueFolder()) {
   if (localDepsAreOn(repoPath)) {
     throw new Error(`queue_submit: ${repoPath} builds against local checkouts (scripts/dev/local_deps.mjs is on); run \`node ../Retreat-Engine-3D/scripts/dev/local_deps.mjs off\` there, rebuild, and submit again (the queue tests the pinned commits)`);
   }
+  if (process.env.RETREAT_CORESDK_DIR) {
+    throw new Error(`queue_submit: RETREAT_CORESDK_DIR is set (${process.env.RETREAT_CORESDK_DIR}): builds use that CoreSDK checkout, the queue tests the commit in <C++ folder>/coresdk.pin; unset it (\`Remove-Item Env:RETREAT_CORESDK_DIR\`), rebuild, and submit again`);
+  }
   const dirty = git(["status", "--porcelain", "--untracked-files=no"], repoPath).output;
   if (dirty) throw new Error(`queue_submit: ${repoPath} has uncommitted changes to tracked files; commit them first (only the committed HEAD is tested):\n${dirty}`);
   const originUrl = git(["remote", "get-url", "origin"], repoPath).output;

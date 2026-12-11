@@ -1,4 +1,4 @@
-# clang-tidy of the pinned LLVM (engine/toolchain.json), every warning an error.
+# clang-tidy of the pinned LLVM (Retreat-CoreSDK cpp/toolchain.json), every warning an error.
 # Naming: root CLAUDE.md, "C++ rules" (snake_case functions, variables and files, PascalCase types).
 Checks: >
   -*,

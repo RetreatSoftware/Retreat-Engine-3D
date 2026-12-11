@@ -5,17 +5,25 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildEnvironment, probeToolchain, readPins, toolchainProblems } from "../../../scripts/cpp/toolchain.mjs";
+import { pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const engine = join(here, "..", "..");
-const pins = readPins();
+// The toolchain files live in Retreat-CoreSDK/cpp (task C1): point RETREAT_CORESDK_DIR at a CoreSDK checkout.
+const coresdk = process.env.RETREAT_CORESDK_DIR;
+if (!coresdk) {
+  console.error("spike.mjs: set RETREAT_CORESDK_DIR to a Retreat-CoreSDK checkout (its cpp/ folder holds the toolchain files)");
+  process.exit(1);
+}
+const shared = join(coresdk, "cpp");
+const { buildEnvironment, probeToolchain, readPins, toolchainProblems } = await import(pathToFileURL(join(shared, "tools", "toolchain.mjs")).href);
+const pins = readPins(shared);
 const problems = toolchainProblems(pins, probeToolchain(pins));
 if (problems.length > 0) {
   console.error(problems.join("\n"));
   process.exit(1);
 }
 const { env } = buildEnvironment(pins);
+env.RETREAT_CORESDK_CPP = shared.replaceAll("\\", "/");
 
 function run(args) {
   const result = spawnSync("cmake", args, { cwd: here, env, stdio: "inherit", windowsHide: true });
@@ -25,14 +33,14 @@ function run(args) {
 const common = [
   "-G", "Ninja",
   `-DCMAKE_TOOLCHAIN_FILE=${env.VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`,
-  `-DVCPKG_OVERLAY_TRIPLETS=${engine}/cmake/triplets`,
+  `-DVCPKG_OVERLAY_TRIPLETS=${shared}/cmake/triplets`,
   "-DVCPKG_HOST_TRIPLET=x64-windows-static-release",
   "-DCMAKE_CXX_COMPILER_LAUNCHER=sccache",
   "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF",
 ];
 const flavours = {
   native: [
-    `-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${engine}/cmake/toolchains/clang-cl.cmake`,
+    `-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${shared}/cmake/toolchains/clang-cl.cmake`,
     "-DVCPKG_TARGET_TRIPLET=x64-windows-static-release",
     "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
     "-DCMAKE_BUILD_TYPE=Release",

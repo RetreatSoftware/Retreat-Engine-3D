@@ -13,8 +13,8 @@ test("low risk is format, tidy, native tests and web tests", () => {
   assert.deepEqual(names({ risk: "low" }), ["cpp_format", "cpp_native", "cpp_tidy", "cpp_web"]);
 });
 
-test("medium risk adds ASan and the native verify scripts", () => {
-  const expected = ["cpp_format", "cpp_native", "cpp_tidy", "cpp_web", "cpp_asan", "cpp_verify:outfit"];
+test("medium risk adds ASan, the release tests and the native verify scripts", () => {
+  const expected = ["cpp_format", "cpp_native", "cpp_tidy", "cpp_web", "cpp_asan", "cpp_release_native", "cpp_release_web", "cpp_verify:outfit"];
   assert.deepEqual(names({ risk: "medium" }), expected);
   assert.deepEqual(names({ risk: "high" }), expected);
 });
@@ -25,4 +25,17 @@ test("--fast is the format check and the tests of what changed", () => {
 
 test("verify scripts without an app are refused", () => {
   assert.throws(() => cppGates({ verify: ["outfit"] }), /need the app/);
+});
+
+test("a change under a simulation-math path adds the release tests at low risk, and only then", () => {
+  const withMath = expandGateList(cppGates({ simulationMath: ["cpp/retreat_coresdk_rng/**"] }), () => []);
+  const lowNames = (changed) => selectGates(withMath, { risk: "low", changed }).map((gate) => gate.name);
+  assert.deepEqual(lowNames(["cpp/retreat_coresdk_rng/src/rng.cpp"]), ["cpp_format", "cpp_native", "cpp_tidy", "cpp_web", "cpp_release_native", "cpp_release_web"]);
+  assert.deepEqual(lowNames(["README.md"]), ["cpp_format", "cpp_native", "cpp_tidy", "cpp_web"]);
+  assert.deepEqual(lowNames(null), ["cpp_format", "cpp_native", "cpp_tidy", "cpp_web"]);
+  assert.equal(lowNames({ error: "git failed" }).includes("cpp_release_web"), true, "unknown changes never skip the release tests");
+});
+
+test("without a simulation-math list the release tests start at medium", () => {
+  assert.equal(names({ risk: "low", changed: ["engine/retreat_engine_physics/src/world.cpp"] }).includes("cpp_release_native"), false);
 });

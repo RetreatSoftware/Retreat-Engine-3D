@@ -7,10 +7,11 @@
 //   node scripts/verify/all.mjs --fast                  formats and the tests of what changed
 //
 // The repository needs: a gitignored `target/` (check logs land in `target/checks/`), and for the C++
-// gates its own `scripts/cpp/cpp.mjs` (copy the engine's `scripts/cpp/` and set its folders, plus
-// `scripts/checks/timing_selection.mjs`, which `cpp.mjs` imports) building
-// in `<source folder>/build/`. Until the repository has C++, delete `...cppGates()`; after the Rust to
-// C++ cutover, delete the Rust gates.
+// gates `scripts/cpp/cpp.mjs`, the fixed shim (copy CoreSDK's `scripts/cpp/cpp.mjs`, set `CPP_FOLDER`) plus
+// `<C++ folder>/coresdk.pin`, `CMakePresets.json`, `vcpkg.json` and the root `.clang-format`/`.clang-tidy`
+// (`cpp.mjs sync-config`); it builds in `<C++ folder>/build/` (Retreat-CoreSDK `CLAUDE.md`, "C++ tooling").
+// Until the repository has C++, delete `...cppGates()`; after the Rust to C++ cutover, delete the Rust gates.
+// `cppGates({ simulationMath: [paths] })` lists the folders whose change runs the release tests at low risk.
 
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
