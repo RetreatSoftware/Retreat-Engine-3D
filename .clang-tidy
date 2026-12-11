@@ -1,5 +1,5 @@
 # clang-tidy of the pinned LLVM (engine/toolchain.json), every warning an error.
-# Naming follows CPP_MIGRATION_TASKS.md: snake_case functions, variables and files, PascalCase types.
+# Naming: root CLAUDE.md, "C++ rules" (snake_case functions, variables and files, PascalCase types).
 Checks: >
   -*,
   bugprone-*,

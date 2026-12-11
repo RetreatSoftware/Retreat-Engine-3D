@@ -23,7 +23,9 @@ Vision documents live in the `Retreat` repository: [FRAMEWORK.md](https://github
 
 ## Decided technical direction
 
-- **Language:** Rust. Performance is a hard requirement.
+*Rust build only (Bevy, Rapier, wgpu, WebTransport). For C++ code, `../CPP_MIGRATION_PLAN.md` section 2 and the C++ sections below replace these decisions: own renderer on Dawn, own physics, WebRTC transport.*
+
+- **Language:** Rust, being replaced by C++ (frozen until cutover; see "C++ guide"). Performance is a hard requirement.
 - **Rendering:** `wgpu`. Treat WebGL2 limits as the baseline; WebGPU-only features must be feature-gated.
 - **Targets:** native (also used for the authoritative game server) and WebAssembly (`wasm32-unknown-unknown`) for the browser. Games run in the player's browser with no download.
 - **Build:** Cargo workspace. Both native and WASM targets must build in CI from the start.
@@ -136,11 +138,23 @@ Vision documents live in the `Retreat` repository: [FRAMEWORK.md](https://github
 - `scripts/verify/all.mjs` — the gate list; `scripts/checks/` — the shared check runner (`run_checks.mjs`, lanes `lane_plan.mjs`, list format `gate_list.mjs`, timing gates by change `timing_selection.mjs`, the quiet-PC lock `quiet_pc_lock.mjs` and `with_quiet_pc.mjs`).
 - `sandbox/` — crate `retreat_sandbox`, the Engine Sandbox app that exercises every engine feature. `sandbox/assets/` is its asset folder (`models/`, `textures/`, `shaders/`), credited in `sandbox/assets/CREDITS.md`.
 
+## C++ guide
+
+The C++ port (`../CPP_MIGRATION_PLAN.md`, tasks in `../CPP_MIGRATION_TASKS.md`) lives beside the Rust code until cutover; until then the Rust sections apply to the Rust code, the C++ sections to the C++ code, and the general working rules to both; Rust is frozen (root `../CLAUDE.md`, "C++ rules"). The C++ sections read in this order, each the one source of truth for its topic (decided by task D1, 2026-12-11):
+
+1. **The rules every C++ task follows** (ownership, errors, determinism, naming, check commands, risk levels): root `../CLAUDE.md`, "C++ rules". They link here for facts.
+2. **C++ toolchain**: pins, the one entry point `cpp.mjs`, folder layout, presets, compile flags and why, code rules, CI. Start here.
+3. **C++ verification**: how a change is proven (unit tests, scripts, snapshots, browser, determinism, risk gates).
+4. **C++ physics**, **C++ renderer**, **C++ network transport**: one decision record per spike (P, R, N) with its numbers and the to-do list for the task that lifts it (P1-P5, R1, N1/N6). A spike folder `engine/spikes/<name>/` is throwaway: lift its parts, do not depend on it.
+5. The check runner's and queue's C++ lanes are recorded with the Rust ones, in "One check runner" and "Check queue" (the "C++ in the check runner" bullet), because it is one runner.
+
+Where two records seem to disagree, the later task's record wins and the older one is corrected in the same commit (D1 reconciled T, R, P, N and B on 2026-12-11).
+
 ## C++ toolchain
 
-The C++ port (`../CPP_MIGRATION_PLAN.md`, tasks in `../CPP_MIGRATION_TASKS.md`) lives beside the Rust code until cutover; until then the Rust sections above and these both apply. Decided by task T, 2026-12-11.
+Decided by task T, 2026-12-11.
 
-**One entry point:** `node scripts/cpp/cpp.mjs build|test <preset> | format | format-check | tidy` from the repository root. It checks the pins, loads the MSVC environment and runs cmake/ctest/clang-format/clang-tidy. Never call cmake directly (a native preset stops with a message; a web preset would silently use unchecked tools). `node scripts/cpp/check_toolchain.mjs` says what to install.
+**One entry point:** `node scripts/cpp/cpp.mjs build|test <preset> | test-changed [<base>] | format | format-check | tidy` from the repository root (`test-changed`: native-debug, only the tests a change since `<base>`, default `origin/main`, can reach; nothing when no C++ changed; added by task B). It checks the pins, loads the MSVC environment and runs cmake/ctest/clang-format/clang-tidy. Never call cmake directly (a native preset stops with a message; a web preset would silently use unchecked tools). `node scripts/cpp/check_toolchain.mjs` says what to install.
 
 **Pins** (`engine/toolchain.json`; the copies in `ci.yml` and the triplet are caught by `check_toolchain.mjs` and `toolchain.test.mjs`): LLVM 22.1.8 in `C:/retreat-tools/llvm-22.1.8` (`RETREAT_LLVM_ROOT` overrides), MSVC toolset 14.52 with SDK 10.0.26100.0, CMake 4.1.2, Ninja 1.13.2, emsdk 6.0.6 (`EMSDK`, else `C:/emsdk`), vcpkg commit ec62869cdd9f (`VCPKG_ROOT`, else `C:/vcpkg`), sccache 0.21.0, Node 24. A standalone LLVM, not Visual Studio's: a VS update would change the compiler and clang-format output without anyone choosing it. The toolset is pinned for the same reason (STL headers, and it is part of vcpkg's cache key). Emscripten carries its own newer clang, so format and tidy come only from the pinned LLVM.
 
@@ -161,9 +175,9 @@ The C++ port (`../CPP_MIGRATION_PLAN.md`, tasks in `../CPP_MIGRATION_TASKS.md`) 
 - Wasm: `-fwasm-exceptions` in every object, dependencies included; no pthreads.
 - CMake module scanning is off (it defeats sccache).
 
-**Wasm unit tests run under emsdk's node through CTest**, not a browser: same V8 float and wasm behaviour, much faster. The browser runner is for what node cannot show and arrives with the bridge (task E3).
+**Wasm unit tests run under node through CTest** (Emscripten's emulator, emsdk's node; spike P's benchmarks used the system Node 24), not a browser: same V8 float and wasm behaviour, much faster. The browser runner is for what node cannot show and arrives with the bridge (task E3).
 
-**Rules the code must follow** (natively the standard library is MSVC's, on the web libc++):
+**Rules the code must follow** (the full rule set, including everything added by the spikes, is root `../CLAUDE.md`, "C++ rules"; this list is the base of its determinism rules. Natively the standard library is MSVC's, on the web libc++):
 - Failures are `std::expected`; exceptions only for fatal errors.
 - Simulation code never depends on `std::unordered_*` iteration order, equal-key order of `std::sort`, `<random>` distributions, or libm transcendentals (`sin`, `exp`, `pow`, `lerp`, `hypot`): only `+ - * / sqrt` and rounding are exact on both.
 - wasm32 is 32-bit: wire and save formats use fixed-width integers.
@@ -177,7 +191,34 @@ The C++ port (`../CPP_MIGRATION_PLAN.md`, tasks in `../CPP_MIGRATION_TASKS.md`) 
 
 **One vcpkg at a time:** every install on the PC takes `C:/vcpkg`'s lock and waits for it (`--x-wait-for-lock`), so a first configure can sit silent for as long as another session's dependency build takes (48 min once, during the phase 0 spikes). It is not hung; do not kill it.
 
-**Measured** (12-thread PC): the very first `native-debug` configure took 475 s (vcpkg's first-run downloads and gtest, 58 s of it gtest); in an existing build folder `test` takes 10 to 30 s per preset (`web-release` 37 s); a rebuild served by sccache 8 to 19 s per preset. `engine/build/` after a test run of all five presets with the spikes' Dawn and SDL3: 4.6 GB (size rule: "C++ in the check runner").
+**Measured** (12-thread PC): the very first `native-debug` configure took 475 s (vcpkg's first-run downloads and gtest, 58 s of it gtest); in an existing build folder `test` takes 10 to 30 s per preset (`web-release` 37 s); a rebuild served by sccache 8 to 19 s per preset. `engine/build/` after a test run of all five presets with the spikes' Dawn and SDL3: 4.6 GB (size rule: root `../CLAUDE.md`, "Build size rules", C++ build folders).
+
+## C++ verification
+
+The C++ equivalent of "Verification" below. Same principles (everything is a command, deterministic scripts, headless native first, open every PNG, browser only for what native cannot show); the commands differ. Status: **exists** on `main` (checked 2026-12-11) or **to be added** by the task named. The risk levels and which gate runs at which are in root `../CLAUDE.md` ("C++ rules", "When to run which checks"); the gates are defined once in `scripts/checks/cpp_gates.mjs`.
+
+| Proof | Command | Status |
+|---|---|---|
+| Format | `node scripts/cpp/cpp.mjs format-check` (fix: `format`) | exists; gate `cpp_format`, also in `--fast` |
+| Unit tests, native | `node scripts/cpp/cpp.mjs test native-debug` (one preset: `build`, `test`) | exists; gate `cpp_native` |
+| Only the tests a change can reach | `node scripts/cpp/cpp.mjs test-changed` | exists; gate `cpp_changed`, in `--fast` |
+| Static analysis (owning memory, naming, bugprone) | `node scripts/cpp/cpp.mjs tidy` | exists; gate `cpp_tidy` |
+| Unit tests, wasm (under node) | `node scripts/cpp/cpp.mjs test web-dev` | exists; gate `cpp_web` |
+| Memory and undefined behavior | `node scripts/cpp/cpp.mjs test native-asan` | exists; gate `cpp_asan`, risk medium and up |
+| Toolchain pins | `node scripts/cpp/check_toolchain.mjs` | exists; runs inside `cpp.mjs` |
+| Command script, native headless | `<build>/<preset>/<app> --headless --commands scripts/verify/<stem>.cmds`, gate `cpp_verify:<stem>` (pool `native`, risk medium and up), list `CPP_VERIFY_SCRIPTS` in `scripts/verify/all.mjs` | **to be added by E2** (script runner, `--seed`) and E3 (headless, snapshots); the list is empty until an app exists |
+| Snapshot PNG | the `snapshot <name>` command writes `<build>/snapshots/<name>.png`; open every PNG a script writes | **to be added by E3** (on the R renderer skeleton) |
+| Browser | `node scripts/web/run_in_browser.mjs <script.cmds>` on a `web-*` build, driven through `window.__retreat.command()` / `snapshot()`; any number at once, on the GPU ("Browsers at once and the renderer") | runner exists (the Rust build uses it); the C++ web page, bridge and `build_web.mjs` for Emscripten are **to be added by E3** |
+| Determinism, native vs wasm | `state.hash` equal for one script on every preset that can run it (spike P proves the method with golden constants in unit tests) | unit-test goldens exist; the `assert.state_hash` script check is **to be added by E2/E3** |
+| Network | in-process loopback harness plus the real-transport scenarios and the loss, burst and outage gate (see "C++ network transport") | **to be added by N1/N6** |
+| Performance | `perf.frame_time` and the other `perf.*` / `assert.*` commands of "Verification" 7, and the physics benchmark `retreat_engine_physics_spike_bench` | commands **to be added by E2/E3**; the benchmark exists in the spike |
+
+Rules for a C++ verify script:
+- Same format as the Rust ones (`.cmds`, one command per line, `wait_until`, `repeat_until`), same command ids: a ported script runs unchanged. A command a check needs and does not have yet is part of the task: add it with a test.
+- A script is a flow a player could reach; it asserts (`assert.*`) and, for pictures, ends with a `snapshot`. Pictures are compared by eye within one renderer (hardware GPU, SwiftShader or WARP), never against Rust's PNGs; physics `state.hash` values and snapshots are re-recorded once for the C++ build with a side-by-side review (plan section 3), then stay stable.
+- Reference output of the frozen Rust build is in `<repo>/migration/reference/` (task G); a port that has a golden file there reproduces it exactly, and a unit test names the file.
+- Native verify scripts run `--headless` with the hardware GPU when the PC has one, `--software-renderer` (WARP; the Rust flag name, kept for ported scripts and CI, the spike's `--software` is spike-only) otherwise; the browser runner prints which renderer it used.
+- Web unit tests cannot show canvas, input or WebGL2 limits: that is what the browser lane is for.
 
 ## C++ physics
 
@@ -211,8 +252,8 @@ The snapshot numbers are 100 fresh copies kept alive; wasm is about as fast as n
 4. Casts at past poses (lag compensation), a rotation argument for shape casts, collision groups and `Intangible`, retired bodies that a restore re-enables, `PhysicsVelocityChange`, snapping poses to wire steps, rolling friction or angular damping (balls roll for ever on flat ground).
 5. Snapshots for history: plain-data arrays and interned names (today each copy holds the strings and every contact).
 6. **Check MXCSR** (FTZ/DAZ off) at the start of a step natively: a library can set it on the thread and change the bits; wasm never flushes denormals.
-7. Golden hashes include the solver's constants and orders: re-record them only for an intended change. They are not comparable with the Rust `assert.state_hash` values.
-8. Positional aggregate initialisation is a tidy error (`modernize-use-designated-initializers`): give math types constructors, write other structs with field names.
+7. (Items 1 and 6 are root rules: `../CLAUDE.md` "C++ rules", Determinism.) Golden hashes include the solver's constants and orders: re-record them only for an intended change. They are not comparable with the Rust `assert.state_hash` values.
+8. Positional aggregate initialisation is a tidy error (`modernize-use-designated-initializers`; root rules): give math types constructors, write other structs with field names.
 
 ## C++ renderer
 
@@ -288,9 +329,11 @@ Decided by task N, 2026-12-11: **WebRTC data channels**: libdatachannel natively
 - Signaling endpoint: size and time limits, a limit on pending handshakes (DTLS costs CPU) in addition to `ServerLimits`, CORS only for the configured site.
 - Add a loss, burst and outage check against a bound as a local gate, besides the in-process loopback transport.
 - Credit libdatachannel and libjuice (MPL-2.0 in the installed versions), usrsctp (BSD), OpenSSL (Apache-2.0).
-- **Toolchain fix needed first:** a cl.exe-built dependency plus clang-cl code crashed before `main` (access violation): both pool the same string literal and lld-link keeps cl's less aligned copy, which clang reads with `movaps`. `/GF-` on our targets fixes it (verified in the spike). Put it in `retreat_apply_options` with a test.
+- Toolchain fix for the pooled-string crash: already done by T (`/GF-`, "Compile rules and why"); nothing to add in N1.
 
 ## Open decisions (do not assume an answer)
+
+*Rust build only; the C++ transport is decided in "C++ network transport".*
 
 - Netcode details (decisions: WebTransport if testable without a certificate, binary messages, transforms and physics bodies replicated first, see FRAMEWORK.md §12; rollback in `physics_snapshot.rs`: `capture_physics` / `restore_physics` rewind Rapier, rigid-body transforms and `SimulationRng`; bodies spawned in the window are removed, bodies despawned directly in the window refuse the restore with `RollbackError::BodiesDespawned`; bodies are removed with `RemovePhysicsBody`, which retires them and defers the despawn past the window, see the Networking bullet): the model is decided (server-authoritative with client prediction, FRAMEWORK.md §12); transport, serialization, replication contract and test harness are open. Do not implement networking before they are decided.
 - Asset pipeline beyond glTF loading (import, compression, packaging).
@@ -315,7 +358,7 @@ Decided by task N, 2026-12-11: **WebRTC data channels**: libdatachannel natively
 
 ## Verification
 
-Applies once the engine has a first loop; build the missing pieces in this order when a task needs them.
+Applies once the engine has a first loop; build the missing pieces in this order when a task needs them. This is the Rust build's; the C++ build's is "C++ verification".
 
 1. **Command registry** (`snapshot <png>`, `wait <frames>`, `quit`, `assert.*`). Input and UI dispatch through it. Scripts run one line per frame, fixed timestep, seeded RNG.
 2. **Headless snapshot:** `cargo run --example <x> -- --headless --commands <file>` renders to an offscreen wgpu texture and writes a PNG. Open it. A machine without a GPU uses a software adapter (lavapipe/WARP).
