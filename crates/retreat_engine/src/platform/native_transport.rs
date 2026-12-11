@@ -301,6 +301,8 @@ impl ServerTransport for WebTransportServer {
 pub struct WebTransportClient {
     events: Receiver<ClientEvent>,
     connection: Arc<Mutex<Option<Connection>>>,
+    /// Gets a message (or hangs up) once the endpoint has sent everything after the connection ended.
+    idle: Receiver<()>,
     pub oversized_dropped: Arc<AtomicU64>,
     _runtime: tokio::runtime::Runtime,
 }
@@ -323,6 +325,7 @@ impl WebTransportClient {
                 .map_err(|error| format!("cannot open a client socket: {error}"))?
         };
         let (sender, events) = channel();
+        let (idle_sender, idle) = channel();
         let connection: Arc<Mutex<Option<Connection>>> = Arc::default();
         let url = url.to_string();
         let shared = connection.clone();
@@ -350,10 +353,15 @@ impl WebTransportClient {
                 }
             }
             *shared.lock().unwrap() = None;
+            // A closed connection's close frame goes out from the endpoint: wait for it, so a
+            // process that exits right after `close` still tells the server.
+            endpoint.wait_idle().await;
+            let _ = idle_sender.send(());
         });
         Ok(Self {
             events,
             connection,
+            idle,
             oversized_dropped: Arc::new(AtomicU64::new(0)),
             _runtime: runtime,
         })
@@ -379,7 +387,19 @@ impl ClientTransport for WebTransportClient {
         }
         let _ = connection.send_datagram(bytes);
     }
+
+    fn close(&mut self) {
+        let connection = self.connection.lock().unwrap().take();
+        let Some(connection) = connection else {
+            return;
+        };
+        connection.close(wtransport::VarInt::from_u32(0), b"the client quit");
+        let _ = self.idle.recv_timeout(CLIENT_CLOSE_WAIT);
+    }
 }
+
+/// Longest `close` waits for the close to be sent (localhost takes milliseconds).
+const CLIENT_CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[cfg(test)]
 mod tests {
@@ -453,6 +473,38 @@ mod tests {
             })
         });
         assert_eq!(reply, b"hello client".to_vec());
+    }
+
+    #[test]
+    fn a_client_that_closes_is_seen_leaving_at_once_and_dropping_it_after_is_fine() {
+        // Before 2026-12-10 a quitting client sent nothing and the server noticed only after the
+        // 30 s idle timeout; `wait_for` gives up after 5 s.
+        let mut server = WebTransportServer::start(0).expect("server");
+        let url = format!("https://127.0.0.1:{}", server.port);
+        let mut client =
+            WebTransportClient::connect(&url, Some(server.certificate_hash_hex())).expect("client");
+        let connection_id = wait_for("the server to see the client", || {
+            server.poll().into_iter().find_map(|event| match event {
+                ServerEvent::Connected(id) => Some(id),
+                _ => None,
+            })
+        });
+        wait_for("the client to connect", || {
+            client
+                .poll()
+                .into_iter()
+                .any(|event| event == ClientEvent::Connected)
+                .then_some(())
+        });
+        client.close();
+        drop(client);
+        let left = wait_for("the server to see the client leave", || {
+            server.poll().into_iter().find_map(|event| match event {
+                ServerEvent::Disconnected(id) => Some(id),
+                _ => None,
+            })
+        });
+        assert_eq!(left, connection_id);
     }
 
     #[test]

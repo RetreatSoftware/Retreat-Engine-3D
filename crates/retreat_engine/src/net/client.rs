@@ -352,6 +352,15 @@ impl NetClient {
 
 struct ClientTransportBox(Box<dyn ClientTransport>);
 
+/// Closes this process's client connection, if it is a network client (`quit`): the server hears
+/// the leave at once instead of after its idle timeout.
+pub(crate) fn close_client_connection(world: &mut World) {
+    if let Some(mut transport) = world.remove_non_send::<ClientTransportBox>() {
+        transport.0.close();
+        world.insert_non_send(transport);
+    }
+}
+
 /// Adds the client to `app`: the resource, the transport, the tick systems and the per-frame
 /// correction.
 pub fn install_client(

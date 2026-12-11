@@ -1,7 +1,8 @@
 //! Browser WebTransport: a client that implements `net::transport::ClientTransport` through the browser's
 //! own `WebTransport` API (datagrams). A server cannot run in a browser.
 //!
-//! The JavaScript half lives in `web/index.html` as `window.__retreatNet` (`connect`, `send`, `poll`);
+//! The JavaScript half lives in `web/index.html` as `window.__retreatNet` (`connect`, `send`, `poll`,
+//! `close`);
 //! this file is the Rust half. Events cross the boundary as byte arrays whose first byte is the kind:
 //! `0` connected, `1` datagram (the rest is the payload), `2` disconnected (the rest is the reason as
 //! UTF-8). `poll` is non-blocking and `send` never waits, like every transport.
@@ -28,6 +29,8 @@ extern "C" {
     fn retreat_net_send(bytes: &[u8]);
     #[wasm_bindgen(js_namespace = ["window", "__retreatNet"], js_name = poll)]
     fn retreat_net_poll() -> Array;
+    #[wasm_bindgen(js_namespace = ["window", "__retreatNet"], js_name = close)]
+    fn retreat_net_close();
 }
 
 /// The browser's WebTransport client.
@@ -63,6 +66,10 @@ impl ClientTransport for BrowserTransportClient {
 
     fn send(&mut self, bytes: Vec<u8>) {
         retreat_net_send(&bytes);
+    }
+
+    fn close(&mut self) {
+        retreat_net_close();
     }
 }
 

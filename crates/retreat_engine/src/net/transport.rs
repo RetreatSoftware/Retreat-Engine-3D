@@ -54,6 +54,11 @@ pub trait ClientTransport {
     /// The client calls it every tick once it may say hello; it does nothing after the first call
     /// and on transports that connect when made.
     fn start(&mut self) {}
+    /// Closes the connection so the server hears the leave at once (`quit`, decided 2026-12-10:
+    /// without it the server noticed a quit client only after the 30 s idle timeout, which cost the
+    /// timing checks about 30 s at every wait for clients to leave). May wait briefly for the close
+    /// to be sent; does nothing on transports without a connection.
+    fn close(&mut self) {}
 }
 
 /// Makes the real transport.
@@ -98,6 +103,12 @@ impl ClientTransport for DeferredClientTransport {
     fn send(&mut self, bytes: Vec<u8>) {
         if let Some(inner) = self.inner.as_mut() {
             inner.send(bytes);
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some(inner) = self.inner.as_mut() {
+            inner.close();
         }
     }
 

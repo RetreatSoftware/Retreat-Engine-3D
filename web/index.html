@@ -76,6 +76,8 @@
           events.push(withKind(2, encoder.encode(reason)));
           window.__retreatNotice(`No connection to the game server (${reason}). Reload the page to try again.`);
         };
+        let current = null;
+        let quitting = false;
         window.__retreatNet = {
           connect(url, certificateHashHex) {
             if (typeof WebTransport === "undefined") {
@@ -86,9 +88,10 @@
               ? { serverCertificateHashes: [{ algorithm: "sha-256", value: hexToBytes(certificateHashHex) }] }
               : {};
             const session = new WebTransport(url, options);
+            current = session;
             session.closed.then(
-              () => lost("the session closed"),
-              (error) => lost(String(error)),
+              () => quitting || lost("the session closed"),
+              (error) => quitting || lost(String(error)),
             );
             session.ready.then(async () => {
               session.datagrams.outgoingHighWaterMark = DATAGRAM_QUEUE;
@@ -111,6 +114,12 @@
             sending.written += 1;
             sending.mostWaiting = Math.max(sending.mostWaiting, sending.written - sending.done);
             writer.write(bytes.slice()).then(() => { sending.done += 1; }, () => {});
+          },
+          // `quit` closes the session, so the server hears the leave at once (not after its idle timeout).
+          close() {
+            if (!current) return;
+            quitting = true;
+            current.close({ closeCode: 0, reason: "the client quit" });
           },
           sendStats() {
             return { ...sending };

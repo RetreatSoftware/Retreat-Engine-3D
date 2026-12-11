@@ -32,9 +32,12 @@ fn wait_command(_world: &mut World, args: &CommandArgs) -> CommandResult {
 }
 
 /// `quit`: ends the script. On native it also exits the app successfully at the end of this
-/// frame; in the browser the page stays up so `__retreat.status()` can report the result.
+/// frame; in the browser the page stays up so `__retreat.status()` can report the result. A network
+/// client closes its connection first (the server sees the leave at once).
 fn quit_command(world: &mut World, args: &CommandArgs) -> CommandResult {
     args.expect_count(0)?;
+    // A network client says goodbye first, so its server does not wait out the idle timeout.
+    crate::net::client::close_client_connection(world);
     if SCRIPT_END_EXITS_APP {
         world.write_message(AppExit::Success);
     }
