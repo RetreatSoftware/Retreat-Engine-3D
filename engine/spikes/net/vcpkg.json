@@ -1,0 +1,9 @@
+{
+  "name": "retreat-spike-net",
+  "version-string": "0.0.0",
+  "builtin-baseline": "ec62869cdd9f80413abb5e4c1d8b68688df932f4",
+  "dependencies": [
+    { "name": "libdatachannel", "platform": "!emscripten" },
+    { "name": "cpp-httplib", "default-features": false, "features": ["openssl"], "platform": "!emscripten" }
+  ]
+}

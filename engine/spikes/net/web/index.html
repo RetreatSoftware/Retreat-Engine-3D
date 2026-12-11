@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Retreat transport spike</title>
+<pre id="log"></pre>
+<script>
+  globalThis.__lines = [];
+  var Module = {
+    print: (text) => { globalThis.__lines.push(text); document.getElementById("log").textContent += text + "\n"; console.log(text); },
+    printErr: (text) => console.error(text),
+  };
+</script>
+<script src="spike_web.js"></script>

@@ -252,6 +252,42 @@ How measured: Bevy `target/release/retreat_sandbox --headless --commands <script
 - CI builds Dawn on a cold vcpkg cache (long; not yet seen run). vcpkg's own builds do not go through sccache; its binary cache is what avoids rebuilds.
 - vcpkg holds one lock per PC, and every reconfigure runs `vcpkg install`: parallel sessions wait for each other.
 
+## C++ network transport
+
+Decided by task N, 2026-12-11: **WebRTC data channels**: libdatachannel natively (vcpkg port), the browser's own `RTCPeerConnection` through `EM_JS` on the web. The plan's recommendation holds, with the weakness under loss below. Spike: `engine/spikes/net/` (standalone project; `node engine/spikes/net/spike.mjs`, then `node engine/spikes/net/run.mjs`; set `SPIKE_ADDRESS` if the LAN address is not found).
+
+**QUICHE rejected** (read, not built): Bazel only, no Windows support, no vcpkg port, needs abseil, BoringSSL, protobuf and more. The other C/C++ WebTransport servers are immature or missing from vcpkg. If WebTransport is ever needed, the route is msquic (in vcpkg, has BBR) plus our own HTTP/3 session layer, so the transport stays behind `ServerTransport` / `ClientTransport` interfaces as in Rust.
+
+**Measured** (12-thread PC, over its LAN address, Chrome on the GPU; no second device, no Firefox, Safari or Linux; loss added by the spike's UDP proxy, no bandwidth limit; echo, so times are round trips; one or two runs of 20-30 s each, so treat single numbers as rough):
+- **Clean link:** p50 0.3-0.6 ms, p99 at most 2.3 ms, nothing lost, native and browser, 1100 and 2000 B at 64/s each way on both channels. Offer to open channel 25-200 ms (the browser client's own `setup_ms` of about 3 s is the headless page's first main-loop tick, not the transport).
+- **32 clients, one process, one UDP port** (`enableIceUdpMux`): 40960 of 40960 on both channels, p99 0.8 ms, server 30 MB, 0.25-0.45 CPU-seconds in 15-20 s. Not measured with loss.
+- **Random loss at the engine's rate** (state 1100 B at 64/s, control 200 B at 4/s, 50 ms round trip), state p95 ms: today's WebTransport (wtransport/quinn, Cubic; a scratch Rust helper, not committed) 1% 64, 3% 81, 5% 174, 10% 330. libdatachannel with `maxRetransmits=0`: 66, 92, 97, **1159**. With `maxPacketLifeTime=100`, native, several runs: 3% 90-145, 10% 160-290. **Chrome at 10% was much worse** (one run, with control at 64/s instead of 4: state p95 800 ms, 30% lost, control p99 2.5 s). quinn with BBR is better still (10% 167).
+- **Twice the engine's rate** (both channels 1100 B at 64/s), 3% loss, state p95: `maxRetransmits=0` 684 ms, lifetime 100 ms 332 ms, quinn Cubic 293 ms, quinn BBR 82 ms. usrsctp's congestion control cannot be replaced with anything better (HTCP was far worse), At 10% loss twice the rate collapses even with the lifetime (state p50 4 s, p95 6.7 s, 35% not back). So **bandwidth is the thing to protect**.
+- **Burst loss** (runs of 4, 2% and 5%): both transports are bad and noisy (state p95 0.4-4 s for either, in runs with the scratch quinn helper); no clear winner. State went silent for about 1.5 s repeatedly, even at 2% (looks like SCTP retransmit timeouts).
+- **Handshake under loss:** usually under 0.5 s with a 50 ms round trip, 1-2 s sometimes; 8 s seen once at 5% burst loss (matters for join timeouts).
+- **Control under heavy loss** is late, not lost: p99 1-2.5 s at burst or 10% loss, up to 7 s at twice the rate (messages "lost" in a run's output were still queued when it ended). One-shot events can be that late.
+- **Outage:** with default settings 3 s survives and 8 s kills the connection. With `maxRetransmitAttempts=30`, `maxRetransmitTimeout=2000 ms`: 8 s and 20 s survive. Messages queued in an outage arrive late (state up to 20 s old after a 20 s outage): **the 100 ms lifetime does not bound staleness**, nor does skipping on `bufferedAmount`, which does not see usrsctp's own send buffer.
+- **Close:** a clean `close()` is seen by the server within 1 ms. A killed client is noticed after about 19-28 s. A new client connects at once either way.
+- **Build:** clean vcpkg install 150 s (OpenSSL 108 s, libdatachannel 18 s; also usrsctp, libjuice, plog, nlohmann-json). Spike server and client about 7.1 MB each (release, static, with OpenSSL). The web build has **no dependency**: 28 KB wasm for the test.
+
+**Connection setup.** One HTTP request: the client sends its offer (`POST /rtc`, no candidates; it does not wait for gathering) and gets the answer with the server's host candidates and DTLS fingerprint. No trickle, STUN or TURN. The server learns the client's address from the client's first check. The client creates both channels: `state` (`ordered: false`, `maxPacketLifeTime: 100`) and `control` (reliable, ordered).
+
+**Pages and certificates.**
+- WebRTC needs no certificate and no hash. A plain-HTTP LAN page connects, but it is not a secure context: **no WebGPU and no Cache Storage** (measured). So the LAN server keeps serving the page over HTTPS with a self-signed certificate (one warning, as today), and signaling is a same-origin `POST /rtc`.
+- A page on the website cannot post to a game server with a self-signed certificate. **Recommended: the website relays signaling** (a same-origin route that forwards the offer to the game server); the alternative is a trusted certificate on every game server. The offer file `retreat-server.json` then holds `{"signaling": "<path or https URL>"}` instead of port and certificate hash. This is a Retreat-Website change (task A2) to confirm before task N6.
+- A public website reaching a **LAN** address is subject to Chrome's Local Network Access prompt (WebSocket and WebTransport now, WebRTC announced). Not tested here.
+- Whoever carries the signaling can replace the DTLS fingerprint, so signaling must be HTTPS wherever the network is not trusted.
+
+**Tasks N1 and N6 must:**
+- `state`: lifetime 100 ms; skip a broadcast when `bufferedAmount` still holds the previous one; judge age by tick on receipt; try a small `sendBufferSize`; keep each message at most 1100 B (a fragmented message is lost if any fragment is); keep discarding old ticks (messages can arrive late and out of order).
+- Keep the send budget, and shrink it when measured state age or round trips rise (not from `bufferedAmount` alone).
+- Set `maxRetransmitAttempts=30`, `maxRetransmitTimeout=2000`. Add an app heartbeat with its own timeout of a few seconds (longer than the 1.5 s burst stalls); close the connection on `quit`.
+- One UDP port for all clients; `bindAddress` for loopback-only runs (works with `127.0.0.1`; without it the candidates are the network cards' addresses). Internet servers behind NAT need the announced address and port rewritten in the answer. A network that blocks UDP cannot play (no TURN).
+- Signaling endpoint: size and time limits, a limit on pending handshakes (DTLS costs CPU) in addition to `ServerLimits`, CORS only for the configured site.
+- Add a loss, burst and outage check against a bound as a local gate, besides the in-process loopback transport.
+- Credit libdatachannel and libjuice (MPL-2.0 in the installed versions), usrsctp (BSD), OpenSSL (Apache-2.0).
+- **Toolchain fix needed first:** a cl.exe-built dependency plus clang-cl code crashed before `main` (access violation): both pool the same string literal and lld-link keeps cl's less aligned copy, which clang reads with `movaps`. `/GF-` on our targets fixes it (verified in the spike). Put it in `retreat_apply_options` with a test.
+
 ## Open decisions (do not assume an answer)
 
 - Netcode details (decisions: WebTransport if testable without a certificate, binary messages, transforms and physics bodies replicated first, see FRAMEWORK.md §12; rollback in `physics_snapshot.rs`: `capture_physics` / `restore_physics` rewind Rapier, rigid-body transforms and `SimulationRng`; bodies spawned in the window are removed, bodies despawned directly in the window refuse the restore with `RollbackError::BodiesDespawned`; bodies are removed with `RemovePhysicsBody`, which retires them and defers the despawn past the window, see the Networking bullet): the model is decided (server-authoritative with client prediction, FRAMEWORK.md §12); transport, serialization, replication contract and test harness are open. Do not implement networking before they are decided.
