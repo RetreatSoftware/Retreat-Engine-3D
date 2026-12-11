@@ -29,6 +29,7 @@
     "sdl3",
     "cgltf",
     "stb",
-    "glm"
+    "glm",
+    "rmlui"
   ]
 }

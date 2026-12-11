@@ -1,0 +1,27 @@
+# The command path: no pixels, except the pictures.
+snapshot hud
+ui.press actions inventory
+assert.dispatched "game.use inventory"
+ui.focus_field login name
+ui.type_text Ada
+assert.ui_focused login name
+assert.ui_field login name Ada
+snapshot typed
+ui.submit_field login name
+assert.dispatched "game.say \"Ada\""
+ui.focus_field login name
+input.type_keys Bob
+input.press_key Return
+assert.dispatched "game.say \"AdaBob\""
+ui.hover_item bag sword
+snapshot tooltip
+ui.drag_start bag sword
+ui.drag_rotate
+ui.drag_over chest 0 4
+snapshot drag
+ui.drag_drop
+assert.grid_item chest sword 0 4 1
+snapshot dropped
+ui.show_grids off
+ui.press tools menu
+snapshot menu

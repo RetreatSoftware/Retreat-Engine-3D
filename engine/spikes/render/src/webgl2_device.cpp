@@ -43,6 +43,8 @@ struct Pipeline {
     std::vector<VertexBufferLayout> vertex_buffers;
     std::vector<CombinedSampler> samplers;
     bool depth = true;
+    bool blend = false;
+    bool cull = true;
 };
 
 GLint components(VertexFormat format) {
@@ -52,6 +54,7 @@ GLint components(VertexFormat format) {
         case VertexFormat::Float32x3:
             return 3;
         case VertexFormat::Float32x4:
+        case VertexFormat::Unorm8x4:
             return 4;
     }
     return 4;
@@ -105,6 +108,22 @@ public:
         glBufferSubData(buffer.target, 0, static_cast<GLsizeiptr>(data.size()), data.data());
     }
 
+    void destroy_buffer(BufferId id) override {
+        glDeleteBuffers(1, &buffers_[id.id - 1].name);
+        buffers_[id.id - 1] = {};
+    }
+
+    void destroy_texture(TextureId id) override {
+        Texture& texture = textures_[id.id - 1];
+        glDeleteTextures(1, &texture.name);
+        glDeleteRenderbuffers(1, &texture.renderbuffer);
+        texture = {};
+    }
+
+    void destroy_bind_group(BindGroupId group) override {
+        bind_groups_[group.id - 1].clear();
+    }
+
     TextureId create_texture(const TextureDesc& desc, std::span<const std::uint8_t> rgba) override {
         Texture texture;
         texture.desc = desc;
@@ -144,6 +163,8 @@ public:
         Pipeline pipeline;
         pipeline.vertex_buffers = desc.vertex_buffers;
         pipeline.depth = desc.depth;
+        pipeline.blend = desc.blend_premultiplied;
+        pipeline.cull = desc.cull_back_faces;
         const GlslEs300 vertex = to_glsl_es300(desc.shader.glsl_vertex);
         const GlslEs300 fragment = to_glsl_es300(desc.shader.glsl_fragment);
         const GLuint vertex_shader = compile(GL_VERTEX_SHADER, vertex.source);
@@ -186,7 +207,7 @@ public:
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color.name, 0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
-                                  textures_[pass.depth.id - 1].renderbuffer);
+                                  pass.depth.id != 0 ? textures_[pass.depth.id - 1].renderbuffer : 0);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             fail("the framebuffer is incomplete");
         }
@@ -194,14 +215,25 @@ public:
         glClearColor(pass.clear_color[0], pass.clear_color[1], pass.clear_color[2], pass.clear_color[3]);
         glClearDepthf(1.0F);
         glDepthMask(GL_TRUE);
+        glDisable(GL_SCISSOR_TEST);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
         glFrontFace(GL_CW);  // counterclockwise in WebGPU terms; Tint's y flip reverses it
         glDepthFunc(GL_LESS);
         for (const Draw& draw : draws) {
+            // The target's first row in memory is the top one (see the file comment), so a top-left
+            // scissor rectangle needs no flip.
+            if (draw.scissor.width != 0 && draw.scissor.height != 0) {
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(static_cast<GLint>(draw.scissor.x), static_cast<GLint>(draw.scissor.y),
+                          static_cast<GLsizei>(draw.scissor.width), static_cast<GLsizei>(draw.scissor.height));
+            } else {
+                glDisable(GL_SCISSOR_TEST);
+            }
             draw_one(draw);
         }
+        glDisable(GL_SCISSOR_TEST);  // present() blits, which the scissor test would clip
+        glDisable(GL_BLEND);         // a UI pass must not leave it on for other GL code
         const GLenum status = glGetError();
         if (status != GL_NO_ERROR) {
             fail("GL error " + std::to_string(status));
@@ -288,6 +320,17 @@ private:
         } else {
             glDisable(GL_DEPTH_TEST);
         }
+        if (pipeline.cull) {
+            glEnable(GL_CULL_FACE);
+        } else {
+            glDisable(GL_CULL_FACE);
+        }
+        if (pipeline.blend) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        } else {
+            glDisable(GL_BLEND);
+        }
         const std::vector<BindGroupEntry>& group = bind_groups_[draw.bind_group.id - 1];
         const auto entry_of = [&group](std::uint32_t binding) {
             return std::find_if(group.begin(), group.end(),
@@ -311,14 +354,24 @@ private:
             glBindBuffer(GL_ARRAY_BUFFER, buffers_[draw.vertex_buffers[slot].id - 1].name);
             for (const VertexAttribute& attribute : layout.attributes) {
                 glEnableVertexAttribArray(attribute.location);
-                glVertexAttribPointer(attribute.location, components(attribute.format), GL_FLOAT, GL_FALSE,
+                const bool bytes = attribute.format == VertexFormat::Unorm8x4;
+                glVertexAttribPointer(attribute.location, components(attribute.format),
+                                      bytes ? GL_UNSIGNED_BYTE : GL_FLOAT, bytes ? GL_TRUE : GL_FALSE,
                                       static_cast<GLsizei>(layout.stride),
                                       reinterpret_cast<const void*>(std::uintptr_t{attribute.offset}));  // NOLINT
                 glVertexAttribDivisor(attribute.location, layout.per_instance ? 1 : 0);
             }
         }
-        glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(draw.vertex_count),
-                              static_cast<GLsizei>(draw.instance_count));
+        if (draw.index_buffer.id != 0) {
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers_[draw.index_buffer.id - 1].name);
+            glDrawElementsInstanced(
+                GL_TRIANGLES, static_cast<GLsizei>(draw.index_count), GL_UNSIGNED_INT,
+                reinterpret_cast<const void*>(std::uintptr_t{draw.first_index} * sizeof(std::uint32_t)),  // NOLINT
+                static_cast<GLsizei>(draw.instance_count));
+        } else {
+            glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(draw.vertex_count),
+                                  static_cast<GLsizei>(draw.instance_count));
+        }
     }
 
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context_;

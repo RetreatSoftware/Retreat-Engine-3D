@@ -17,4 +17,5 @@ add_subdirectory(spikes/physics)
 # Spikes are for this repository only, never for a game that fetches the engine.
 if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(spikes/render)
+    add_subdirectory(spikes/ui)
 endif()

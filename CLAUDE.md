@@ -288,6 +288,42 @@ Decided by task N, 2026-12-11: **WebRTC data channels**: libdatachannel natively
 - Credit libdatachannel and libjuice (MPL-2.0 in the installed versions), usrsctp (BSD), OpenSSL (Apache-2.0).
 - **Toolchain fix needed first:** a cl.exe-built dependency plus clang-cl code crashed before `main` (access violation): both pool the same string literal and lld-link keeps cl's less aligned copy, which clang reads with `movaps`. `/GF-` on our targets fixes it (verified in the spike). Put it in `retreat_apply_options` with a test.
 
+## C++ UI
+
+Decided by task U, 2026-12-11: **RmlUi 6.2** (vcpkg port at the pinned baseline, FreeType fonts), drawn through a render interface on the renderer's `GpuDevice`, **SDL3 for input on both targets**. Spike: `engine/spikes/ui/` (throwaway; lift the parts). Panels with corner stacking and `{key:...}` labels, a themed frame, a text field, item grids with drag, `R` rotate, drop and tooltip, a HUD and a command path work on native Dawn, browser WebGPU and WebGL2, with real mouse and keyboard on all three.
+
+**Run:** `node scripts/cpp/cpp.mjs build native-release`, then `engine/build/native-release/spikes/ui/retreat_spike_ui [--headless --commands engine/spikes/ui/scripts/ui.cmds --out <dir>] [--real-input] [--frames n]`. Browser: `build web-release`, then `node engine/spikes/ui/web/shot.mjs engine/build/web-release/spikes/ui <dir> [--gpu webgl2] [--renderer swiftshader]`.
+
+**Decisions (U1/U2 keep unless measured otherwise)**
+- **RmlUi only draws and handles input inside elements.** Our pure functions (`layout.cpp`, `grid.cpp`, `ui_model.cpp`, ports of `ui_panel.rs` / `ui_grid.rs`, tested) give every element's rectangle; elements are absolutely positioned and updated in place by a stable id (never regenerate the document: hover, a pending click and a caret would be lost). Never set a field's value when it is equal.
+- Theme is RCSS (`assets/theme.rcss`): `ninepatch` decorators over the existing frame art, `linear-gradient` bars, TTF fonts. A class that has a position needs `position: absolute` (RmlUi has no default styles; without it left/top are ignored).
+- **Render interface:** vertices transformed on the CPU into one buffer per frame, merged while texture and scissor are equal (a full demo screen: 45 draws, 2600 vertices); premultiplied alpha, blend one / one-minus-source-alpha; textures destroyed after the frame is submitted; gradients baked into a strip texture (the only shader RmlUi needs here); `ui.wgsl` through Tint like every shader. `GpuDevice` gained blending, cull off, indexed draws with a first index, per-draw scissor, `Unorm8x4`, depthless passes and `destroy_*`.
+- **SDL3 on the web, not the canvas's own events:** one translation to RmlUi for both targets, and the same code a gamepad will use. Rules: create the SDL window first (hint `SDL_HINT_EMSCRIPTEN_CANVAS_SELECTOR`), then the GPU device on the same canvas; `SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT` = the canvas, with `tabindex="0"`, so the page's other keys are left alone.
+- **Enter in a field** needs a capture-phase `keydown` listener: the text widget stops the event.
+- **Commands:** `ui.press`, `ui.focus_field`, `ui.type_text`, `ui.submit_field`, `ui.drag_*`, `ui.hover_item` act on the model by id, no pixels; `input.pointer_*`, `input.type_keys`, `input.press_key` go through the same translation as real events.
+
+**Numbers** (12-thread PC, RX 7600, 1280x720, release; demo screen with both grids, panels and HUD; still / dragging an item)
+| | native Dawn | browser WebGPU | browser WebGL2 |
+|---|---|---|---|
+| Frame | 0.7 / 1.3 ms (WARP 3.2 / 3.3) | 0.6 / 0.5 ms | 0.9 / 0.9 ms (SwiftShader 2.3) |
+
+Native start to first frame 0.4-1.0 s. Web size over a build with the same SDL window, device and no UI: **+0.89 MB Brotli** (+2.8 MB raw wasm), of which 0.16 MB is the two embedded fonts and the art; RmlUi, FreeType (with png, bzip2, brotli, zlib) and the spike's UI code are the rest.
+
+**What U1/U2 must add or watch**
+- **Colour:** UI blends in gamma space into `Rgba8Unorm`; Bevy blended in linear, so translucent HUD panels look different at the same alpha (`panel_min_alpha` was tuned for linear). The 3D target and the UI pass must agree on one conversion point.
+- Not implemented: clip mask (rounded clipping, transforms: needs a stencil), layers, filters and `box-shadow`, mipmaps, a dp ratio (`SetDensityIndependentPixelRatio` and pointer scaled by SDL's pixel density), window resize.
+- Layout does not measure text (the Rust grid layout widens a window for its title): give the pure functions a measure callback backed by FreeType.
+- Not ported: slot windows (equipment), `compute_grid_layout_between` (bottom HUD reserved), scrolling grids, shift-click quick move, key capture, `ui.hide_all`, F1 debug panels, HUD maps, badges and bar stacks.
+- **No IME composition and no on-screen keyboard on the web** with SDL3: the Rust build put a real page `<input>` over each field; U2 needs the same if phones or IME text matter.
+- Web fonts and images must be there before the first frame (embedded here; U1 decides between embedding and fetching first).
+- **A native real-input check needs its window in front** (`SDL_HINT_FORCE_RAISEWINDOW`): Windows gives a background window no typed text, and it refused once in three runs. SDL takes button positions from the real cursor, so the check moves the user's pointer and puts it back. The deterministic gate is the command path; real input is checked in the browser through DevTools `Input` (`keyDown` with `text`), which needs no foreground window.
+- **`/GF-` belongs on every clang-cl object of an executable that links a `cl.exe`-built dependency** (lld-link pools strings across all of them); put it in `retreat_apply_options` before U1 adds engine libraries (see "C++ network transport").
+- **One owner of the RmlUi runtime:** its system and render interfaces are process globals, so the spike allows one `App` per process. `GpuDevice` needs `destroy_pipeline` / `destroy_sampler`.
+- **UI over the 3D scene:** the spike clears its target. U1 needs a load op in `PassDesc` and the UI as its own pass without depth (WebGPU rejects a depthless pipeline in a pass with depth; WebGL2 would silently accept it). Also make `Draw::scissor` optional (today an empty rectangle means the whole target).
+- **Assets:** loading is synchronous from the (embedded) file system. U1 preloads or swaps in fonts and art, goes through the engine's asset path rule (the spike's `art/` match is loose and does not reject `..`), makes snapshots wait, and credits RmlUi (MIT) and FreeType.
+- **Clock, input, resize:** RmlUi's time is frame / 64 (use the engine clock); the consumed results of `ProcessMouse*` / `ProcessKey*` and the focused element must block game actions ("UI comes first"); text input should start only while a field has the focus; resize is not handled.
+- The spike's command parsing (`std::stoi` throws, quoting in `split_words`, duplicate ids ignored) is a stub: task E2 owns the command layer.
+
 ## Open decisions (do not assume an answer)
 
 - Netcode details (decisions: WebTransport if testable without a certificate, binary messages, transforms and physics bodies replicated first, see FRAMEWORK.md §12; rollback in `physics_snapshot.rs`: `capture_physics` / `restore_physics` rewind Rapier, rigid-body transforms and `SimulationRng`; bodies spawned in the window are removed, bodies despawned directly in the window refuse the restore with `RollbackError::BodiesDespawned`; bodies are removed with `RemovePhysicsBody`, which retires them and defers the despawn past the window, see the Networking bullet): the model is decided (server-authoritative with client prediction, FRAMEWORK.md §12); transport, serialization, replication contract and test harness are open. Do not implement networking before they are decided.

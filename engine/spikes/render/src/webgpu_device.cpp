@@ -49,6 +49,8 @@ WGPUVertexFormat format_of(VertexFormat format) {
             return WGPUVertexFormat_Float32x3;
         case VertexFormat::Float32x4:
             return WGPUVertexFormat_Float32x4;
+        case VertexFormat::Unorm8x4:
+            return WGPUVertexFormat_Unorm8x4;
     }
     return WGPUVertexFormat_Float32x3;
 }
@@ -88,7 +90,9 @@ public:
 
     ~WebGpuDevice() override {
         for (auto* group : bind_groups_) {
-            wgpuBindGroupRelease(group);
+            if (group != nullptr) {
+                wgpuBindGroupRelease(group);
+            }
         }
         for (auto* pipeline : pipelines_) {
             wgpuRenderPipelineRelease(pipeline);
@@ -97,11 +101,12 @@ public:
             wgpuSamplerRelease(sampler);
         }
         for (auto& texture : textures_) {
-            wgpuTextureViewRelease(texture.view);
-            wgpuTextureRelease(texture.texture);
+            release(texture);
         }
         for (auto* buffer : buffers_) {
-            wgpuBufferRelease(buffer);
+            if (buffer != nullptr) {
+                wgpuBufferRelease(buffer);
+            }
         }
         if (surface_ != nullptr) {
             wgpuSurfaceRelease(surface_);
@@ -156,6 +161,19 @@ public:
         std::vector<std::byte> bytes(data.begin(), data.end());
         bytes.resize(padded(data.size()));
         wgpuQueueWriteBuffer(queue_, buffers_[buffer.id - 1], 0, bytes.data(), bytes.size());
+    }
+
+    // Releasing drops our reference; submitted work keeps what it uses (unlike wgpu*Destroy).
+    void destroy_buffer(BufferId buffer) override {
+        wgpuBufferRelease(std::exchange(buffers_[buffer.id - 1], nullptr));
+    }
+
+    void destroy_texture(TextureId texture) override {
+        release(textures_[texture.id - 1]);
+    }
+
+    void destroy_bind_group(BindGroupId group) override {
+        wgpuBindGroupRelease(std::exchange(bind_groups_[group.id - 1], nullptr));
     }
 
     TextureId create_texture(const TextureDesc& desc, std::span<const std::uint8_t> rgba) override {
@@ -221,6 +239,14 @@ public:
 
         WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
         color.format = format_of(desc.color_format);
+        WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
+        blend.color = {.operation = WGPUBlendOperation_Add,
+                       .srcFactor = WGPUBlendFactor_One,
+                       .dstFactor = WGPUBlendFactor_OneMinusSrcAlpha};
+        blend.alpha = blend.color;
+        if (desc.blend_premultiplied) {
+            color.blend = &blend;
+        }
         WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
         fragment.module = module;
         fragment.entryPoint = {.data = "fs_main", .length = WGPU_STRLEN};
@@ -238,7 +264,7 @@ public:
         pipeline.vertex.buffers = layouts.data();
         pipeline.primitive.topology = WGPUPrimitiveTopology_TriangleList;
         pipeline.primitive.frontFace = WGPUFrontFace_CCW;
-        pipeline.primitive.cullMode = WGPUCullMode_Back;
+        pipeline.primitive.cullMode = desc.cull_back_faces ? WGPUCullMode_Back : WGPUCullMode_None;
         pipeline.depthStencil = desc.depth ? &depth : nullptr;
         pipeline.fragment = &fragment;
         pipelines_.push_back(wgpuDeviceCreateRenderPipeline(device_, &pipeline));
@@ -282,23 +308,37 @@ public:
         color.clearValue = {
             .r = pass.clear_color[0], .g = pass.clear_color[1], .b = pass.clear_color[2], .a = pass.clear_color[3]};
         WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-        depth.view = textures_[pass.depth.id - 1].view;
-        depth.depthLoadOp = WGPULoadOp_Clear;
-        depth.depthStoreOp = WGPUStoreOp_Store;
-        depth.depthClearValue = 1.0F;
+        if (pass.depth.id != 0) {
+            depth.view = textures_[pass.depth.id - 1].view;
+            depth.depthLoadOp = WGPULoadOp_Clear;
+            depth.depthStoreOp = WGPUStoreOp_Store;
+            depth.depthClearValue = 1.0F;
+        }
         WGPURenderPassDescriptor pass_desc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
         pass_desc.colorAttachmentCount = 1;
         pass_desc.colorAttachments = &color;
-        pass_desc.depthStencilAttachment = &depth;
+        pass_desc.depthStencilAttachment = pass.depth.id != 0 ? &depth : nullptr;
         WGPURenderPassEncoder encoded = wgpuCommandEncoderBeginRenderPass(encoder, &pass_desc);
+        const TextureDesc& target = textures_[pass.color.id - 1].desc;
         for (const Draw& draw : draws) {
+            const bool whole = draw.scissor.width == 0 || draw.scissor.height == 0;
+            wgpuRenderPassEncoderSetScissorRect(encoded, whole ? 0 : draw.scissor.x, whole ? 0 : draw.scissor.y,
+                                                whole ? target.width : draw.scissor.width,
+                                                whole ? target.height : draw.scissor.height);
             wgpuRenderPassEncoderSetPipeline(encoded, pipelines_[draw.pipeline.id - 1]);
             wgpuRenderPassEncoderSetBindGroup(encoded, 0, bind_groups_[draw.bind_group.id - 1], 0, nullptr);
             for (std::uint32_t slot = 0; slot < draw.vertex_buffers.size(); ++slot) {
                 wgpuRenderPassEncoderSetVertexBuffer(encoded, slot, buffers_[draw.vertex_buffers[slot].id - 1], 0,
                                                      WGPU_WHOLE_SIZE);
             }
-            wgpuRenderPassEncoderDraw(encoded, draw.vertex_count, draw.instance_count, 0, 0);
+            if (draw.index_buffer.id != 0) {
+                wgpuRenderPassEncoderSetIndexBuffer(encoded, buffers_[draw.index_buffer.id - 1], WGPUIndexFormat_Uint32,
+                                                    0, WGPU_WHOLE_SIZE);
+                wgpuRenderPassEncoderDrawIndexed(encoded, draw.index_count, draw.instance_count, draw.first_index, 0,
+                                                 0);
+            } else {
+                wgpuRenderPassEncoderDraw(encoded, draw.vertex_count, draw.instance_count, 0, 0);
+            }
         }
         wgpuRenderPassEncoderEnd(encoded);
         wgpuRenderPassEncoderRelease(encoded);
@@ -404,6 +444,13 @@ public:
     }
 
 private:
+    static void release(Texture& texture) {
+        if (texture.texture != nullptr) {
+            wgpuTextureViewRelease(std::exchange(texture.view, nullptr));
+            wgpuTextureRelease(std::exchange(texture.texture, nullptr));
+        }
+    }
+
     void submit(WGPUCommandEncoder encoder) {
         WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
         wgpuQueueSubmit(queue_, 1, &commands);

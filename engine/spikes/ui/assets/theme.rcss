@@ -1,0 +1,120 @@
+/* The spike's medieval theme: the frame art of the sandbox's demo theme (sandbox/assets/ui, CC0) as
+   9-slice images, Cinzel titles and Alegreya Sans text. RmlUi's defaults are inline, so blocks are
+   declared. `art/<name>.png` is read from sandbox/assets/ui/ (file_interface.cpp). */
+body, div, h1 { display: block; margin: 0; padding: 0; }
+body { width: 100%; height: 100%; font-family: Alegreya Sans; font-size: 16px; color: #e6dcc8; }
+
+@spritesheet frames {
+    src: art/window.png;
+    window-outer: 0px 0px 48px 48px;
+    window-inner: 12px 12px 24px 24px;
+}
+@spritesheet header-art {
+    src: art/header.png;
+    header-outer: 0px 0px 40px 28px;
+    header-inner: 12px 12px 16px 4px;
+}
+@spritesheet button-art {
+    src: art/button.png;
+    button-outer: 0px 0px 40px 24px;
+    button-inner: 8px 8px 24px 8px;
+}
+@spritesheet button-hover-art {
+    src: art/button_hovered.png;
+    hover-outer: 0px 0px 40px 24px;
+    hover-inner: 8px 8px 24px 8px;
+}
+@spritesheet button-press-art {
+    src: art/button_pressed.png;
+    press-outer: 0px 0px 40px 24px;
+    press-inner: 8px 8px 24px 8px;
+}
+@spritesheet cell-art {
+    src: art/cell.png;
+    cell-outer: 0px 0px 16px 16px;
+    cell-inner: 5px 5px 6px 6px;
+}
+@spritesheet tooltip-art {
+    src: art/tooltip.png;
+    tooltip-outer: 0px 0px 32px 32px;
+    tooltip-inner: 10px 10px 12px 12px;
+}
+@spritesheet hud-art {
+    src: art/hud_panel.png;
+    hud-outer: 0px 0px 24px 24px;
+    hud-inner: 8px 8px 8px 8px;
+}
+
+
+
+.frame { position: absolute; box-sizing: border-box; decorator: ninepatch(window-outer, window-inner); }
+.title {
+    position: absolute;
+    box-sizing: border-box;
+    font-family: Cinzel;
+    font-weight: bold;
+    font-size: 18px;
+    color: #e8c877;
+    text-align: center;
+    line-height: 28px;
+    white-space: nowrap;
+    font-effect: shadow(0px 1px #000000d9);
+    decorator: ninepatch(header-outer, header-inner);
+}
+
+button {
+    position: absolute;
+    box-sizing: border-box;
+    display: block;
+    text-align: center;
+    font-family: Cinzel;
+    font-weight: bold;
+    font-size: 15px;
+    color: #f0e2c0;
+    font-effect: shadow(0px 1px #000000d9);
+    decorator: ninepatch(button-outer, button-inner);
+    cursor: pointer;
+}
+button:hover { decorator: ninepatch(hover-outer, hover-inner); color: #ffe9b0; }
+button:active { decorator: ninepatch(press-outer, press-inner); }
+
+input.text {
+    position: absolute;
+    box-sizing: border-box;
+    display: block;
+    padding-left: 8px;
+    padding-right: 8px;
+    font-size: 17px;
+    color: #e6dcc8;
+    background-color: #15100c;
+    border: 1px #5a4426;
+    cursor: text;
+}
+input.text:focus { background-color: #221911; border-color: #c9a35a; }
+input.text selection { background-color: #8a6a3b; }
+.placeholder { position: absolute; color: #9c8f7a; pointer-events: none; }
+
+.cell { position: absolute; decorator: ninepatch(cell-outer, cell-inner); }
+.item {
+    position: absolute;
+    box-sizing: border-box;
+    border-width: 2px;
+    text-align: center;
+    font-size: 13px;
+    font-effect: shadow(0px 1px #000000d9);
+    overflow: hidden;
+}
+.item.ghost { opacity: 0.85; }
+.preview { position: absolute; background-color: #3fbf5f60; }
+.preview.blocked { background-color: #d0453560; }
+.tooltip { position: absolute; box-sizing: border-box; background-color: #17120df5; decorator: ninepatch(tooltip-outer, tooltip-inner); }
+.tooltip-line { position: absolute; font-size: 15px; white-space: nowrap; }
+
+.hud { position: absolute; box-sizing: border-box; decorator: ninepatch(hud-outer, hud-inner); }
+.hud-text { position: absolute; font-size: 17px; white-space: nowrap; font-effect: shadow(0px 1px #000000d9); }
+.bar { position: absolute; box-sizing: border-box; border: 1px #8a6a3b; background-color: #15100cd9; }
+.fill { position: absolute; }
+.fill.health { decorator: linear-gradient(180deg, #c8483c, #7a1e16); }
+.fill.stamina { decorator: linear-gradient(180deg, #d6b24a, #7a5a16); }
+.fill.mana { decorator: linear-gradient(180deg, #4a80d6, #1a3a7a); }
+.bar-text { position: absolute; width: 100%; text-align: center; font-size: 13px; font-effect: shadow(0px 1px #000000d9); }
