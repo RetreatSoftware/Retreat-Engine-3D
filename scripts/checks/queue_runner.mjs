@@ -80,7 +80,7 @@ export function runCheck(workPath, checkCommand, logPath, timeoutMs = CHECK_TIME
     child.on("error", (error) => end(() => reject(new Error(`could not start the check ${checkCommand}: ${error.message}`))));
     child.on("exit", (code) =>
       end(() => {
-        if (timedOut) reject(new Error(`the check ran longer than ${timeoutMs / 60_000} min and was ended (log ${logPath})`));
+        if (timedOut) reject(Object.assign(new Error(`the check ran longer than ${timeoutMs / 60_000} min and was ended (log ${logPath})`), { timedOut: true }));
         else resolve({ passed: code === 0, log: logPath });
       }),
     );
@@ -182,7 +182,8 @@ export async function processQueueSafely({ infra = new Map(), ...options } = {})
     const pending = listPending(folder);
     const batch = pending.filter((entry) => entry.originUrl === pending[0]?.originUrl);
     log(`queue: runner error (the queue's own, not a commit's): ${error.message}`);
-    const count = (infra.get(batch[0]?.id) ?? 0) + 1;
+    // A check that ran out of its hours is not tried again: three tries would stall every repository for most of a day.
+    const count = error.timedOut ? INFRA_FAILURES_BEFORE_FAIL : (infra.get(batch[0]?.id) ?? 0) + 1;
     if (batch[0]) infra.set(batch[0].id, count);
     for (const entry of batch) {
       if (count >= INFRA_FAILURES_BEFORE_FAIL) finish(entry, "fail", `queue infrastructure error, not a problem of your commit (${count} times in a row): ${error.message}`, folder);

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { removeBrowserProfile } from "../web/browser_profiles.mjs";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
@@ -210,7 +210,9 @@ test("the runner starts from a copy of the check scripts that loads by itself", 
   const folder = mkdtempSync(join(tmpdir(), "retreat-queue-code-"));
   try {
     const runner = copyRunnerCode(folder);
-    const loaded = spawnSync(process.execPath, ["-e", `import(${JSON.stringify(pathToFileURL(runner).href)}).then(() => import(${JSON.stringify(pathToFileURL(join(folder, "runner-code", "run_checks.mjs")).href)}))`], { cwd: folder, encoding: "utf8" });
+    const second = copyRunnerCode(folder); // another starter must leave the first copy alone
+    assert.ok(existsSync(runner) && existsSync(second));
+    const loaded = spawnSync(process.execPath, ["-e", `import(${JSON.stringify(pathToFileURL(runner).href)}).then(() => import(${JSON.stringify(pathToFileURL(join(dirname(runner), "run_checks.mjs")).href)}))`], { cwd: folder, encoding: "utf8" });
     assert.equal(loaded.status, 0, loaded.stderr);
   } finally {
     removeBrowserProfile(folder);

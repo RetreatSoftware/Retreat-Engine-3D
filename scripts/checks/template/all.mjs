@@ -7,7 +7,8 @@
 //   node scripts/verify/all.mjs --fast                  formats and the tests of what changed
 //
 // The repository needs: a gitignored `target/` (check logs land in `target/checks/`), and for the C++
-// gates its own `scripts/cpp/cpp.mjs` (copy the engine's `scripts/cpp/` and set its folders) building
+// gates its own `scripts/cpp/cpp.mjs` (copy the engine's `scripts/cpp/` and set its folders, plus
+// `scripts/checks/timing_selection.mjs`, which `cpp.mjs` imports) building
 // in `<source folder>/build/`. Until the repository has C++, delete `...cppGates()`; after the Rust to
 // C++ cutover, delete the Rust gates.
 

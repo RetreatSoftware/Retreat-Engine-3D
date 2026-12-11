@@ -102,6 +102,9 @@ jobs:
           restore-keys: |
             vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}-
             vcpkg-
+      - name: Count the cached packages
+        shell: bash
+        run: echo "PACKAGES_RESTORED=$(find /c/vcpkg-binary-cache -type f 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
       - name: Check out and bootstrap the pinned vcpkg
         shell: bash
         run: |
@@ -116,8 +119,16 @@ jobs:
       - run: node scripts/cpp/cpp.mjs tidy
       - run: node scripts/cpp/cpp.mjs test native-debug
       - run: node scripts/cpp/cpp.mjs test web-dev
-      - uses: actions/cache/save@v4
+      # Saved only when something was built, or every run would upload the whole cache again.
+      - name: Count the packages to save
+        id: packages
         if: always()
+        shell: bash
+        run: |
+          now=$(find /c/vcpkg-binary-cache -type f 2>/dev/null | wc -l)
+          [ "$now" -gt "${PACKAGES_RESTORED:-0}" ] && echo "built=true" >> "$GITHUB_OUTPUT" || true
+      - uses: actions/cache/save@v4
+        if: always() && steps.packages.outputs.built == 'true'
         with:
           path: C:/vcpkg-binary-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
