@@ -74,6 +74,18 @@ TEST(Names, renaming_and_despawning_free_the_old_name) {
     EXPECT_EQ(world.named_entity_count(), 0U);
 }
 
+TEST(Names, a_name_view_survives_other_entities_losing_theirs_and_set_name_accepts_its_own_view) {
+    World world;
+    const Entity first = world.spawn_named("a").value();
+    const Entity last = world.spawn_named("b").value();
+    const auto view = world.name_of(last);
+    ASSERT_TRUE(view.has_value());
+    ASSERT_TRUE(world.despawn(first));
+    EXPECT_EQ(*view, "b");
+    ASSERT_TRUE(world.set_name(last, *view));
+    EXPECT_EQ(world.find_by_name("b").value(), last);
+}
+
 TEST(Names, name_order_does_not_depend_on_spawn_order) {
     const auto visit = [](const std::vector<std::string>& spawn_order) {
         World world;

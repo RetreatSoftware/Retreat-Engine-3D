@@ -56,7 +56,7 @@ public:
     // ensure_name_is_free first. Empty names are refused.
     [[nodiscard]] std::expected<void, NameError> set_name(Entity entity, std::string_view name);
     void clear_name(Entity entity);
-    // Valid until the entity is renamed or despawned.
+    // Valid while this entity keeps this name (it points into the name index, whose nodes never move).
     [[nodiscard]] std::optional<std::string_view> name_of(Entity entity) const;
     // The one entity with this name: NotFound when none, Ambiguous when several.
     [[nodiscard]] std::expected<Entity, NameError> find_by_name(std::string_view name) const;
@@ -115,6 +115,8 @@ public:
     // sharing a name, which is only ever transient, in the order they got it). The one iteration simulation code
     // uses. Entities without a Name are skipped, so give simulation entities names. `fn` may spawn, despawn,
     // add and remove: the list is fixed first, and an entity that died or lost a component meanwhile is skipped.
+    // BUT a `Ts&` already passed to `fn` is invalid once `fn` removes any component of that type or despawns any
+    // entity that has it (EnTT moves the pool's last element into the hole): after such a change re-fetch with try_get.
     template <class... Ts, class Fn>
     void for_each_named_in_name_order(Fn&& fn) {
         (check_data_component<std::remove_cv_t<Ts>>(), ...);

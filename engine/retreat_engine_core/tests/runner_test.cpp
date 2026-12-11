@@ -166,6 +166,23 @@ TEST(Runner, pausing_virtual_time_costs_no_tick_while_frames_keep_running) {
     }
 }
 
+void pause_in_pre_update(World& world) {
+    world.resource<VirtualTime>().pause();
+}
+
+TEST(Runner, a_pause_made_during_the_frame_takes_effect_next_frame_in_both_modes) {
+    for (const TimeMode mode : {TimeMode::OneTickPerUpdate, TimeMode::RealTime}) {
+        Fixture fixture;
+        fixture.app.add_system(Schedule::PreUpdate, system_desc("t.pauser", &pause_in_pre_update));
+        fixture.runner.set_mode(mode);
+        ASSERT_TRUE(fixture.runner.start());
+        fixture.runner.update(step);
+        EXPECT_EQ(fixture.trace().fixed_ticks, 1);
+        fixture.runner.update(step);
+        EXPECT_EQ(fixture.trace().fixed_ticks, 1);
+    }
+}
+
 TEST(Runner, clock_speed_scales_real_time_ticks) {
     Fixture fixture;
     ASSERT_TRUE(fixture.runner.start());

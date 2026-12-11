@@ -112,12 +112,24 @@ void App::run_schedule(Schedule schedule) {
 }
 
 void App::run_fixed_tick(TickKind kind) {
+    if (!finished_) {
+        throw FatalError("App::finish() must succeed before running a fixed tick");
+    }
+    // Restores the previous kind even when a system throws.
+    struct KindGuard {
+        TickContext& context;
+        TickKind previous;
+        ~KindGuard() {
+            context.kind = previous;
+        }
+    };
+    auto& context = world_.resource<TickContext>();
+    const KindGuard guard{.context = context, .previous = context.kind};
     world_.resource<FixedTime>().begin_tick();
-    world_.resource<TickContext>().kind = kind;
+    context.kind = kind;
     run_schedule(Schedule::FixedFirst);
     run_schedule(Schedule::FixedUpdate);
     run_schedule(Schedule::FixedLast);
-    world_.resource<TickContext>().kind = TickKind::Live;
 }
 
 std::vector<std::string> App::system_order(Schedule schedule) const {

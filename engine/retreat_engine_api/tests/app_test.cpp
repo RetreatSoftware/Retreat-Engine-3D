@@ -106,6 +106,13 @@ TEST(App, a_reference_to_a_system_of_another_schedule_is_unknown) {
     EXPECT_FALSE(app.finish());
 }
 
+TEST(App, a_tick_before_finish_is_fatal_and_changes_nothing) {
+    App app;
+    EXPECT_THROW(app.run_fixed_tick(TickKind::Replay), FatalError);
+    EXPECT_EQ(app.world().resource<const FixedTime>().tick(), 0U);
+    EXPECT_TRUE(app.world().resource<const TickContext>().is_live());
+}
+
 TEST(App, a_fixed_tick_runs_first_update_last_with_the_tick_counted_and_kind_set) {
     App app;
     app.insert_resource(Log{});

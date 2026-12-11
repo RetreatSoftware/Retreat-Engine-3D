@@ -34,8 +34,10 @@ void AppRunner::update(DurationNs real_delta_ns) {
     const DurationNs real_delta = real_delta_ns < 0 ? 0 : real_delta_ns;
     world.resource<RealTime>().advance(real_delta);
 
+    // Decided once per frame, before PreUpdate: a system that pauses or resumes affects the next frame.
+    const bool ticking = !virtual_time.paused();
     DurationNs virtual_delta = 0;
-    if (!virtual_time.paused()) {
+    if (ticking) {
         virtual_delta =
             mode_ == TimeMode::OneTickPerUpdate ? fixed.timestep_ns() : virtual_time.scale_real_delta(real_delta);
     }
@@ -43,7 +45,7 @@ void AppRunner::update(DurationNs real_delta_ns) {
 
     app_.run_schedule(Schedule::PreUpdate);
     if (mode_ == TimeMode::OneTickPerUpdate) {
-        if (!virtual_time.paused()) {
+        if (ticking) {
             app_.run_fixed_tick(TickKind::Live);
         }
     } else {

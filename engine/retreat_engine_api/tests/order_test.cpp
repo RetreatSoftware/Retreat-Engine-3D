@@ -69,6 +69,14 @@ TEST(Order, sets_can_be_ordered_against_each_other_and_an_empty_set_is_fine) {
     EXPECT_EQ(ids(systems, *order), (std::vector<std::string>{"look", "move"}));
 }
 
+TEST(Order, an_order_that_passes_through_an_empty_set_holds) {
+    const std::vector<SystemDesc> systems = {make_system("control", {"input"}), make_system("script", {}, {"input"})};
+    const std::vector<SetDesc> sets = {set_desc("input")};
+    const auto order = compute_system_order(Schedule::Update, systems, sets);
+    ASSERT_TRUE(order);
+    EXPECT_EQ(ids(systems, *order), (std::vector<std::string>{"script", "control"}));
+}
+
 TEST(Order, the_result_does_not_depend_on_the_run_it_is_computed_in) {
     const std::vector<SystemDesc> systems = {make_system("a", {"d"}), make_system("b"), make_system("c", {"a"}),
                                              make_system("d")};

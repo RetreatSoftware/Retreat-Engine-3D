@@ -44,9 +44,11 @@ std::expected<void, NameError> World::set_name(Entity entity, std::string_view n
         return std::unexpected(NameError{.code = NameErrorCode::Empty,
                                          .message = "an entity name cannot be empty; give it a name like `fox`"});
     }
+    // Copy first: `name` may be a view of this entity's own current name, which clear_name frees.
+    std::string owned(name);
     clear_name(entity);
-    names_[std::string(name)].push_back(entity);
-    registry().emplace_or_replace<Name>(to_entt(entity), Name{.value = std::string(name)});
+    names_[owned].push_back(entity);
+    registry().emplace_or_replace<Name>(to_entt(entity), Name{.value = std::move(owned)});
     return {};
 }
 
@@ -77,7 +79,8 @@ std::optional<std::string_view> World::name_of(Entity entity) const {
     if (current == nullptr) {
         return std::nullopt;
     }
-    return std::string_view(current->value);
+    const auto holders = names_.find(current->value);
+    return std::string_view(holders->first);
 }
 
 std::expected<Entity, NameError> World::find_by_name(std::string_view name) const {
