@@ -135,6 +135,44 @@ Vision documents live in the `Retreat` repository: [FRAMEWORK.md](https://github
 - `scripts/verify/all.mjs` — the gate list; `scripts/checks/` — the shared check runner (`run_checks.mjs`, lanes `lane_plan.mjs`, list format `gate_list.mjs`, timing gates by change `timing_selection.mjs`, the quiet-PC lock `quiet_pc_lock.mjs` and `with_quiet_pc.mjs`).
 - `sandbox/` — crate `retreat_sandbox`, the Engine Sandbox app that exercises every engine feature. `sandbox/assets/` is its asset folder (`models/`, `textures/`, `shaders/`), credited in `sandbox/assets/CREDITS.md`.
 
+## C++ toolchain
+
+The C++ port (`../CPP_MIGRATION_PLAN.md`, tasks in `../CPP_MIGRATION_TASKS.md`) lives beside the Rust code until cutover; until then the Rust sections above and these both apply. Decided by task T, 2026-12-11.
+
+**One entry point:** `node scripts/cpp/cpp.mjs build|test <preset> | format | format-check | tidy` from the repository root. It checks the pins, loads the MSVC environment and runs cmake/ctest/clang-format/clang-tidy. Never call cmake directly (a native preset stops with a message; a web preset would silently use unchecked tools). `node scripts/cpp/check_toolchain.mjs` says what to install.
+
+**Pins** (`engine/toolchain.json`; the copies in `ci.yml` and the triplet are caught by `check_toolchain.mjs` and `toolchain.test.mjs`): LLVM 22.1.8 in `C:/retreat-tools/llvm-22.1.8` (`RETREAT_LLVM_ROOT` overrides), MSVC toolset 14.52 with SDK 10.0.26100.0, CMake 4.1.2, Ninja 1.13.2, emsdk 6.0.6 (`EMSDK`, else `C:/emsdk`), vcpkg commit ec62869cdd9f (`VCPKG_ROOT`, else `C:/vcpkg`), sccache 0.21.0, Node 24. A standalone LLVM, not Visual Studio's: a VS update would change the compiler and clang-format output without anyone choosing it. The toolset is pinned for the same reason (STL headers, and it is part of vcpkg's cache key). Emscripten carries its own newer clang, so format and tidy come only from the pinned LLVM.
+
+**Layout:** `engine/` holds `CMakeLists.txt`, `CMakePresets.json`, `vcpkg.json`, `toolchain.json`, `cmake/` and one folder per library, named as its target (`retreat_engine_<part>/{include/retreat_engine_<part>,src,tests}`). Other repositories: CoreSDK `cpp/`, Modules `modules/`, Forge `forge/`, Arena and Dungeon-Crawler `game/`. Targets are prefixed `retreat_<repo>_` (one namespace across repositories). Declare them only with `retreat_add_library` / `retreat_add_test` (`engine/cmake/retreat_targets.cmake`): flags are per target, and each library has one test executable. `.clang-format` and `.clang-tidy` are at the repository root (tools search upwards only); every repository carries a copy. **To do in the first CoreSDK C++ task (C1):** move `retreat_targets.cmake`, the toolchain and triplet files, `toolchain.json` and the canonical two config files to `Retreat-CoreSDK/cpp/`, since CoreSDK cannot depend on the engine.
+
+**Cross-repository dependencies** (for the tasks that add them): CMake `FetchContent` pinned by commit in one `retreat_deps.cmake` per repository; the first declaration wins, so the top-level one declares everything. `vcpkg.json` dependencies do not travel through `FetchContent`: each game lists the union, with the same `builtin-baseline` (the pinned commit). A fetched engine builds no tests (`RETREAT_ENGINE_BUILD_TESTS`).
+
+**Presets** (build folders `engine/build/<preset>/`, gitignored; vcpkg installs in `engine/build/vcpkg_installed/{native,web}`): `native-debug`, `native-release`, `native-asan` (ASan + UBSan), `web-dev` (`-O1`, no debug info), `web-release` (`-Os`). Add vcpkg ports to `engine/vcpkg.json` only in the task that uses them.
+
+**Compile rules and why:**
+- clang-cl `/W4 /WX` (its `-Wall` is `-Weverything`), Emscripten `-Wall -Wextra -Werror`.
+- `-ffp-contract=off`, never fast-math or `-mrelaxed-simd`: native and wasm must compute the same bits.
+- Static CRT, `/MT` in every preset, and dependencies built release-only by cl.exe (`engine/cmake/triplets/`): one runtime library (ASan needs the release CRT), a playable debug build, half the dependency build.
+- Debug info is `-gline-tables-only` inside the objects: small, and cacheable by sccache (a shared `.pdb` is not). No precompiled headers until measured (sccache cannot cache clang-cl PCH).
+- `-ffile-prefix-map` keeps checkout paths out of objects.
+- ASan: dependencies are not instrumented, hence `_DISABLE_{VECTOR,STRING,OPTIONAL}_ANNOTATION`; the runtime libraries are named by hand because CMake calls lld-link itself.
+- Wasm: `-fwasm-exceptions` in every object, dependencies included; no pthreads.
+- CMake module scanning is off (it defeats sccache).
+
+**Wasm unit tests run under emsdk's node through CTest**, not a browser: same V8 float and wasm behaviour, much faster. The browser runner is for what node cannot show and arrives with the bridge (task E3).
+
+**Rules the code must follow** (natively the standard library is MSVC's, on the web libc++):
+- Failures are `std::expected`; exceptions only for fatal errors.
+- Simulation code never depends on `std::unordered_*` iteration order, equal-key order of `std::sort`, `<random>` distributions, or libm transcendentals (`sin`, `exp`, `pow`, `lerp`, `hypot`): only `+ - * / sqrt` and rounding are exact on both.
+- wasm32 is 32-bit: wire and save formats use fixed-width integers.
+- Clamp before float-to-int conversion (out of range differs by target).
+
+**The probe library** (`retreat_engine_probe`) is toolchain proof, not engine code. Its contraction test compiles one file with `-mfma`; checked that `-ffp-contract=fast` makes it fail natively. Also checked that `native-asan` reports a heap overflow and a signed overflow, and that a failing test fails CTest on web-dev.
+
+**CI:** job `cpp` in `ci.yml` (`windows-2025-vs2026`: same presets and STL as the PC) runs the toolchain check, format check, tidy, native-debug and web-dev tests, with sccache and a vcpkg binary cache. CI uses the runner image's MSVC toolset: when the image drops 14.52 the toolchain check fails, and the pin is raised (here, `toolchain.json`, the triplet) together with the PC's. No Linux job yet; add one when the server must run on Linux.
+
+**Measured** (12-thread PC): the first `native-debug` configure took 475 s (vcpkg's first-run downloads and gtest, 58 s of it gtest); with vcpkg's binary cache warm, `test` takes 10 to 30 s per preset (`web-release` 37 s). Not yet measured: sccache hit rate on a second clone and the size of `engine/build/` (the check runner's size rule moves to it with task B).
+
 ## Open decisions (do not assume an answer)
 
 - Netcode details (decisions: WebTransport if testable without a certificate, binary messages, transforms and physics bodies replicated first, see FRAMEWORK.md §12; rollback in `physics_snapshot.rs`: `capture_physics` / `restore_physics` rewind Rapier, rigid-body transforms and `SimulationRng`; bodies spawned in the window are removed, bodies despawned directly in the window refuse the restore with `RollbackError::BodiesDespawned`; bodies are removed with `RemovePhysicsBody`, which retires them and defers the despawn past the window, see the Networking bullet): the model is decided (server-authoritative with client prediction, FRAMEWORK.md §12); transport, serialization, replication contract and test harness are open. Do not implement networking before they are decided.

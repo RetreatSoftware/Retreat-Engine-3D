@@ -5,4 +5,6 @@ saves/
 assets_licensed/
 # C++ build folders (engine/CMakePresets.json) and machine-local preset overrides.
 /engine/build/
+# emsdk inside the checkout (the CI job's cache folder).
+/emsdk-cache/
 CMakeUserPresets.json

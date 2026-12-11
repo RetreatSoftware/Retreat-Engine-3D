@@ -87,7 +87,8 @@ export function buildEnvironment(pins) {
   env.RETREAT_LLVM_ROOT = found.llvm;
   env.EMSDK = found.emsdk;
   env.VCPKG_ROOT = found.vcpkg;
-  delete env.EMSCRIPTEN_ROOT;
+  // The vcpkg wasm triplet would otherwise take whatever emcc is first on PATH.
+  env.EMSCRIPTEN_ROOT = `${found.emsdk}/upstream/emscripten`;
   return { env, msvcFound: msvc !== null };
 }
 
