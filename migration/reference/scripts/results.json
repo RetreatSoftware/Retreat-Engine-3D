@@ -1,0 +1,428 @@
+{
+  "rustCommit": "a65adb6",
+  "command": "retreat_sandbox --headless [--no-render] --commands <script>",
+  "adapter": "see AdapterInfo line in any rendering script's output.log",
+  "results": [
+    {
+      "script": "scripts/verify/animation.cmds",
+      "exit": 0,
+      "seconds": 4,
+      "images": [
+        "animation_blend.jpg",
+        "animation_run.jpg",
+        "animation_stopped.jpg",
+        "animation_survey.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/audio.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "audio_playing.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/browser/text_field_page.cmds",
+      "exit": 1,
+      "seconds": 18,
+      "images": []
+    },
+    {
+      "script": "scripts/verify/camera.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "camera_default.jpg",
+        "camera_moved.jpg",
+        "camera_wide.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/character.cmds",
+      "exit": 0,
+      "seconds": 3,
+      "images": [
+        "character_end.jpg",
+        "character_jump.jpg",
+        "character_start.jpg",
+        "character_walking.jpg",
+        "character_wall.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/combat.cmds",
+      "exit": 0,
+      "seconds": 3,
+      "images": [
+        "combat_downed.jpg",
+        "combat_hit.jpg",
+        "combat_layout.jpg",
+        "combat_panels.jpg",
+        "combat_panels_cleared.jpg",
+        "combat_respawned.jpg",
+        "combat_wide_panel.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/commands_smoke.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": []
+    },
+    {
+      "script": "scripts/verify/cursor.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": []
+    },
+    {
+      "script": "scripts/verify/disc_glow.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "disc_glow.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/ground_rect.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "ground_rect.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/hit_flash.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "hit_flash_after.jpg",
+        "hit_flash_before.jpg",
+        "hit_flash_red.jpg",
+        "hit_flash_white.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/hot_reload/texture.cmds",
+      "exit": 1,
+      "seconds": 2,
+      "images": []
+    },
+    {
+      "script": "scripts/verify/hud_boxes.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "hud_boxes.jpg",
+        "hud_boxes_hidden.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/hud_stack.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "hud_stack.jpg",
+        "hud_stack_hidden.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/input_actions.cmds",
+      "exit": 0,
+      "seconds": 3,
+      "images": [
+        "input_after.jpg",
+        "input_before.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/item_grids.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "item_grids_blocked.jpg",
+        "item_grids_moved.jpg",
+        "item_grids_preview.jpg",
+        "item_grids_scrolled.jpg",
+        "item_grids_shown.jpg",
+        "item_grids_tooltip.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/material_change.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "material_after.jpg",
+        "material_before.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/model_spawn.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "model_spawn.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/module_fox_walk.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "fox_walk_idle.jpg",
+        "fox_walk_run.jpg",
+        "fox_walk_walk.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/module_highscore.cmds",
+      "exit": 0,
+      "seconds": 2,
+      "images": [
+        "module_highscore.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/module_menu.cmds",
+      "exit": 0,
+      "seconds": 7,
+      "images": [
+        "menu_closed.jpg",
+        "menu_hidden.jpg",
+        "menu_reflowed.jpg",
+        "menu_shown.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/module_orbit_camera.cmds",
+      "exit": 0,
+      "seconds": 7,
+      "images": [
+        "orbit_back.jpg",
+        "orbit_quarter.jpg",
+        "orbit_start.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/module_sfx.cmds",
+      "exit": 0,
+      "seconds": 9,
+      "images": [
+        "module_sfx.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/module_spawner.cmds",
+      "exit": 0,
+      "seconds": 12,
+      "images": [
+        "module_spawner_falling.jpg",
+        "module_spawner_rest.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/module_spawner_input.cmds",
+      "exit": 0,
+      "seconds": 8,
+      "images": [
+        "module_spawner_input.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/module_state.cmds",
+      "exit": 0,
+      "seconds": 4,
+      "images": []
+    },
+    {
+      "script": "scripts/verify/motion.cmds",
+      "exit": 0,
+      "seconds": 5,
+      "images": [
+        "motion_walked.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/outfit.cmds",
+      "exit": 0,
+      "seconds": 5,
+      "images": [
+        "outfit_bare.jpg",
+        "outfit_off.jpg",
+        "outfit_slash.jpg",
+        "outfit_worn.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/perf.cmds",
+      "exit": 0,
+      "seconds": 7,
+      "images": [
+        "perf_scene.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/physics_boxes.cmds",
+      "exit": 0,
+      "seconds": 9,
+      "images": [
+        "physics_falling.jpg",
+        "physics_reset.jpg",
+        "physics_rest.jpg",
+        "physics_start.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/pickups.cmds",
+      "exit": 0,
+      "seconds": 6,
+      "images": [
+        "pickups_moved.jpg",
+        "pickups_shown.jpg",
+        "pickups_taken.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/prefab.cmds",
+      "exit": 0,
+      "seconds": 4,
+      "images": [
+        "prefab_background.jpg",
+        "prefab_placeholders.jpg",
+        "prefab_replaced.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/records.cmds",
+      "exit": 0,
+      "seconds": 4,
+      "images": []
+    },
+    {
+      "script": "scripts/verify/rocket.cmds",
+      "exit": 0,
+      "seconds": 7,
+      "images": [
+        "rocket_boom.jpg",
+        "rocket_effect.jpg",
+        "rocket_flying.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/sandbox_basic.cmds",
+      "exit": 0,
+      "seconds": 4,
+      "images": [
+        "sandbox_basic.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/shader_stripes.cmds",
+      "exit": 0,
+      "seconds": 6,
+      "images": [
+        "shader_stripes_a.jpg",
+        "shader_stripes_b.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/skinned_layers.cmds",
+      "exit": 0,
+      "seconds": 5,
+      "images": [
+        "skinned_death.jpg",
+        "skinned_half.jpg",
+        "skinned_layer.jpg",
+        "skinned_rest.jpg",
+        "skinned_run.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/sound_events.cmds",
+      "exit": 0,
+      "seconds": 8,
+      "images": [
+        "sound_events.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/stairs.cmds",
+      "exit": 0,
+      "seconds": 12,
+      "images": [
+        "stairs_blocked.jpg",
+        "stairs_climbing.jpg",
+        "stairs_ramp.jpg",
+        "stairs_start.jpg",
+        "stairs_top.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/storage.cmds",
+      "exit": 0,
+      "seconds": 5,
+      "images": [
+        "storage.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/text_field.cmds",
+      "exit": 0,
+      "seconds": 5,
+      "images": [
+        "text_field_empty.jpg",
+        "text_field_submitted.jpg",
+        "text_field_typed.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/toolbar.cmds",
+      "exit": 0,
+      "seconds": 9,
+      "images": [
+        "toolbar_all.jpg",
+        "toolbar_pressed.jpg",
+        "toolbar_reset.jpg",
+        "toolbar_without_reset.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/ui_hide_all.cmds",
+      "exit": 0,
+      "seconds": 4,
+      "images": [
+        "ui_hide_all_before.jpg",
+        "ui_hide_all_off.jpg",
+        "ui_hide_all_on.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/ui_theme.cmds",
+      "exit": 0,
+      "seconds": 7,
+      "images": [
+        "ui_theme_art_grids.jpg",
+        "ui_theme_art_hud.jpg",
+        "ui_theme_art_menu.jpg",
+        "ui_theme_art_tooltip.jpg",
+        "ui_theme_default.jpg",
+        "ui_theme_grids.jpg",
+        "ui_theme_hud.jpg",
+        "ui_theme_menu.jpg",
+        "ui_theme_tooltip.jpg"
+      ]
+    },
+    {
+      "script": "scripts/verify/visuals.cmds",
+      "exit": 0,
+      "seconds": 7,
+      "images": [
+        "visuals_end.jpg",
+        "visuals_shapes_and_model.jpg",
+        "visuals_turned_and_running.jpg"
+      ]
+    }
+  ]
+}

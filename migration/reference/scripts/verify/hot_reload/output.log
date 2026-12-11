@@ -1,0 +1,1 @@
+PASS: the texture reloaded and the picture changed (target/snapshots/hot_reload_before.png -> target/snapshots/hot_reload_after.png)

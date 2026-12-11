@@ -1,0 +1,13 @@
+network check: server listening on port 61666
+network check: module state on every process: ["tally sandbox.tally v1 0a"]
+net-stats-detail ServerStats { datagrams_muted: 0, datagrams_too_large: 0, datagrams_rate_limited: 0, inputs_rate_limited: 0, inputs_bad_shape: 0, inputs_bad_tick: 0, inputs_too_old: 0, inputs_recovered: 0, tokens_too_long: 0, connections_muted: 0, connections_kicked: 0, connections_refused_full: 0, join_timeouts: 0, identity_denied: 0, identity_pending: 0, connections_replaced: 0, bytes_received: 7060, bytes_sent: 17831 }
+network check: server: role=server bytes_sent=17831 bytes_received=7060 corrections=0 late_inputs=29 refusals=0
+network check: client a: role=client bytes_sent=3306 bytes_received=8655 corrections=6 late_inputs=0 refusals=0
+network check: client b: role=client bytes_sent=3096 bytes_received=8204 corrections=13 late_inputs=0 refusals=0
+network check: net_a at 1.9326 0.5 0.0439 on every process
+network check: net_b at 1.5583 0.5 -1.9858 on every process
+network check: player_0 at -2.9993 0.5 2.001 on every process
+network check: player_1 at -1.4993 0.5 2.001 on every process
+network check: sandbox_cube at 0 0.5 0 on every process
+network check: sandbox_ground at 0 0 0 on every process
+network check: PASS

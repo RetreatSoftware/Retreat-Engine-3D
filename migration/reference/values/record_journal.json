@@ -1,0 +1,6 @@
+{
+  "journal_file": "<records dir>/journal.json",
+  "journal_text": "[{\"put\":{\"owner\":\"account/ada\",\"part\":\"profile\",\"text\":\"{\\\"data\\\":{\\\"n\\\":1},\\\"format\\\":1,\\\"owner\\\":\\\"account/ada\\\",\\\"part\\\":\\\"profile\\\",\\\"version\\\":1}\"}},{\"delete\":{\"owner\":\"account/ada\",\"part\":\"old\"}}]",
+  "lock_file": "<records dir>/.lock",
+  "record_file": "<records dir>/<owner segments>/<part>.json"
+}

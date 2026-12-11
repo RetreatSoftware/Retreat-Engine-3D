@@ -1,0 +1,13 @@
+network check: server listening on port 65154
+network check: module state on every process: ["walker_0 engine.character_ground v1 01f895f9b60000803fd46dc1b7","walker_0 engine.character_stepping v1 3333b33e00003442","walker_0 sandbox.walker v1 0100000000000000000090c2f5bd0001","walker_0 sandbox.walker_health v1 640000000080c0c2f5683f0000c0bf","walker_1 engine.character_ground v1 01fa1b2c380000803f44ab99b8","walker_1 engine.character_stepping v1 3333b33e00003442","walker_1 sandbox.walker v1 0101000000000000000090c2f53d0001","walker_1 sandbox.walker_health v1 640000000080c0c2f5683f333333c0"]
+net-stats-detail ServerStats { datagrams_muted: 0, datagrams_too_large: 0, datagrams_rate_limited: 0, inputs_rate_limited: 0, inputs_bad_shape: 0, inputs_bad_tick: 0, inputs_too_old: 0, inputs_recovered: 0, tokens_too_long: 0, connections_muted: 0, connections_kicked: 0, connections_refused_full: 0, join_timeouts: 0, identity_denied: 0, identity_pending: 0, connections_replaced: 0, bytes_received: 135880, bytes_sent: 39717 }
+network check: server: role=server bytes_sent=39717 bytes_received=135880 corrections=0 late_inputs=0 refusals=0
+network check: client a: role=client bytes_sent=74663 bytes_received=19803 corrections=8 late_inputs=0 refusals=0
+network check: client b: role=client bytes_sent=61624 bytes_received=19890 corrections=7 late_inputs=0 refusals=0
+network check: player_0 at -2.9993 0.5 2.001 on every process
+network check: player_1 at -1.4993 0.5 2.001 on every process
+network check: sandbox_cube at 0 0.5 0 on every process
+network check: sandbox_ground at 0 0 0 on every process
+network check: walker_0 at -0.8218 0.8999 -1.3562 on every process
+network check: walker_1 at 1.0532 0.8999 -2.9438 on every process
+network check: PASS

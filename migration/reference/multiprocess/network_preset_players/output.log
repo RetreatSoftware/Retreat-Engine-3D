@@ -1,0 +1,10 @@
+network check: server listening on port 64225
+net-stats-detail ServerStats { datagrams_muted: 0, datagrams_too_large: 0, datagrams_rate_limited: 0, inputs_rate_limited: 0, inputs_bad_shape: 0, inputs_bad_tick: 0, inputs_too_old: 0, inputs_recovered: 0, tokens_too_long: 0, connections_muted: 0, connections_kicked: 0, connections_refused_full: 0, join_timeouts: 0, identity_denied: 0, identity_pending: 0, connections_replaced: 0, bytes_received: 22233, bytes_sent: 31994 }
+network check: server: role=server bytes_sent=31994 bytes_received=22233 corrections=0 late_inputs=45 refusals=0
+network check: client a: role=client bytes_sent=5457 bytes_received=7945 corrections=4 late_inputs=0 refusals=0
+network check: client b: role=client bytes_sent=7340 bytes_received=11049 corrections=2 late_inputs=0 refusals=0
+network check: player_0 at -2.9993 0.5 1.2947 on every process
+network check: player_1 at -1.4993 0.5 2.001 on every process
+network check: sandbox_cube at 0 0.5 0 on every process
+network check: sandbox_ground at 0 0 0 on every process
+network check: PASS

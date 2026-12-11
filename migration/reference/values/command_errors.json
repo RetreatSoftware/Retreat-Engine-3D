@@ -1,0 +1,365 @@
+{
+  "counts": {
+    "expect_count_0": "`demo.cmd` takes 0 argument(s) but got 1; usage: demo.cmd <a> <b>",
+    "expect_count_2": "`demo.cmd` takes 2 argument(s) but got 1; usage: demo.cmd <a> <b>",
+    "failure": "`demo.cmd` failed: no such thing; do X",
+    "parse_missing_index_1": "`demo.cmd` takes 2 argument(s) but got 1; usage: demo.cmd <a> <b>",
+    "unknown_command": "unknown command `nope.cmd`; known commands: a.b, c.d. Check the spelling, or register the command with `app.register_command(...)`"
+  },
+  "id": "demo.cmd",
+  "lines": [
+    {
+      "line": "",
+      "parsed": null
+    },
+    {
+      "line": "   ",
+      "parsed": null
+    },
+    {
+      "line": "# c",
+      "parsed": null
+    },
+    {
+      "line": "  # c",
+      "parsed": null
+    },
+    {
+      "line": "a.b",
+      "parsed": {
+        "args": [],
+        "id": "a.b"
+      }
+    },
+    {
+      "line": "  a.b  x  y ",
+      "parsed": {
+        "args": [
+          "x",
+          "y"
+        ],
+        "id": "a.b"
+      }
+    },
+    {
+      "line": "a.b\tx y",
+      "parsed": {
+        "args": [
+          "x",
+          "y"
+        ],
+        "id": "a.b"
+      }
+    },
+    {
+      "line": "a.b x # not a comment",
+      "parsed": {
+        "args": [
+          "x",
+          "#",
+          "not",
+          "a",
+          "comment"
+        ],
+        "id": "a.b"
+      }
+    },
+    {
+      "line": "#a.b",
+      "parsed": null
+    },
+    {
+      "line": "a.b \"q r\"",
+      "parsed": {
+        "args": [
+          "\"q",
+          "r\""
+        ],
+        "id": "a.b"
+      }
+    }
+  ],
+  "parse": [
+    {
+      "result": "`demo.cmd`: argument <a> = `` is invalid (cannot parse float from empty string); usage: demo.cmd <a> <b>",
+      "type": "f32",
+      "value": ""
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `x` is invalid (invalid float literal); usage: demo.cmd <a> <b>",
+      "type": "f32",
+      "value": "x"
+    },
+    {
+      "result": "ok 1",
+      "type": "f32",
+      "value": "1"
+    },
+    {
+      "result": "ok 1.5",
+      "type": "f32",
+      "value": "1.5"
+    },
+    {
+      "result": "ok -0",
+      "type": "f32",
+      "value": "-0"
+    },
+    {
+      "result": "ok 2",
+      "type": "f32",
+      "value": "+2"
+    },
+    {
+      "result": "ok 1000",
+      "type": "f32",
+      "value": "1e3"
+    },
+    {
+      "result": "ok inf",
+      "type": "f32",
+      "value": "1e99"
+    },
+    {
+      "result": "ok NaN",
+      "type": "f32",
+      "value": "nan"
+    },
+    {
+      "result": "ok NaN",
+      "type": "f32",
+      "value": "NaN"
+    },
+    {
+      "result": "ok inf",
+      "type": "f32",
+      "value": "inf"
+    },
+    {
+      "result": "ok -inf",
+      "type": "f32",
+      "value": "-infinity"
+    },
+    {
+      "result": "ok 0.5",
+      "type": "f32",
+      "value": ".5"
+    },
+    {
+      "result": "ok 5",
+      "type": "f32",
+      "value": "5."
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `1,5` is invalid (invalid float literal); usage: demo.cmd <a> <b>",
+      "type": "f32",
+      "value": "1,5"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `0x10` is invalid (invalid float literal); usage: demo.cmd <a> <b>",
+      "type": "f32",
+      "value": "0x10"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `--1` is invalid (invalid float literal); usage: demo.cmd <a> <b>",
+      "type": "f32",
+      "value": "--1"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `1.2.3` is invalid (invalid float literal); usage: demo.cmd <a> <b>",
+      "type": "f32",
+      "value": "1.2.3"
+    },
+    {
+      "result": "ok 0.1",
+      "type": "f32",
+      "value": "0.1"
+    },
+    {
+      "result": "ok 16777216",
+      "type": "f32",
+      "value": "16777217"
+    },
+    {
+      "result": "ok 0",
+      "type": "f32",
+      "value": "1e-50"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `` is invalid (cannot parse float from empty string); usage: demo.cmd <a> <b>",
+      "type": "f64",
+      "value": ""
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `x` is invalid (invalid float literal); usage: demo.cmd <a> <b>",
+      "type": "f64",
+      "value": "x"
+    },
+    {
+      "result": "ok inf",
+      "type": "f64",
+      "value": "1e999"
+    },
+    {
+      "result": "ok 0.1",
+      "type": "f64",
+      "value": "0.1"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `` is invalid (cannot parse integer from empty string); usage: demo.cmd <a> <b>",
+      "type": "u32",
+      "value": ""
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `x` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "u32",
+      "value": "x"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `-1` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "u32",
+      "value": "-1"
+    },
+    {
+      "result": "ok 1",
+      "type": "u32",
+      "value": "+1"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `1.5` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "u32",
+      "value": "1.5"
+    },
+    {
+      "result": "ok 4294967295",
+      "type": "u32",
+      "value": "4294967295"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `4294967296` is invalid (number too large to fit in target type); usage: demo.cmd <a> <b>",
+      "type": "u32",
+      "value": "4294967296"
+    },
+    {
+      "result": "ok 1",
+      "type": "u32",
+      "value": "01"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `-0` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "u32",
+      "value": "-0"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `` is invalid (cannot parse integer from empty string); usage: demo.cmd <a> <b>",
+      "type": "u64",
+      "value": ""
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `x` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "u64",
+      "value": "x"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `-1` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "u64",
+      "value": "-1"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `18446744073709551616` is invalid (number too large to fit in target type); usage: demo.cmd <a> <b>",
+      "type": "u64",
+      "value": "18446744073709551616"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `` is invalid (cannot parse integer from empty string); usage: demo.cmd <a> <b>",
+      "type": "i32",
+      "value": ""
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `x` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "i32",
+      "value": "x"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `-` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "i32",
+      "value": "-"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `+` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "i32",
+      "value": "+"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `2147483648` is invalid (number too large to fit in target type); usage: demo.cmd <a> <b>",
+      "type": "i32",
+      "value": "2147483648"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `-2147483649` is invalid (number too small to fit in target type); usage: demo.cmd <a> <b>",
+      "type": "i32",
+      "value": "-2147483649"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `9223372036854775808` is invalid (number too large to fit in target type); usage: demo.cmd <a> <b>",
+      "type": "i64",
+      "value": "9223372036854775808"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `-1` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "usize",
+      "value": "-1"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `a` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "usize",
+      "value": "a"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `256` is invalid (number too large to fit in target type); usage: demo.cmd <a> <b>",
+      "type": "u8",
+      "value": "256"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `-1` is invalid (invalid digit found in string); usage: demo.cmd <a> <b>",
+      "type": "u8",
+      "value": "-1"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `` is invalid (provided string was not `true` or `false`); usage: demo.cmd <a> <b>",
+      "type": "bool",
+      "value": ""
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `x` is invalid (provided string was not `true` or `false`); usage: demo.cmd <a> <b>",
+      "type": "bool",
+      "value": "x"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `1` is invalid (provided string was not `true` or `false`); usage: demo.cmd <a> <b>",
+      "type": "bool",
+      "value": "1"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `0` is invalid (provided string was not `true` or `false`); usage: demo.cmd <a> <b>",
+      "type": "bool",
+      "value": "0"
+    },
+    {
+      "result": "`demo.cmd`: argument <a> = `True` is invalid (provided string was not `true` or `false`); usage: demo.cmd <a> <b>",
+      "type": "bool",
+      "value": "True"
+    },
+    {
+      "result": "ok true",
+      "type": "bool",
+      "value": "true"
+    },
+    {
+      "result": "ok false",
+      "type": "bool",
+      "value": "false"
+    }
+  ],
+  "usage": "demo.cmd <a> <b>"
+}

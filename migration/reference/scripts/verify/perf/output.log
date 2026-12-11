@@ -1,0 +1,12 @@
+INFO bevy_diagnostic::system_information_diagnostics_plugin::internal: SystemInfo { os: "Windows 11 Home", kernel: "26300", cpu: "AMD Ryzen 5 7600 6-Core Processor", core_count: "6", memory: "31.1 GiB" }
+INFO bevy_render::renderer: AdapterInfo { name: "AMD Radeon RX 7600", vendor: 4098, device: 29824, device_type: DiscreteGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.11.2 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+INFO bevy_pbr::cluster: GPU clustering is supported on this device.
+INFO bevy_render::batching::gpu_preprocessing: GPU preprocessing is fully supported on this device.
+WARN gilrs::gamepad: No mapping found for UUID 00000000-0000-0000-0000-000000000000
+	Default mapping will be used.
+INFO bevy_input::gamepad: Gamepad 552v0 connected.
+INFO retreat_engine::perf: perf-frame-time frames=60 avg_ms=19.407 max_ms=54.786
+INFO retreat_engine::perf: perf-counts entities=553 meshes=2 visible_meshes=2
+INFO retreat_engine::perf: perf-counts entities=557 meshes=4 visible_meshes=4
+INFO retreat_engine::perf: perf-assets prefabs=0 scenes=0 meshes=9 materials=5 images=12
+INFO retreat_engine::snapshot: snapshot saved: target/snapshots\perf_scene.png

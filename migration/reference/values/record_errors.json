@@ -1,0 +1,117 @@
+{
+  "conflict": "record `account/ada profile` was changed by another server since it was read, so nothing was written; read it again and decide again",
+  "decode": [
+    {
+      "result": "record `account/ada profile` is damaged (not valid JSON: EOF while parsing a value at line 1 column 0); delete it with `records.delete account/ada profile` or fix the stored text",
+      "text": ""
+    },
+    {
+      "result": "record `account/ada profile` is damaged (not valid JSON: expected ident at line 1 column 2); delete it with `records.delete account/ada profile` or fix the stored text",
+      "text": "not json"
+    },
+    {
+      "result": "record `account/ada profile` is damaged (`format` is missing or not a whole number); delete it with `records.delete account/ada profile` or fix the stored text",
+      "text": "{}"
+    },
+    {
+      "result": "record `account/ada profile` has format 99, but this engine reads up to 1; update the engine",
+      "text": "{\"format\":99,\"owner\":\"account/ada\",\"part\":\"profile\",\"version\":1,\"data\":1}"
+    },
+    {
+      "result": "record `account/ada profile` is damaged (its `owner` is `account/bob`, not `account/ada` (copied or moved file?)); delete it with `records.delete account/ada profile` or fix the stored text",
+      "text": "{\"format\":1,\"owner\":\"account/bob\",\"part\":\"profile\",\"version\":1,\"data\":1}"
+    },
+    {
+      "result": "record `account/ada profile` is damaged (its `part` is `other`, not `profile` (copied or moved file?)); delete it with `records.delete account/ada profile` or fix the stored text",
+      "text": "{\"format\":1,\"owner\":\"account/ada\",\"part\":\"other\",\"version\":1,\"data\":1}"
+    },
+    {
+      "result": "record `account/ada profile` is damaged (`part` is missing or not text); delete it with `records.delete account/ada profile` or fix the stored text",
+      "text": "{\"format\":1,\"owner\":\"account/ada\",\"version\":1,\"data\":1}"
+    },
+    {
+      "result": "record `account/ada profile` is damaged (`version` is missing or not a whole number); delete it with `records.delete account/ada profile` or fix the stored text",
+      "text": "{\"format\":1,\"owner\":\"account/ada\",\"part\":\"profile\",\"data\":1}"
+    },
+    {
+      "result": "record `account/ada profile` is damaged (`data` is missing); delete it with `records.delete account/ada profile` or fix the stored text",
+      "text": "{\"format\":1,\"owner\":\"account/ada\",\"part\":\"profile\",\"version\":1}"
+    }
+  ],
+  "invalid_key": "record owner `Bad` / part `p` is not valid; an owner is 1 to 4 segments joined by `/` and a part is one segment, each of lowercase letters, digits, `_` and `-` (at most 64)",
+  "owner_depth": [
+    {
+      "owner": true,
+      "text": "a"
+    },
+    {
+      "owner": true,
+      "text": "a/a"
+    },
+    {
+      "owner": true,
+      "text": "a/a/a"
+    },
+    {
+      "owner": true,
+      "text": "a/a/a/a"
+    },
+    {
+      "owner": false,
+      "text": "a/a/a/a/a"
+    }
+  ],
+  "segments": [
+    {
+      "owner": false,
+      "segment": false,
+      "text": ""
+    },
+    {
+      "owner": true,
+      "segment": true,
+      "text": "a"
+    },
+    {
+      "owner": false,
+      "segment": false,
+      "text": "A"
+    },
+    {
+      "owner": false,
+      "segment": false,
+      "text": "a b"
+    },
+    {
+      "owner": true,
+      "segment": false,
+      "text": "a/b"
+    },
+    {
+      "owner": false,
+      "segment": false,
+      "text": "a.b"
+    },
+    {
+      "owner": true,
+      "segment": true,
+      "text": "a_b-1"
+    },
+    {
+      "owner": false,
+      "segment": false,
+      "text": "ç"
+    },
+    {
+      "owner": true,
+      "segment": true,
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "owner": false,
+      "segment": false,
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "version_too_new": "record `account/ada profile` holds data version 5, but its module reads up to 4; update the module"
+}

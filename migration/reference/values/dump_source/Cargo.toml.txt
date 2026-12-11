@@ -1,0 +1,15 @@
+[package]
+name = "engine_dump"
+version = "0.1.0"
+edition = "2024"
+[workspace]
+[dependencies]
+bevy = "0.20.1"
+retreat_engine_api = { path = "C:/Users/ricar/Projects/Retreat/Retreat-Engine-3D/crates/retreat_engine_api" }
+retreat_engine = { path = "C:/Users/ricar/Projects/Retreat/Retreat-Engine-3D/crates/retreat_engine" }
+retreat_rng = { git = "https://github.com/RetreatSoftware/Retreat-CoreSDK" }
+serde_json = "1"
+[patch."https://github.com/RetreatSoftware/Retreat-Engine-3D"]
+retreat_engine_api = { path = "C:/Users/ricar/Projects/Retreat/Retreat-Engine-3D/crates/retreat_engine_api" }
+[profile.dev]
+debug = false
