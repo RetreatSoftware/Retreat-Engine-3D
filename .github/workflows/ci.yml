@@ -91,11 +91,20 @@ jobs:
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$PIN_LLVM/${name/+/%2B}"
           mkdir -p "C:/retreat-tools/llvm-$PIN_LLVM"
           /c/Windows/System32/tar.exe -xf "$RUNNER_TEMP/llvm.tar.xz" -C "C:/retreat-tools/llvm-$PIN_LLVM" --strip-components=1
-      - uses: actions/cache@v4
+      # vcpkg's binary cache: restored here and saved after the C++ steps even when the job fails or a newer
+      # push cancels it. A cold Dawn build takes about 25 minutes; without this a cancelled run cached nothing.
+      # The run id in the key lets a partial cache be completed by a later run.
+      - uses: actions/cache/restore@v4
+        id: vcpkg-cache
         with:
           path: C:/vcpkg-binary-cache
-          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}
-          restore-keys: vcpkg-
+          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}-
+            vcpkg-
+      - name: Count the cached packages
+        shell: bash
+        run: echo "PACKAGES_RESTORED=$(find /c/vcpkg-binary-cache -type f 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
       - name: Check out and bootstrap the pinned vcpkg
         shell: bash
         run: |
@@ -110,3 +119,16 @@ jobs:
       - run: node scripts/cpp/cpp.mjs tidy
       - run: node scripts/cpp/cpp.mjs test native-debug
       - run: node scripts/cpp/cpp.mjs test web-dev
+      # Saved only when something was built, or every run would upload the whole cache again.
+      - name: Count the packages to save
+        id: packages
+        if: always()
+        shell: bash
+        run: |
+          now=$(find /c/vcpkg-binary-cache -type f 2>/dev/null | wc -l)
+          [ "$now" -gt "${PACKAGES_RESTORED:-0}" ] && echo "built=true" >> "$GITHUB_OUTPUT" || true
+      - uses: actions/cache/save@v4
+        if: always() && steps.packages.outputs.built == 'true'
+        with:
+          path: C:/vcpkg-binary-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}

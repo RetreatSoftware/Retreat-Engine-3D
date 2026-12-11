@@ -28,11 +28,14 @@ function(retreat_apply_options target)
         target_link_options(${target} PUBLIC
             -fwasm-exceptions -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576)
     else()
+        # /GF- (no string pooling): a cl.exe-built dependency (every vcpkg port) and clang-cl code emit an
+        # equal string literal as one COMDAT; lld-link keeps cl.exe's less aligned copy, which clang reads
+        # with movaps, and the program crashes before main (found with libdatachannel, spike N).
         # clang-cl: /W4 is -Wall -Wextra (its -Wall means -Weverything). /clang: options come after
         # any /fp: option, so contraction stays off. -gline-tables-only keeps build/ small and is
         # embedded in the object, which sccache can cache (a shared .pdb it cannot).
         target_compile_options(${target} PRIVATE
-            /W4 /WX /EHsc /utf-8
+            /W4 /WX /EHsc /utf-8 /GF-
             /clang:-ffp-contract=off
             "/clang:-ffile-prefix-map=${RETREAT_SOURCE_ROOT}=."
             $<$<CONFIG:Debug>:-gline-tables-only>)

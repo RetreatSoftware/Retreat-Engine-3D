@@ -5,13 +5,15 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { removeBrowserProfile } from "../web/browser_profiles.mjs";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
 import { batchRisk, checkCommandForRisk, enqueue, listPending, readResult } from "./check_queue.mjs";
 import { assertSubmissionsContained } from "./queue_git.mjs";
-import { processQueue, processQueueSafely } from "./queue_runner.mjs";
-import { submitHead } from "./queue_submit.mjs";
+import { processQueue, processQueueSafely, runCheck } from "./queue_runner.mjs";
+import { copyRunnerCode, submitHead } from "./queue_submit.mjs";
 
 const git = (cwd, ...args) => {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -190,5 +192,29 @@ test("a tree that lacks a submitted commit is refused before it can pass", () =>
     assert.doesNotThrow(() => assertSubmissionsContained(path, [{ commit, label: "a" }]));
   } finally {
     rmSync(world.root, { recursive: true, force: true });
+  }
+});
+
+test("a check that outlives its time is ended and blames no commit", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "retreat-queue-timeout-"));
+  try {
+    const sleeper = `"${process.execPath}" -e "setInterval(() => {}, 1000)"`;
+    await assert.rejects(runCheck(folder, sleeper, join(folder, "log"), 500), /was ended/);
+  } finally {
+    // Fails while the ended check still holds the folder, so this proves its whole tree is gone.
+    assert.equal(removeBrowserProfile(folder), true);
+  }
+});
+
+test("the runner starts from a copy of the check scripts that loads by itself", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "retreat-queue-code-"));
+  try {
+    const runner = copyRunnerCode(folder);
+    const second = copyRunnerCode(folder); // another starter must leave the first copy alone
+    assert.ok(existsSync(runner) && existsSync(second));
+    const loaded = spawnSync(process.execPath, ["-e", `import(${JSON.stringify(pathToFileURL(runner).href)}).then(() => import(${JSON.stringify(pathToFileURL(join(dirname(runner), "run_checks.mjs")).href)}))`], { cwd: folder, encoding: "utf8" });
+    assert.equal(loaded.status, 0, loaded.stderr);
+  } finally {
+    removeBrowserProfile(folder);
   }
 });

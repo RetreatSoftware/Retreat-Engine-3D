@@ -9,11 +9,13 @@
 // Lanes: `cargo` gates share Cargo's lock on a target folder, named in `uses` (target/debug,
 // target/wasm32-unknown-unknown/debug, target/wasm32-unknown-unknown/web-dev); `native` verify
 // scripts run the built sandbox directly (no `cargo run` each); `browser` checks need the web build;
+// `cpp` gates (C++ builds and tests, `scripts/checks/cpp_gates.mjs`) run one at a time;
 // `timing` gates (the network scenarios) run last, one at a time; other lanes run below them in CPU priority (gate_priority.mjs).
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { cppGates } from "../checks/cpp_gates.mjs";
 import { runChecks } from "../checks/run_checks.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
@@ -21,6 +23,8 @@ const SANDBOX = resolve(ROOT, "target", "debug", process.platform === "win32" ? 
 /** The sandbox run directly finds its assets through this (what `cargo run` gives it via CARGO_MANIFEST_DIR). */
 const SANDBOX_ENV = { BEVY_ASSET_ROOT: resolve(ROOT, "sandbox") };
 const RUNNER = "scripts/web/run_in_browser.mjs";
+/** C++ verify scripts: the `.cmds` the C++ sandbox passes (migration tasks E2/E3 add the first, with its app). */
+const CPP_VERIFY_SCRIPTS = [];
 
 /** A browser check: the runner on one script of the web build. */
 function browserCheck(name, script, options = []) {
@@ -89,6 +93,7 @@ function networkCheck(name, scenario, { browser = false, servedPage = false } = 
 }
 
 export const ENGINE_GATES = [
+  ...cppGates({ verify: CPP_VERIFY_SCRIPTS }),
   { name: "fmt", pool: "tool", mode: "both", run: ["cargo", "fmt", "--all", "--check"] },
   { name: "node_tests", pool: "tool", run: ["node", "--test", "scripts/web/*.test.mjs", "scripts/checks/*.test.mjs", "scripts/dev/*.test.mjs", "scripts/cpp/*.test.mjs"] },
   { name: "build", pool: "cargo", uses: ["target-debug"], run: ["cargo", "build", "-p", "retreat_sandbox"] },

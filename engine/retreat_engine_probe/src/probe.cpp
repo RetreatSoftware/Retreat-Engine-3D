@@ -31,4 +31,8 @@ std::uint64_t float_fingerprint(std::uint32_t steps) {
     return hash;
 }
 
+const char* probe_name() {
+    return "retreat_engine_probe";
+}
+
 }  // namespace retreat::engine_probe

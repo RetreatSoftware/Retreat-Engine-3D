@@ -17,13 +17,13 @@
 // The runner exits when the queue has been empty for `--idle-minutes` (default 15), or after one cycle
 // with `--once`.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { firstFailingPrefix } from "./bisect_prefix.mjs";
-import { batchRisk, checkCommandForRisk, ensureQueueFolders, listPending, queueFolder, releaseRunner, removePending, takeRunner, writeResult } from "./check_queue.mjs";
+import { batchRisk, checkCommandForRisk, ensureQueueFolders, listPending, queueFolder, releaseRunner, removePending, takeRunner, workFolder, writeResult } from "./check_queue.mjs";
 import {
   dropSubmissionRef,
   ensureWorkClone,
@@ -40,7 +40,10 @@ const DEFAULT_CHECK_COMMAND = "node scripts/verify/all.mjs";
 const DEFAULT_IDLE_MINUTES = 15;
 const POLL_MS = 5000;
 const MAX_PUSH_ATTEMPTS = 3;
-const CHECK_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+// A C++ batch may wait for another session's vcpkg install (48 min seen) and then build Dawn itself.
+const CHECK_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+/** Where this runner's check scripts are, for a repository whose `all.mjs` loads them (the template). */
+const CHECKS_FOLDER = dirname(fileURLToPath(import.meta.url));
 
 /** Marks a submission as finished (`pass` or `fail`), removes it from the queue and frees its ref. */
 function finish(entry, status, note, folder, extra = {}) {
@@ -49,15 +52,39 @@ function finish(entry, status, note, folder, extra = {}) {
   dropSubmissionRef(entry);
 }
 
-/** Runs the full check in the work clone; its whole output goes to `logPath`. */
-function runCheck(workPath, checkCommand, logPath) {
+/** Ends a check and everything it started (ending only the shell leaves cmake, ninja and Chrome running). */
+function killCheck(child) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  else child.kill("SIGKILL");
+}
+
+/**
+ * Runs the check in the work clone; its whole output goes to `logPath`. A check that outlives
+ * `timeoutMs` throws (a queue error, retried): it says nothing about any one commit.
+ */
+export function runCheck(workPath, checkCommand, logPath, timeoutMs = CHECK_TIMEOUT_MS) {
   const fd = openSync(logPath, "w");
-  try {
-    const result = spawnSync(checkCommand, { cwd: workPath, shell: true, stdio: ["ignore", fd, fd], timeout: CHECK_TIMEOUT_MS, windowsHide: true });
-    return { passed: result.status === 0, log: logPath };
-  } finally {
-    closeSync(fd);
-  }
+  const env = { ...process.env, RETREAT_CHECKS_DIR: CHECKS_FOLDER };
+  return new Promise((resolve, reject) => {
+    const child = spawn(checkCommand, { cwd: workPath, env, shell: true, stdio: ["ignore", fd, fd], windowsHide: true });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killCheck(child);
+    }, timeoutMs);
+    const end = (settle) => {
+      clearTimeout(timer);
+      closeSync(fd);
+      settle();
+    };
+    child.on("error", (error) => end(() => reject(new Error(`could not start the check ${checkCommand}: ${error.message}`))));
+    child.on("exit", (code) =>
+      end(() => {
+        if (timedOut) reject(Object.assign(new Error(`the check ran longer than ${timeoutMs / 60_000} min and was ended (log ${logPath})`), { timedOut: true }));
+        else resolve({ passed: code === 0, log: logPath });
+      }),
+    );
+  });
 }
 
 /**
@@ -69,7 +96,7 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   const pending = listPending(folder);
   if (pending.length === 0) return false;
   const batch = pending.filter((entry) => entry.originUrl === pending[0].originUrl);
-  const workPath = join(folder, "work", workFolderName(pending[0].originUrl));
+  const workPath = join(workFolder(folder), workFolderName(pending[0].originUrl));
   const logName = (suffix) => join(folder, "logs", `${batch[0].id}-${suffix}.log`);
   const setAll = (entries, status, note) => entries.forEach((entry) => writeResult({ id: entry.id, status, note, label: entry.label }, folder));
 
@@ -95,23 +122,23 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   if (merged.length === 0) return true;
 
   const failLogs = new Map(); // prefix length -> log of the failing run
-  const checkPrefix = (count) => {
+  const checkPrefix = async (count) => {
     resetToMain(workPath, mainBranch);
     const prefix = merged.slice(0, count);
     const again = mergeSubmissions(workPath, prefix);
     // The same merges succeeded a moment ago; if they do not now, or leave a commit out, the clone is damaged.
     if (again.conflicts.length > 0) throw new Error(`merging the prefix of ${count} submission(s) again hit a conflict in ${workPath}, though it merged before`);
     assertSubmissionsContained(workPath, prefix);
-    const run = runCheck(workPath, riskCommand, logName(`p${count}`));
+    const run = await runCheck(workPath, riskCommand, logName(`p${count}`));
     if (!run.passed) failLogs.set(count, run.log);
     log(`queue: prefix of ${count}/${merged.length}: ${run.passed ? "pass" : "FAIL"} (${run.log})`);
     return run;
   };
 
-  const whole = checkPrefix(merged.length);
+  const whole = await checkPrefix(merged.length);
   let passing = merged;
   if (!whole.passed) {
-    const culpritNumber = await firstFailingPrefix(merged.length, (count) => !checkPrefix(count).passed);
+    const culpritNumber = await firstFailingPrefix(merged.length, async (count) => !(await checkPrefix(count)).passed);
     const culprit = merged[culpritNumber - 1];
     finish(culprit, "fail", `the ${risk}-risk check fails with this submission (log below); fix it and submit again`, folder, { log: failLogs.get(culpritNumber) });
     passing = merged.slice(0, culpritNumber - 1);
@@ -155,7 +182,8 @@ export async function processQueueSafely({ infra = new Map(), ...options } = {})
     const pending = listPending(folder);
     const batch = pending.filter((entry) => entry.originUrl === pending[0]?.originUrl);
     log(`queue: runner error (the queue's own, not a commit's): ${error.message}`);
-    const count = (infra.get(batch[0]?.id) ?? 0) + 1;
+    // A check that ran out of its hours is not tried again: three tries would stall every repository for most of a day.
+    const count = error.timedOut ? INFRA_FAILURES_BEFORE_FAIL : (infra.get(batch[0]?.id) ?? 0) + 1;
     if (batch[0]) infra.set(batch[0].id, count);
     for (const entry of batch) {
       if (count >= INFRA_FAILURES_BEFORE_FAIL) finish(entry, "fail", `queue infrastructure error, not a problem of your commit (${count} times in a row): ${error.message}`, folder);

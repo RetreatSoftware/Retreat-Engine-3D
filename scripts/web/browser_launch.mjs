@@ -6,8 +6,10 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { basename } from "node:path";
 
 import { createBrowserProfile, removeBrowserProfile, removeStaleBrowserProfiles } from "./browser_profiles.mjs";
+import { killProcessesNaming } from "./kill_stragglers.mjs";
 import { GPU_FLAGS, RENDERER_PROBE_EXPRESSION, SWIFTSHADER_FLAGS, chooseRenderer, requestedRenderer } from "./browser_renderer.mjs";
 
 // The browser this run started and its profile folder. Both are given back on every way out: pass,
@@ -17,8 +19,8 @@ let browserProfile = null;
 
 /**
  * Ends the browser and every process it started, then deletes its profile.
- * Synchronous, so it also runs in the `exit` handler. On Windows only a tree kill ends Chrome's own
- * processes for sure, and the profile can be deleted only once they have ended.
+ * Synchronous, so it also runs in the `exit` handler. On Windows a tree kill ends most of Chrome's own
+ * processes, a sweep by profile name ends the rest, and the profile can be deleted only once they have ended.
  */
 export function endBrowser() {
   if (runningBrowser && runningBrowser.exitCode === null && runningBrowser.signalCode === null) {
@@ -28,6 +30,8 @@ export function endBrowser() {
       runningBrowser.kill("SIGKILL");
     }
   }
+  // The tree kill misses processes started while it ran (kill_stragglers.mjs).
+  if (runningBrowser && browserProfile) killProcessesNaming(basename(browserProfile), basename(runningBrowser.spawnfile));
   runningBrowser = null;
   removeBrowserProfile(browserProfile);
   browserProfile = null;

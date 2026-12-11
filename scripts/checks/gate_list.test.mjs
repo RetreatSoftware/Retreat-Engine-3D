@@ -22,6 +22,7 @@ test("a single gate gets its defaults", () => {
     coveredBy: null,
     skipUnless: null,
     timeoutSeconds: DEFAULT_TIMEOUT_SECONDS,
+    minRisk: null,
   });
 });
 

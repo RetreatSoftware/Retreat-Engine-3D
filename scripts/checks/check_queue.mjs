@@ -24,9 +24,25 @@ export function queueFolder() {
   return join(base, "retreat-check-queue");
 }
 
+/**
+ * Where the runner's clones live (decided 2026-12-11, migration task B): NOT inside the queue folder. The queue
+ * folder is in `%LOCALAPPDATA%`, which a session started from the Claude app sees through the app's package
+ * virtualization (`...\\Packages\\Claude_...\\LocalCache\\Local\\...`): a clone there has a 160-character prefix and
+ * the C++ build fails with "path too long" (Windows long paths are off, MAX_PATH 260). A short folder next to
+ * `C:/retreat-tools` keeps the prefix near 30 characters. `RETREAT_CHECK_WORK_DIR` overrides; with
+ * `RETREAT_CHECK_QUEUE_DIR` set or another folder given (tests) the clones stay inside it. A new clone path is added to
+ * `SCCACHE_BASEDIRS` (root CLAUDE.md).
+ */
+export function workFolder(folder = queueFolder()) {
+  if (process.env.RETREAT_CHECK_WORK_DIR) return process.env.RETREAT_CHECK_WORK_DIR;
+  if (process.platform === "win32" && folder === queueFolder() && !process.env.RETREAT_CHECK_QUEUE_DIR) return "C:/retreat-queue-work";
+  return join(folder, "work");
+}
+
 /** Makes the queue's folders and returns the folder. */
 export function ensureQueueFolders(folder = queueFolder()) {
-  for (const name of ["pending", "results", "logs", "work"]) mkdirSync(join(folder, name), { recursive: true });
+  for (const name of ["pending", "results", "logs"]) mkdirSync(join(folder, name), { recursive: true });
+  mkdirSync(workFolder(folder), { recursive: true });
   return folder;
 }
 

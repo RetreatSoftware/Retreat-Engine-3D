@@ -20,4 +20,7 @@ enum class ProbeError : std::uint8_t { EmptyInput };
 // conversions). Every target and optimization level must give the same value.
 [[nodiscard]] std::uint64_t float_fingerprint(std::uint32_t steps);
 
+// A string literal in the library, for the check that our objects do not pool literals (`/GF-`).
+[[nodiscard]] const char* probe_name();
+
 }  // namespace retreat::engine_probe
