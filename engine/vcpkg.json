@@ -30,6 +30,7 @@
     "cgltf",
     "stb",
     "glm",
-    "rmlui"
+    "rmlui",
+    "entt"
   ]
 }
