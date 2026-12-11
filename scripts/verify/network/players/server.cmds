@@ -10,6 +10,10 @@ wait 800
 assert.net_clients 2
 net.bodies
 net.stats
+# The clients quit only after this (2026-12-10: `quit` closes the connection at once, and a player's body
+# leaves with its client, so the server must print while both are still here).
+sandbox.tally_add printed 1
+wait_until 6000 assert.net_clients 0
 # Traffic budget (measured: about 40-60 KB sent, 5 KB received) with 3x headroom, and no refusals:
 # every client here is honest, so any refusal is a bug in the client or in the limits.
 assert.net_bytes_below sent 200000

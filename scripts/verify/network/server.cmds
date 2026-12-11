@@ -1,11 +1,19 @@
 # The server of the network check (see run.mjs): it waits for two clients to play, checks that both
 # joined, and prints what it sees. Started with --server 0 --real-time --headless.
-wait 1400
+# Both clients join and add to the tally; once the pushed box rests (clients print 420 ticks after
+# their push) the server prints, then tells the clients with the `printed` tally, and they quit only
+# then (2026-12-10: `quit` closes the connection at once, a player's body leaves with its client, and
+# the fixed `wait 1400` then `assert.net_clients 2` had relied on the 30 s idle timeout).
+wait_until 6000 assert.net_clients 2
+wait_until 6000 assert.tally tally 5
+wait 480
 assert.net_clients 2
 net.bodies
 assert.tally tally 5
 net.states
 net.stats
+sandbox.tally_add printed 1
+wait_until 6000 assert.net_clients 0
 # Traffic budget (measured: about 40-60 KB sent, 5 KB received) with 3x headroom, and no refusals:
 # every client here is honest, so any refusal is a bug in the client or in the limits.
 assert.net_bytes_below sent 200000

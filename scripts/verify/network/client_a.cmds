@@ -18,4 +18,6 @@ net.stats
 assert.net_bytes_below sent 30000
 assert.net_bytes_below received 100000
 assert.net_corrections_at_most 200
+# Stay until the server printed our body (server.cmds).
+wait_until 6000 assert.tally printed 1
 quit
