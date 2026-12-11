@@ -1,0 +1,112 @@
+#include "static_set.hpp"
+
+#include <algorithm>
+
+#include "retreat_coresdk_math/scalar.hpp"
+
+namespace retreat::engine_physics {
+namespace {
+
+struct CellRange {
+    std::int32_t low_x = 0;
+    std::int32_t high_x = 0;
+    std::int32_t low_z = 0;
+    std::int32_t high_z = 0;
+
+    [[nodiscard]] std::int64_t span_x() const {
+        return static_cast<std::int64_t>(high_x) - low_x + 1;
+    }
+    [[nodiscard]] std::int64_t span_z() const {
+        return static_cast<std::int64_t>(high_z) - low_z + 1;
+    }
+};
+
+// Division by 8 is exact, and to_i32_floor clamps, so a huge coordinate gives a huge (never undefined) cell.
+CellRange cells_of(const Aabb& box) {
+    constexpr float scale = 1.0F / StaticSet::cell_size;
+    return {.low_x = coresdk_math::to_i32_floor(box.low.x * scale),
+            .high_x = coresdk_math::to_i32_floor(box.high.x * scale),
+            .low_z = coresdk_math::to_i32_floor(box.low.z * scale),
+            .high_z = coresdk_math::to_i32_floor(box.high.z * scale)};
+}
+
+bool too_wide(const CellRange& range) {
+    return range.span_x() > StaticSet::max_cells_per_axis || range.span_z() > StaticSet::max_cells_per_axis;
+}
+
+}  // namespace
+
+std::size_t StaticSet::position_of(const BodyKey& key) const {
+    const auto found = std::ranges::lower_bound(
+        sorted_, key, {}, [this](std::uint32_t index) -> const BodyKey& { return bodies_[index].key; });
+    return static_cast<std::size_t>(found - sorted_.begin());
+}
+
+bool StaticSet::contains(const BodyKey& key) const {
+    std::uint32_t index = 0;
+    return find(key, index);
+}
+
+bool StaticSet::find(const BodyKey& key, std::uint32_t& index) const {
+    const std::size_t position = position_of(key);
+    if (position < sorted_.size() && bodies_[sorted_[position]].key == key) {
+        index = sorted_[position];
+        return true;
+    }
+    return false;
+}
+
+std::uint32_t StaticSet::add(StaticBody body) {
+    const auto index = static_cast<std::uint32_t>(bodies_.size());
+    const Aabb box = bounds_of(body.shape, body.center, body.rotation);
+    const std::size_t position = position_of(body.key);
+    bodies_.push_back(std::move(body));
+    bounds_.push_back(box);
+    ranks_.push_back(0);
+    sorted_.insert(sorted_.begin() + static_cast<std::ptrdiff_t>(position), index);
+    for (std::size_t i = position; i < sorted_.size(); ++i) {
+        ranks_[sorted_[i]] = static_cast<std::uint32_t>(i);
+    }
+    const CellRange range = cells_of(box);
+    if (too_wide(range)) {
+        large_.push_back(index);
+    } else {
+        for (std::int32_t x = range.low_x; x <= range.high_x; ++x) {
+            for (std::int32_t z = range.low_z; z <= range.high_z; ++z) {
+                cells_[{x, z}].push_back(index);
+            }
+        }
+    }
+    return index;
+}
+
+void StaticSet::overlapping(const Aabb& box, std::vector<std::uint32_t>& out) const {
+    std::vector<std::uint32_t> candidates;
+    const CellRange range = cells_of(box);
+    if (too_wide(range)) {
+        candidates.resize(bodies_.size());
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            candidates[i] = static_cast<std::uint32_t>(i);
+        }
+    } else {
+        candidates = large_;
+        for (std::int32_t x = range.low_x; x <= range.high_x; ++x) {
+            for (std::int32_t z = range.low_z; z <= range.high_z; ++z) {
+                const auto cell = cells_.find({x, z});
+                if (cell != cells_.end()) {
+                    candidates.insert(candidates.end(), cell->second.begin(), cell->second.end());
+                }
+            }
+        }
+        // A body in several cells was collected several times; the index order is irrelevant here.
+        std::ranges::sort(candidates);
+        const auto duplicates = std::ranges::unique(candidates);
+        candidates.erase(duplicates.begin(), duplicates.end());
+    }
+    std::erase_if(candidates, [this, &box](std::uint32_t index) { return !overlaps(bounds_[index], box); });
+    // Ranks are unique, so this is a total order.
+    std::ranges::sort(candidates, {}, [this](std::uint32_t index) { return ranks_[index]; });
+    out.insert(out.end(), candidates.begin(), candidates.end());
+}
+
+}  // namespace retreat::engine_physics

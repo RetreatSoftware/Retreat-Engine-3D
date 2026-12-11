@@ -258,6 +258,32 @@ The snapshot numbers are 100 fresh copies kept alive; wasm is about as fast as n
 7. (Items 1 and 6 are root rules: `../CLAUDE.md` "C++ rules", Determinism.) Golden hashes include the solver's constants and orders: re-record them only for an intended change. They are not comparable with the Rust `assert.state_hash` values.
 8. Positional aggregate initialisation is a tidy error (`modernize-use-designated-initializers`; root rules): give math types constructors, write other structs with field names.
 
+**Physics library, task P1 (2026-12-11): `engine/retreat_engine_physics/`** (namespace `retreat::engine_physics`, target `retreat_engine_physics`,
+links CoreSDK's `retreat_coresdk_math`; the math rules and the trig names `sine`/`cosine`/`arctangent2` are in CoreSDK `CLAUDE.md` "C++ math").
+Lifted from the spike: shapes and bounds, body storage, broad phase. An Opus advisor reviewed the key design; its changes are in. The narrow phase (P2)
+and solver (P3) attach behind `BodyStore` and `find_pairs`.
+- **Stable solve key (spike finding 1, done).** Every body has a unique `BodyKey` (its entity name, compared as unsigned bytes; a replicated network id
+  can be added behind the type). `BodyStore::rank_of(id)` is the body's index among the live bodies of its kind sorted by key: a pure function of the
+  live key set, so stores built in any order, or one lacking bodies the other has, rank shared bodies alike. `BodyId` is only a slot handle and has
+  **no ordering operators on purpose**. Ranks change on add and remove (renumbered from the changed position, O(n)); never keep one as identity.
+  Duplicate keys (across moving and static) and empty keys are errors (`PhysicsError`, `std::expected`), because a retired body keeps its name until it is
+  removed. Non-finite values are refused at `add` and in the setters (`set_center`, `set_linear_velocity`), so no NaN reaches the sort.
+- **Pair order** (`find_pairs`): sorted by (rank of first, 0 moving / 1 static second, rank of second); in a moving pair `first` has the smaller rank.
+  P2/P3 must orient `collide(a, b)`, the SAT axis hysteresis, the contact cache's walk, island roots and `state.hash` by rank/key, never by slot index.
+- **Broad phase:** every live moving body (sleepers too, so an awake body finds and wakes them) is swept on x by (low x, rank); a pair needs at least one
+  awake moving body. Statics are never swept: `StaticSet` (private) keeps a persistent grid (8 m columns on x and z, `std::map` used for lookup only,
+  results sorted by rank, a static wider than 256 columns on an axis is in a "large" list, a query box wider than that scans every static). Cell numbers
+  come from the clamped `to_i32_floor`. Statics are add-only for now; a copy of `BodyStore` shares them and the first add after a copy duplicates the list
+  (copy on write), so a snapshot is cheap.
+- **Tests (`retreat_engine_physics_test`, all five presets):** pair list equals a brute-force oracle on random scenes, identical for eight shuffled add
+  orders and the reverse, unchanged by removing and re-adding bodies, sleepers, statics across negative cells, huge and far bodies, speed margin, copy on
+  write, errors. **Benchmark** `retreat_engine_physics_bench` (by hand, release): 1000 movers (a quarter asleep) + 1500 statics on 150 m x 150 m:
+  `find_pairs` 0.32 ms median native-release, against 0.59 ms for the spike's sweep over every body (which has no key order); the statics grid saves the
+  sort of 1500 extra entries, which is why the gain is modest here and larger as statics grow. The spike's own numbers (step 3.9 ms for 1000 falling
+  bodies) include the narrow phase and solver, which arrive with P2/P3.
+- **Not done, for the tasks named:** interned key table and plain-data snapshots (P5), disabling statics by map zone (P5), `Intangible`/collision groups
+  in the pair filter (P3/P4), the contact cache and islands (P3). `finite.hpp` (`is_finite`) belongs in CoreSDK `scalar.hpp` once a second library needs it.
+
 ## C++ renderer
 
 Migration task R (the spike, 2026-12-11) in `engine/spikes/render/`: throwaway, for task R1 to lift (in `engine/spikes/`, not the task file's top-level `spikes/`, so it builds with the engine presets; top-level builds only). One lit textured mesh (Fox, unskinned) and one custom WGSL material draw the same on WebGPU natively (Dawn, D3D12), WebGPU in the browser and WebGL2 (`?gpu=webgl2`, and by itself when there is no WebGPU adapter).
