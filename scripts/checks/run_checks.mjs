@@ -12,7 +12,7 @@
 //   node scripts/verify/all.mjs --only <names>        only these gates (and what they need); `browser:` is a prefix
 //   node scripts/verify/all.mjs --skip <names>        all but these
 //   node scripts/verify/all.mjs --list                print the plan, run nothing
-//   --jobs-native <n> --jobs-browser <n>              lane sizes (defaults below)
+//   --jobs-native <n> --jobs-browser <n> --jobs-timing <n>   lane sizes (defaults below)
 //   --keep-going                                      run the timing gates even after a failure
 //   --timing auto|all|none                            timing gates by what changed (default), all, or none
 //   --base <ref>                                      what "changed" is measured against (default origin/main)
@@ -35,6 +35,9 @@ import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timi
 
 /** Browser checks at once (measured by Dungeon-Crawler on 2026-12-08: 4 as fast as 6, 8 failed). */
 export const DEFAULT_BROWSER_JOBS = 4;
+/** Timing gates at once: one (measured 2026-12-10 on a quiet PC, Dungeon-Crawler: with two at once the
+ * browser full loop missed its trade beside the native full loop; they measure real-time play). */
+export const DEFAULT_TIMING_JOBS = 1;
 const HEARTBEAT_MS = 60_000;
 
 /**
@@ -56,6 +59,7 @@ export function parseCheckArguments(argv) {
     keepGoing: false,
     jobsNative: defaultNativeJobs(),
     jobsBrowser: DEFAULT_BROWSER_JOBS,
+    jobsTiming: DEFAULT_TIMING_JOBS,
     timing: "auto",
     base: DEFAULT_BASE,
     passedArgs: null,
@@ -86,6 +90,7 @@ export function parseCheckArguments(argv) {
     else if (option === "--skip") options.skip = list(value(++index, option));
     else if (option === "--jobs-native") options.jobsNative = count(value(++index, option), option);
     else if (option === "--jobs-browser") options.jobsBrowser = count(value(++index, option), option);
+    else if (option === "--jobs-timing") options.jobsTiming = count(value(++index, option), option);
     else if (option === "--base") options.base = value(++index, option);
     else if (option === "--risk") {
       options.risk = value(++index, option);
@@ -230,7 +235,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
     console.error(`${title}: no gate selected`);
     return 2;
   }
-  const poolSizes = { native: options.jobsNative, browser: options.jobsBrowser, timing: 1 };
+  const poolSizes = { native: options.jobsNative, browser: options.jobsBrowser, timing: options.jobsTiming };
   const logDir = join(root, "target", "checks");
   const durationsFile = join(logDir, "durations.json");
   const durations = readDurations(durationsFile);
@@ -240,7 +245,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       const extra = [gate.needs.length ? `needs ${gate.needs.join(",")}` : "", gate.uses.length ? `uses ${gate.uses.join(",")}` : ""].filter(Boolean).join("; ");
       print(`${gate.pool.padEnd(7)} ${gate.name.padEnd(34)} ${commandFor(gate, options).join(" ")}${extra ? `  (${extra})` : ""}`);
     }
-    print(`${gates.length} gates; lanes: native ${poolSizes.native}, browser ${poolSizes.browser}, timing 1`);
+    print(`${gates.length} gates; lanes: native ${poolSizes.native}, browser ${poolSizes.browser}, timing ${poolSizes.timing}`);
     for (const { name, reason } of coveredGates(gates)) print(`skip ${name}: ${reason}`);
     printTimingDecisions(evaluateConditions(gates, root, options), options, print);
     return 0;
@@ -271,7 +276,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       results.set(name, { status: "failed", seconds: 0, note: condition.error });
     }
   }
-  print(`${gates.length} gates; lanes: native ${poolSizes.native} at once, browser ${poolSizes.browser}, timing one at a time at normal priority, the rest below normal; logs in ${logDir}`);
+  print(`${gates.length} gates; lanes: native ${poolSizes.native} at once, browser ${poolSizes.browser}, timing ${poolSizes.timing} at once after the rest at normal priority, the rest below normal; logs in ${logDir}`);
 
   const started = Date.now();
   const running = new Map();
@@ -329,7 +334,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
           print(`SKIP ${name}: ${reason}`);
         }
       }
-      for (const gate of gatesToStart(gates, states, poolSizes, durations)) {
+      for (const gate of gatesToStart(gates, states, poolSizes, durations, { keepGoing: options.keepGoing })) {
         startGate(gate).then((result) => {
           running.delete(gate.name);
           states.set(gate.name, result.status);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { expandGateList } from "./gate_list.mjs";
-import { blockedGates, commandFor, coveredGates, criticalPathSeconds, gatesToStart, selectGates } from "./lane_plan.mjs";
+import { blockedGates, commandFor, coveredGates, criticalPathSeconds, gatesToStart, RUN_ALONE, selectGates } from "./lane_plan.mjs";
 
 /** A gate list shaped like a repository's: tools, Cargo gates on two locks, verify, browser, timing. */
 function sampleGates() {
@@ -57,8 +57,12 @@ test("at the start: one gate per Cargo lock, the longest path first, the tools a
   const gates = sampleGates();
   const durations = { build: 60, test: 400, clippy: 40, "verify:a": 100, "verify:b": 100, "verify:c": 100, "net:native": 200, "net:browser": 250 };
   const started = names(gatesToStart(gates, statesOf(gates), POOLS, durations));
-  // build's path (60 + net:browser 250) and test's (400) both use target-debug: test has the longer path.
-  assert.deepEqual(started, ["test", "web_build", "fmt", "wasm32"]);
+  // build and test both use target-debug. With one timing lane the timing gates queue (450 s together), so
+  // build's path (60 + 450) is longer than test's (400) and build goes first.
+  assert.deepEqual(started, ["build", "web_build", "fmt", "wasm32"]);
+  // Without timing work behind it, the longer test would go first.
+  const noTiming = selectGates(gates, { skip: ["net:"] });
+  assert.deepEqual(names(gatesToStart(noTiming, statesOf(noTiming), POOLS, durations)), ["test", "web_build", "fmt", "wasm32"]);
   // Without durations every gate counts the same, and the build's chain (build -> verify) is longest.
   assert.deepEqual(names(gatesToStart(gates, statesOf(gates), POOLS, {})), ["build", "web_build", "fmt", "wasm32"]);
 });
@@ -66,21 +70,44 @@ test("at the start: one gate per Cargo lock, the longest path first, the tools a
 test("verify scripts fill the native lane but never share a resource", () => {
   const gates = sampleGates();
   const states = statesOf(gates, { fmt: "passed", build: "passed", wasm32: "running", web_build: "running", test: "running" });
-  assert.deepEqual(names(gatesToStart(gates, states, { ...POOLS, native: 8 })), ["verify:a", "verify:b"]);
-  assert.deepEqual(names(gatesToStart(gates, states, { ...POOLS, native: 1 })), ["verify:a"]);
+  const native = (pools) => names(gatesToStart(gates, states, pools).filter((gate) => gate.pool === "native"));
+  assert.deepEqual(native({ ...POOLS, native: 8 }), ["verify:a", "verify:b"]);
+  assert.deepEqual(native({ ...POOLS, native: 1 }), ["verify:a"]);
   states.set("verify:b", "running");
-  assert.deepEqual(names(gatesToStart(gates, states, { ...POOLS, native: 8 })), ["verify:a"]);
+  assert.deepEqual(native({ ...POOLS, native: 8 }), ["verify:a"]);
 });
 
-test("timing gates wait for every other gate, then run one at a time in list order", () => {
+test("timing gates wait for every other gate, then run up to their pool size at once, longest first", () => {
   const gates = sampleGates();
   const allPassed = Object.fromEntries(gates.map((gate) => [gate.name, "passed"]));
   const states = statesOf(gates, { ...allPassed, "net:native": "pending", "net:browser": "pending", "verify:c": "running" });
-  assert.deepEqual(names(gatesToStart(gates, states, POOLS)), []);
+  assert.deepEqual(names(gatesToStart(gates, states, { ...POOLS, timing: 2 })), []);
   states.set("verify:c", "passed");
-  assert.deepEqual(names(gatesToStart(gates, states, POOLS, { "net:browser": 999 })), ["net:native"]);
+  assert.deepEqual(names(gatesToStart(gates, states, { ...POOLS, timing: 1 }, { "net:browser": 999 })), ["net:browser"]);
+  assert.deepEqual(names(gatesToStart(gates, states, { ...POOLS, timing: 2 }, { "net:native": 50, "net:browser": 999 })), ["net:browser", "net:native"]);
   states.set("net:native", "running");
-  assert.deepEqual(names(gatesToStart(gates, states, POOLS)), []);
+  assert.deepEqual(names(gatesToStart(gates, states, { ...POOLS, timing: 1 })), []);
+});
+
+test("a gate that uses RUN_ALONE waits until nothing runs, and nothing starts beside it", () => {
+  const gates = expandGateList(
+    [
+      { name: "build", pool: "cargo", run: ["b"] },
+      { name: "net:a", pool: "timing", needs: ["build"], run: ["a"] },
+      { name: "load", pool: "timing", needs: ["build"], uses: [RUN_ALONE], run: ["l"] },
+      { name: "net:b", pool: "timing", needs: ["build"], run: ["c"] },
+    ],
+    () => [],
+  );
+  const pools = { timing: 2 };
+  const longest = { load: 900, "net:a": 100, "net:b": 100 };
+  // The longest gate runs alone: it starts first, by itself.
+  assert.deepEqual(names(gatesToStart(gates, statesOf(gates, { build: "passed" }), pools, longest)), ["load"]);
+  assert.deepEqual(names(gatesToStart(gates, statesOf(gates, { build: "passed", load: "running" }), pools, longest)), []);
+  // While another gate runs it waits, and the others fill the pool.
+  const busy = statesOf(gates, { build: "passed", "net:a": "running" });
+  assert.deepEqual(names(gatesToStart(gates, busy, pools, longest)), ["net:b"]);
+  assert.deepEqual(names(gatesToStart(gates, statesOf(gates, { build: "passed", "net:a": "passed", "net:b": "passed" }), pools, longest)), ["load"]);
 });
 
 test("a failed need skips its dependents, and any failure skips the timing gates unless keepGoing", () => {
@@ -105,8 +132,20 @@ test("a need left out of the selection skips the gate with the reason", () => {
 
 test("the critical path adds the longest chain of dependents", () => {
   const paths = criticalPathSeconds(sampleGates(), { build: 10, "verify:a": 5, "net:native": 100, "net:browser": 7, web_build: 1 });
-  assert.equal(paths.get("build"), 110);
-  assert.equal(paths.get("web_build"), 31); // 1 + browser:a (unknown: 30)
+  // One timing lane: net:native counts the whole timing queue, 100 + 7.
+  assert.equal(paths.get("build"), 117);
+  assert.equal(criticalPathSeconds(sampleGates(), { build: 10, "verify:a": 5, "net:native": 100, "net:browser": 7, web_build: 1 }, 2).get("build"), 110);
+  assert.equal(paths.get("web_build"), 108); // 1 + net:browser (counts the timing queue, 107)
+});
+
+test("timing gates count at least their share of all timing work, so the build they need starts before a long test", () => {
+  const gates = sampleGates();
+  const durations = { build: 1, test: 235, "verify:a": 80, "net:native": 300, "net:browser": 400 };
+  // Two timing lanes share 700 s: each timing gate counts at least 350, so build's path is 1 + 400.
+  assert.equal(criticalPathSeconds(gates, durations, 2).get("build"), 401);
+  const started = names(gatesToStart(gates, statesOf(gates), { ...POOLS, timing: 2 }, durations));
+  assert.ok(started.includes("build"), "the build goes before the test that shares its Cargo lock");
+  assert.ok(!started.includes("test"));
 });
 
 test("in fast mode the arguments after -- replace the test gate's fastArgs", () => {
