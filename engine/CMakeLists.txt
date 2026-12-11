@@ -13,3 +13,4 @@ if(RETREAT_ENGINE_BUILD_TESTS)
 endif()
 
 add_subdirectory(retreat_engine_probe)
+add_subdirectory(spikes/physics)

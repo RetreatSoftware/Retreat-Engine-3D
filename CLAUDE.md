@@ -173,6 +173,41 @@ The C++ port (`../CPP_MIGRATION_PLAN.md`, tasks in `../CPP_MIGRATION_TASKS.md`) 
 
 **Measured** (12-thread PC): the first `native-debug` configure took 475 s (vcpkg's first-run downloads and gtest, 58 s of it gtest); with vcpkg's binary cache warm, `test` takes 10 to 30 s per preset (`web-release` 37 s). Not yet measured: sccache hit rate on a second clone and the size of `engine/build/` (the check runner's size rule moves to it with task B).
 
+## C++ physics
+
+Spike P (2026-12-11), `engine/spikes/physics/` (throwaway; lift the parts, do not depend on it). It proves the plan's own-physics choice: the `physics_boxes` scene settles as the script describes, a box rain of 200 comes to rest, ten boxes stack and sleep, fast boxes stop at a thin wall, a character walks up a step and a gentle slope and stops at a ledge and a steep one, and state and full hashes are bit-equal on `native-debug`, `native-release`, `web-dev` and `native-asan` (golden constants in `tests/world_test.cpp` and `math_test.cpp`; a target that differs fails its own test run). An Opus advisor reviewed the design and the code.
+
+**Approach (P1-P5 keep unless measured otherwise).**
+- `float` everywhere, own `Vec3`/`Quat`/`Mat3`, own `sin`/`cos`/`atan2` polynomials, own `min_of`/`max_of`/`clamp` (the `std` ones differ for NaN and signed zero). Only `+ - * / sqrt` in the step. The trig belongs in CoreSDK (gameplay yaw needs it too), not in physics.
+- Fixed tick 1/64 s, gravity -9.81, friction 0.5 (0 for a character), restitution 0, density 1: as the Rust build.
+- Broad phase: stateless sort-and-sweep, then pairs sorted by body id. Solve order never follows the broad phase.
+- Box-box: SAT over 15 axes with penalties for edges and for B's faces and **hysteresis on the previous tick's axis** (stored with the contact), then face clipping to 4 points or one edge-edge point. Capsules and balls are a core segment plus radius. Warm starting matches **feature ids**, not positions.
+- Speculative contacts with margin 0.02 + relative speed per tick, capped at 4 m (about 256 m/s); no sweep-based CCD yet. Fast spinning thin bodies can still tunnel.
+- Solver: TGS Soft as Box2D v3 (4 substeps, one biased and one relax iteration, contact 30 Hz, damping 10, push at most 3 m/s), no gyroscopic term.
+- Sleeping by union-find islands (lowest id is the root) after 0.5 s below 0.05 m/s and 0.1 rad/s. `teleport` and `remove` wake what touched the body.
+- State: one value type; static bodies are shared (copy on write), so a snapshot is a plain copy of the moving bodies, contact cache and free list. A rerun from a copy gives the same full hash.
+- Casts: conservative advancement (the distance along a straight path is convex, so Newton steps never pass the hit); the character stepping is a line-for-line port of `character_stepping.rs`. A cast starting in overlap returns distance 0.
+- The step aborts on a non-finite body (a NaN hashes differently on each target).
+
+**Step cost** (box rain, one thread, 12-thread PC; `retreat_engine_physics_spike_bench`, `native-release` and `web-release` under node 24). Averages while the pile forms, median at rest:
+
+| Bodies | Falling, native / wasm | At rest, native / wasm | Snapshot copy, native / wasm |
+|---|---|---|---|
+| 200 | 0.22 / 0.28 ms | 0.03 / 0.02 ms | 30 / 22 µs |
+| 1000 (about 2400 contacts) | 3.9 / 4.6 ms | 0.24 / 0.25 ms | 120 / 117 µs |
+
+The snapshot numbers are 100 fresh copies kept alive; wasm is about as fast as native. The tick budget is 15.6 ms.
+
+**What P1-P5 must change or add** (known gaps of the spike):
+1. **Order by a stable key, not by body id.** Ids follow add order and a free list; a client that creates bodies in another order than the server would solve in another order and be corrected for ever. Use the name or a replicated network id (the Rust engine creates proxies in name order).
+2. A **persistent grid for static bodies** (broad phase and casts scan all statics today; the mines have about 1500) and switching statics off by map zone, waking sleepers that touch them; adding a static under sleepers does not wake them either.
+3. **Seams on tiled floors:** speculative contacts will catch on the side face of the next box. Merge touching coplanar static boxes or filter such normals, and test sliding across a seam. Not tried in the spike.
+4. Casts at past poses (lag compensation), a rotation argument for shape casts, collision groups and `Intangible`, retired bodies that a restore re-enables, `PhysicsVelocityChange`, snapping poses to wire steps, rolling friction or angular damping (balls roll for ever on flat ground).
+5. Snapshots for history: plain-data arrays and interned names (today each copy holds the strings and every contact).
+6. **Check MXCSR** (FTZ/DAZ off) at the start of a step natively: a library can set it on the thread and change the bits; wasm never flushes denormals.
+7. Golden hashes include the solver's constants and orders: re-record them only for an intended change. They are not comparable with the Rust `assert.state_hash` values.
+8. Positional aggregate initialisation is a tidy error (`modernize-use-designated-initializers`): give math types constructors, write other structs with field names.
+
 ## Open decisions (do not assume an answer)
 
 - Netcode details (decisions: WebTransport if testable without a certificate, binary messages, transforms and physics bodies replicated first, see FRAMEWORK.md §12; rollback in `physics_snapshot.rs`: `capture_physics` / `restore_physics` rewind Rapier, rigid-body transforms and `SimulationRng`; bodies spawned in the window are removed, bodies despawned directly in the window refuse the restore with `RollbackError::BodiesDespawned`; bodies are removed with `RemovePhysicsBody`, which retires them and defers the despawn past the window, see the Networking bullet): the model is decided (server-authoritative with client prediction, FRAMEWORK.md §12); transport, serialization, replication contract and test harness are open. Do not implement networking before they are decided.
