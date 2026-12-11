@@ -12,10 +12,13 @@
 //   node scripts/verify/all.mjs --only <names>        only these gates (and what they need); `browser:` is a prefix
 //   node scripts/verify/all.mjs --skip <names>        all but these
 //   node scripts/verify/all.mjs --list                print the plan, run nothing
-//   --jobs-native <n> --jobs-browser <n> --jobs-timing <n>   lane sizes (defaults below)
+//   --jobs-native <n> --jobs-browser <n> --jobs-cpp <n> --jobs-timing <n>   lane sizes (defaults below)
 //   --keep-going                                      run the timing gates even after a failure
 //   --timing auto|all|none                            timing gates by what changed (default), all, or none
 //   --base <ref>                                      what "changed" is measured against (default origin/main)
+//
+// Before building, folders over their size limit are cleaned (`target_size.mjs`: target/ and the C++
+// build folders).
 //
 // Logs: target/checks/<gate>.log (`:` becomes `-`), the summary in target/checks/summary.txt, each
 // passed gate's time in target/checks/durations.json (the next run starts the longest first).
@@ -28,14 +31,16 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, un
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
-import { expandGateList } from "./gate_list.mjs";
+import { POOLS, expandGateList } from "./gate_list.mjs";
 import { applyGatePriority } from "./gate_priority.mjs";
-import { pruneTarget } from "./target_size.mjs";
+import { pruneCppBuilds, pruneTarget } from "./target_size.mjs";
 import { RISK_LEVELS, blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
 import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timing_selection.mjs";
 
 /** Browser checks at once (measured by Dungeon-Crawler on 2026-12-08: 4 as fast as 6, 8 failed). */
 export const DEFAULT_BROWSER_JOBS = 4;
+/** C++ build gates at once: one (each ninja run already uses half the threads; `cpp_gates.mjs`). */
+export const DEFAULT_CPP_JOBS = 1;
 /** Timing gates at once: one (measured 2026-12-10 on a quiet PC, Dungeon-Crawler: with two at once the
  * browser full loop missed its trade beside the native full loop; they measure real-time play). */
 export const DEFAULT_TIMING_JOBS = 1;
@@ -61,6 +66,7 @@ export function parseCheckArguments(argv) {
     jobsNative: defaultNativeJobs(),
     jobsBrowser: DEFAULT_BROWSER_JOBS,
     jobsTiming: DEFAULT_TIMING_JOBS,
+    jobsCpp: DEFAULT_CPP_JOBS,
     timing: "auto",
     base: DEFAULT_BASE,
     passedArgs: null,
@@ -92,6 +98,7 @@ export function parseCheckArguments(argv) {
     else if (option === "--jobs-native") options.jobsNative = count(value(++index, option), option);
     else if (option === "--jobs-browser") options.jobsBrowser = count(value(++index, option), option);
     else if (option === "--jobs-timing") options.jobsTiming = count(value(++index, option), option);
+    else if (option === "--jobs-cpp") options.jobsCpp = count(value(++index, option), option);
     else if (option === "--base") options.base = value(++index, option);
     else if (option === "--risk") {
       options.risk = value(++index, option);
@@ -236,7 +243,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
     console.error(`${title}: no gate selected`);
     return 2;
   }
-  const poolSizes = { native: options.jobsNative, browser: options.jobsBrowser, timing: options.jobsTiming };
+  const poolSizes = { native: options.jobsNative, browser: options.jobsBrowser, cpp: options.jobsCpp, timing: options.jobsTiming };
   const logDir = join(root, "target", "checks");
   const durationsFile = join(logDir, "durations.json");
   const durations = readDurations(durationsFile);
@@ -246,7 +253,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       const extra = [gate.needs.length ? `needs ${gate.needs.join(",")}` : "", gate.uses.length ? `uses ${gate.uses.join(",")}` : ""].filter(Boolean).join("; ");
       print(`${gate.pool.padEnd(7)} ${gate.name.padEnd(34)} ${commandFor(gate, options).join(" ")}${extra ? `  (${extra})` : ""}`);
     }
-    print(`${gates.length} gates; lanes: native ${poolSizes.native}, browser ${poolSizes.browser}, timing ${poolSizes.timing}`);
+    print(`${gates.length} gates; lanes: native ${poolSizes.native}, browser ${poolSizes.browser}, cpp ${poolSizes.cpp}, timing ${poolSizes.timing}`);
     for (const { name, reason } of coveredGates(gates)) print(`skip ${name}: ${reason}`);
     printTimingDecisions(evaluateConditions(gates, root, options), options, print);
     return 0;
@@ -254,6 +261,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
 
   // Before anything builds: a folder over the size limit is cleaned (target_size.mjs).
   pruneTarget(root, print);
+  pruneCppBuilds(root, print);
   mkdirSync(logDir, { recursive: true });
   for (const file of readdirSync(logDir)) if (file.endsWith(".log")) unlinkSync(join(logDir, file));
   // Any finished-task check (every risk) starts from no old pictures, so the ones left are this run's.
@@ -368,7 +376,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
   const passed = gates.filter((gate) => results.get(gate.name)?.status === "passed");
   const gateSeconds = passed.concat(failed).reduce((sum, gate) => sum + results.get(gate.name).seconds, 0);
   lines.push(`summary (${options.fast ? "fast" : !fullRun ? "partial" : options.risk === "high" ? "full" : `${options.risk}-risk`} run, ${new Date().toISOString()})`);
-  for (const pool of ["tool", "cargo", "native", "browser", "timing"]) {
+  for (const pool of POOLS) {
     const inPool = gates.filter((gate) => gate.pool === pool);
     if (inPool.length === 0) continue;
     lines.push(`  ${pool}:`);

@@ -15,7 +15,7 @@
 // `git pull --ff-only` (never push `main` yourself; the runner does).
 
 import { spawn } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, cpSync, openSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -25,15 +25,28 @@ import { enqueue, ensureQueueFolders, isFinal, liveRunnerPid, newSubmissionId, q
 import { git, submissionRef } from "./queue_git.mjs";
 
 const POLL_MS = 5000;
-const DEFAULT_TIMEOUT_MINUTES = 240;
-const RUNNER_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "queue_runner.mjs");
+const DEFAULT_TIMEOUT_MINUTES = 480;
+const CHECKS_FOLDER = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Copies the check scripts into the queue folder and returns the copy's `queue_runner.mjs`. The runner
+ * outlives its starter, which may be a worktree that is removed minutes later: it must neither run from
+ * there nor hold it as its working directory (Windows then cannot delete it).
+ */
+export function copyRunnerCode(folder) {
+  const copy = join(folder, "runner-code");
+  rmSync(copy, { recursive: true, force: true });
+  cpSync(CHECKS_FOLDER, copy, { recursive: true });
+  return join(copy, "queue_runner.mjs");
+}
 
 /** Starts the queue runner in the background when no live runner exists. */
 export function ensureRunner(folder = queueFolder()) {
   if (liveRunnerPid(folder) !== null) return;
   ensureQueueFolders(folder);
+  const runner = copyRunnerCode(folder);
   const fd = openSync(join(folder, "logs", "runner.log"), "a");
-  const child = spawn(process.execPath, [RUNNER_SCRIPT], { detached: true, stdio: ["ignore", fd, fd], windowsHide: true });
+  const child = spawn(process.execPath, [runner], { cwd: folder, detached: true, stdio: ["ignore", fd, fd], windowsHide: true });
   child.unref();
   closeSync(fd);
   console.log(`queue: started the runner (process ${child.pid}; its log is ${join(folder, "logs", "runner.log")})`);

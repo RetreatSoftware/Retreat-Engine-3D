@@ -51,21 +51,27 @@ export function coveredGates(selected) {
 export const RISK_LEVELS = ["low", "medium", "high"];
 
 /**
- * The gate pools each risk level runs (the one mapping). low: what CI runs (fmt, tool tests, build,
- * tests, clippy, the wasm build); medium: plus the native verify scripts (snapshots); high: every pool,
- * browser checks and timing gates included (the full check).
+ * The gate pools each risk level runs (the one mapping). low: what CI runs (formats, tool tests, builds,
+ * tests, lints, the wasm builds); medium: plus the native verify scripts (snapshots) and whatever
+ * gates name `minRisk: "medium"` (C++ ASan); high: every pool, browser checks and timing gates
+ * included (the full check).
  */
 export const RISK_POOLS = {
-  low: ["tool", "cargo"],
-  medium: ["tool", "cargo", "native"],
-  high: ["tool", "cargo", "native", "browser", "timing"],
+  low: ["tool", "cargo", "cpp"],
+  medium: ["tool", "cargo", "cpp", "native"],
+  high: ["tool", "cargo", "cpp", "native", "browser", "timing"],
 };
+
+/** The lowest risk that runs a gate: its `minRisk`, else the lowest risk that runs its pool. */
+export function minRiskOf(gate) {
+  return gate.minRisk ?? RISK_LEVELS.find((level) => RISK_POOLS[level].includes(gate.pool));
+}
 
 /**
  * The gates a run executes, in list order.
  * - fast: the gates of mode "fast" or "both", plus the gates named in `verify` (with their needs).
- * - otherwise: the gates of mode "full" or "both" whose pool the `risk` level runs (`RISK_POOLS`;
- *   default "high": all of them).
+ * - otherwise: the gates of mode "full" or "both" that the `risk` level runs (`RISK_POOLS`, or a
+ *   gate's own `minRisk`; default "high": all of them).
  * - only: just the named gates (names or `prefix:`), plus everything they need.
  * - skip: removes the named gates (a gate that needs a removed gate is then skipped when run).
  * Throws when a selector matches no gate, so a typo does not silently run nothing.
@@ -89,7 +95,7 @@ export function selectGates(gates, { fast = false, verify = [], only = null, ski
   } else if (fast) {
     chosen = gates.filter((gate) => gate.mode !== "full" || matchesSelector(gate.name, verify));
   } else {
-    chosen = gates.filter((gate) => gate.mode !== "fast" && RISK_POOLS[risk].includes(gate.pool));
+    chosen = gates.filter((gate) => gate.mode !== "fast" && RISK_LEVELS.indexOf(minRiskOf(gate)) <= RISK_LEVELS.indexOf(risk));
   }
   const names = new Set();
   const add = (gate) => {

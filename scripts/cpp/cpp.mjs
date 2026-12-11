@@ -3,12 +3,17 @@
 //
 //   node scripts/cpp/cpp.mjs build <preset>        configure and build (engine/CMakePresets.json)
 //   node scripts/cpp/cpp.mjs test <preset>         configure, build, ctest
+//   node scripts/cpp/cpp.mjs test-changed [<base>]  native-debug: only the tests a change since <base>
+//                                                  (default origin/main) can reach; nothing without C++ changes
 //   node scripts/cpp/cpp.mjs format | format-check
 //   node scripts/cpp/cpp.mjs tidy                  clang-tidy over every C++ source (configures native-debug)
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+
+import { changedFiles, DEFAULT_BASE } from "../checks/timing_selection.mjs";
+import { cppChanges, readTargets, requestTargetGraph, selectTests } from "./changed_tests.mjs";
 
 import { ENGINE_DIR, REPOSITORY_ROOT, buildEnvironment, probeToolchain, readPins, toolchainProblems } from "./toolchain.mjs";
 
@@ -16,11 +21,27 @@ const PRESETS = ["native-debug", "native-release", "native-asan", "web-dev", "we
 // The folders that hold C++. Listed so tool downloads inside the checkout (CI's emsdk) are never scanned.
 // The task that adds C++ elsewhere (spikes/) adds its folder here.
 const CPP_ROOTS = ["engine"];
-const USAGE = `usage: cpp.mjs build|test <${PRESETS.join("|")}> | format | format-check | tidy`;
+const USAGE = `usage: cpp.mjs build|test <${PRESETS.join("|")}> | test-changed [<base>] | format | format-check | tidy`;
 
 function fail(message) {
   console.error(`cpp: ${message}`);
   process.exit(1);
+}
+
+const [command, preset] = process.argv.slice(2);
+
+// Decided before the toolchain is touched: a Rust-only --fast check must not configure anything (a
+// configure runs vcpkg, which waits for the PC's one install lock).
+let changed = null;
+if (command === "test-changed") {
+  const found = changedFiles(REPOSITORY_ROOT, preset ?? DEFAULT_BASE);
+  if (Array.isArray(found)) {
+    changed = found;
+    if (cppChanges(changed).length === 0) {
+      console.log("cpp: no C++ change, no C++ test to run");
+      process.exit(0);
+    }
+  } else console.log(`cpp: ${found.error}; running every test`);
 }
 
 const pins = readPins();
@@ -42,6 +63,10 @@ function configure(preset) {
   const configured = existsSync(join(buildDir, "build.ninja"));
   const current = existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp;
   if (configured && current) return;
+  const query = requestTargetGraph(buildDir);
+  mkdirSync(dirname(query), { recursive: true });
+  writeFileSync(query, "");
+  console.log(`cpp: configuring ${preset} (vcpkg installs here; it waits while another session's install holds the PC's lock)`);
   run("cmake", ["--preset", preset, ...(configured ? ["--fresh"] : [])]);
   mkdirSync(buildDir, { recursive: true });
   writeFileSync(stampFile, stamp);
@@ -70,13 +95,26 @@ function compiledSources(databaseFile) {
   return new Set(entries.map((entry) => resolve(entry.directory, entry.file).toLowerCase()));
 }
 
-const [command, preset] = process.argv.slice(2);
 const llvmBin = join(env.RETREAT_LLVM_ROOT, "bin");
 
 if (command === "build" || command === "test") {
   if (!PRESETS.includes(preset)) fail(USAGE);
   build(preset);
   if (command === "test") run("ctest", ["--preset", preset]);
+} else if (command === "test-changed") {
+  configure("native-debug");
+  const targets = readTargets(join(ENGINE_DIR, "build", "native-debug"));
+  const selected = changed && targets ? selectTests(changed, targets) : { all: true };
+  if (selected.all) {
+    run("cmake", ["--build", "--preset", "native-debug"]);
+    run("ctest", ["--preset", "native-debug"]);
+  } else if (selected.tests.length === 0) {
+    console.log("cpp: no test links the changed files");
+  } else {
+    console.log(`cpp: testing ${selected.tests.join(", ")}`);
+    run("cmake", ["--build", "--preset", "native-debug", "--target", ...selected.tests]);
+    run("ctest", ["--preset", "native-debug", "-R", `^(${selected.tests.join("|")})$`]);
+  }
 } else if (command === "format" || command === "format-check") {
   const mode = command === "format" ? ["-i"] : ["--dry-run", "--Werror"];
   run(join(llvmBin, "clang-format.exe"), [...mode, ...sources(["cpp", "hpp"])], REPOSITORY_ROOT);

@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { folderBytes, mustClean, TARGET_LIMIT_BYTES } from "./target_size.mjs";
+import { folderBytes, mustClean, pruneCppBuilds, TARGET_LIMIT_BYTES } from "./target_size.mjs";
 
 test("a folder's size counts every file below it", () => {
   const dir = mkdtempSync(join(tmpdir(), "retreat-target-size-"));
@@ -22,4 +22,32 @@ test("only a folder over the limit is cleaned", () => {
   assert.equal(mustClean(TARGET_LIMIT_BYTES), false);
   assert.equal(mustClean(TARGET_LIMIT_BYTES + 1), true);
   assert.equal(mustClean(10, 5), true);
+});
+
+function builtRepository() {
+  const root = mkdtempSync(join(tmpdir(), "retreat-cpp-size-"));
+  for (const [folder, bytes] of [["native-debug", 100], ["web-dev", 100], ["vcpkg_installed", 300]]) {
+    mkdirSync(join(root, "engine", "build", folder), { recursive: true });
+    writeFileSync(join(root, "engine", "build", folder, "build.ninja"), Buffer.alloc(bytes));
+  }
+  return root;
+}
+const there = (root, folder) => existsSync(join(root, "engine", "build", folder));
+const prune = (root, limit) => {
+  const printed = [];
+  pruneCppBuilds(root, (line) => printed.push(line), limit);
+  return printed;
+};
+
+test("a C++ build folder over the limit loses its preset folders and keeps the dependencies", () => {
+  const root = builtRepository();
+  try {
+    assert.deepEqual(prune(root, 500), []);
+    assert.match(prune(root, 400)[0], /^engine\/build\/ is .* removing the preset folders$/);
+    assert.deepEqual([there(root, "native-debug"), there(root, "web-dev"), there(root, "vcpkg_installed")], [false, false, true]);
+    prune(root, 200); // the dependencies alone are over the limit
+    assert.equal(there(root, ""), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

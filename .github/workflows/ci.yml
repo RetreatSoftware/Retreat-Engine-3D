@@ -91,11 +91,17 @@ jobs:
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$PIN_LLVM/${name/+/%2B}"
           mkdir -p "C:/retreat-tools/llvm-$PIN_LLVM"
           /c/Windows/System32/tar.exe -xf "$RUNNER_TEMP/llvm.tar.xz" -C "C:/retreat-tools/llvm-$PIN_LLVM" --strip-components=1
-      - uses: actions/cache@v4
+      # vcpkg's binary cache: restored here and saved after the C++ steps even when the job fails or a newer
+      # push cancels it. A cold Dawn build takes about 25 minutes; without this a cancelled run cached nothing.
+      # The run id in the key lets a partial cache be completed by a later run.
+      - uses: actions/cache/restore@v4
+        id: vcpkg-cache
         with:
           path: C:/vcpkg-binary-cache
-          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}
-          restore-keys: vcpkg-
+          key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/vcpkg-configuration.json', 'engine/cmake/triplets/**', 'engine/cmake/vcpkg-ports/**', 'engine/toolchain.json') }}-
+            vcpkg-
       - name: Check out and bootstrap the pinned vcpkg
         shell: bash
         run: |
@@ -110,3 +116,8 @@ jobs:
       - run: node scripts/cpp/cpp.mjs tidy
       - run: node scripts/cpp/cpp.mjs test native-debug
       - run: node scripts/cpp/cpp.mjs test web-dev
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: C:/vcpkg-binary-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
