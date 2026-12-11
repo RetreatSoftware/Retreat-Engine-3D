@@ -171,7 +171,11 @@ The C++ port (`../CPP_MIGRATION_PLAN.md`, tasks in `../CPP_MIGRATION_TASKS.md`) 
 
 **CI:** job `cpp` in `ci.yml` (`windows-2025-vs2026`: same presets and STL as the PC) runs the toolchain check, format check, tidy, native-debug and web-dev tests, with sccache and a vcpkg binary cache. CI uses the runner image's MSVC toolset: when the image drops 14.52 the toolchain check fails, and the pin is raised (here, `toolchain.json`, the triplet) together with the PC's. No Linux job yet; add one when the server must run on Linux.
 
-**Measured** (12-thread PC): the first `native-debug` configure took 475 s (vcpkg's first-run downloads and gtest, 58 s of it gtest); with vcpkg's binary cache warm, `test` takes 10 to 30 s per preset (`web-release` 37 s). Not yet measured: sccache hit rate on a second clone and the size of `engine/build/` (the check runner's size rule moves to it with task B).
+**sccache across checkouts:** a second checkout hits only when each checkout is its own entry of `SCCACHE_BASEDIRS`, as the queue clones are (measured: 15 of 15 compiles hit across all presets). Two worktrees under one base directory never hit each other (0 of 15): their relative paths hold the worktree name.
+
+**One vcpkg at a time:** every install on the PC takes `C:/vcpkg`'s lock and waits for it (`--x-wait-for-lock`), so a first configure can sit silent for as long as another session's dependency build takes (48 min once, during the phase 0 spikes). It is not hung; do not kill it.
+
+**Measured** (12-thread PC): the very first `native-debug` configure took 475 s (vcpkg's first-run downloads and gtest, 58 s of it gtest); in an existing build folder `test` takes 10 to 30 s per preset (`web-release` 37 s); a rebuild served by sccache 8 to 19 s per preset. `engine/build/` after a test run of all five presets: 110 MB (probe and gtest only; the check runner's size rule moves to it with task B).
 
 ## Open decisions (do not assume an answer)
 
