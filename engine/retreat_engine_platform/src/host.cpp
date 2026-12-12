@@ -10,6 +10,7 @@
 #include "retreat_engine_core/engine_install.hpp"
 #include "retreat_engine_core/pending_work.hpp"
 #include "retreat_engine_core/script_status.hpp"
+#include "retreat_engine_core/store_install.hpp"
 #include "retreat_engine_platform/render_host.hpp"
 
 namespace retreat::engine_platform {
@@ -41,6 +42,9 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(const e
     if (has_script) {
         engine_core::install_command_script(app, engine_core::CommandScript::from_text(script->name, script->text));
     }
+    // After the script: under one, saves and records are in memory.
+    engine_core::install_engine_saves(app);
+    engine_core::install_engine_records(app, engine_core::record_location(options, has_file_system));
     if (add_game_plugins != nullptr) {
         add_game_plugins(app);
     }

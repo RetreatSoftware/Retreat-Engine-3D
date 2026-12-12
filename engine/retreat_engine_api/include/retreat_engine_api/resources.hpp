@@ -3,6 +3,7 @@
 // Not iterated by type: nothing here depends on hash order.
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -94,6 +95,20 @@ public:
     template <class T>
     [[nodiscard]] bool contains() {
         return try_get<T>() != nullptr;
+    }
+
+    // Destroys the resource of type `T` (a network client drops its record store); true if there was one. References
+    // to it end.
+    template <class T>
+    bool remove() {
+        const std::type_index key(typeid(std::remove_const_t<T>));
+        const auto existing = slots_.find(key);
+        if (existing == slots_.end()) {
+            return false;
+        }
+        slots_.erase(existing);
+        order_.erase(std::ranges::find(order_, key));
+        return true;
     }
 
 private:

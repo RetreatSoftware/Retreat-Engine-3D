@@ -1,0 +1,21 @@
+use serde_json::{json, Value};
+fn main() {
+    let mut bits: Vec<u64> = vec![];
+    for b in [0.0f64, -0.0, 1.0, 0.1, 1.5, 1e15, 1e16, 1e21, 1e-5, 1e-6, 1e-7, 1.5e-7, 5e-324, f64::MAX, f64::MIN_POSITIVE, 9007199254740993.0, 9007199254740994.0, 1e23, 123456789.125, 0.00001234, 999999999999999.0, 99999999999999.9, 0.3, 2.5e-5, 4.35, 100.0, 1e100, 123456789012345680.0] { bits.push(b.to_bits()); }
+    for e in 0u64..2047 { bits.push((e << 52) | 1); bits.push(e << 52); }
+    for k in -1074i32..1024 { bits.push(2f64.powi(k).to_bits()); }
+    let mut s: u64 = 0x1234567;
+    let mut next = || { s ^= s << 13; s ^= s >> 7; s ^= s << 17; s };
+    for _ in 0..3000 { let v = f64::from_bits(next()); if v.is_finite() { bits.push(v.to_bits()); } }
+    for _ in 0..2000 { let f = f32::from_bits(next() as u32); if f.is_finite() { bits.push((f as f64).to_bits()); } }
+    let mut out = vec![];
+    for b in bits { let v = f64::from_bits(b); out.push(json!([format!("{:016x}", b), serde_json::to_string(&Value::from(v)).unwrap()])); }
+    std::fs::write("float_text.json", serde_json::to_string(&out).unwrap()).unwrap();
+
+    let cases: Vec<&str> = vec!["", " ", "{", "[", "[1,]", "{\"a\":1,}", "[1 2]", "{\"a\" 1}", "{1:2}", "1 2", "tru", "NaN", "01", "1.", "1.x", "-", "-x", "1e", "1ex", "1e400", "[\n1,\n  x]", "\"abc", "\"\\x\"", "\"\\ud83d\"", "\"\\ude00\"", "\"\\ud83d\\u0041\"", "\"a\u{1}\"", "\u{feff}{}", "\r\n[1,\r\n2,]", "nul", "nulll", "{\"a\":}", "[,1]", "{,}", "[1,,2]", "+1", ".5", "0x10", "-0", "-0.0", "1E5", "1e+2", "1e-400", "-1e-400", "18446744073709551615", "18446744073709551616", "-9223372036854775808", "-9223372036854775809", "[1.0,2,3e2]", "{\"b\":1,\"a\":2,\"a\":3}", "\"\\u00e9\\u20ac\\ud83d\\ude00\"", "\"\\/\"", "  [ ]  ", "{ }", "\"\\u12g4\"", "\"\\u12", "[\"a\" \"b\"]", "{\"a\":1 \"b\":2}", "true false", "[1]]", "}", "]", ":", "\"\t\"", "1.5e", "1.5e+", "-01", "00", "0.0e0", "123456789012345678901234567890", "1e2147483648", "1e2147483647", "1e99999999999", "1e99999999999999999999", "10e2147483647", "0.0000001e-2147483648", "0e99999999999", "-1e99999999999", "1e-99999999999", "0.0e2147483648", "1e-2147483649", "1.5e99999", "1e100000", "1e-100000", "0e0", "1e308", "1e309", "-1e309", "2e-325", "4.9e-324"];
+    let mut res = vec![];
+    for c in cases { match serde_json::from_str::<Value>(c) { Ok(v) => res.push(json!({"text": c, "written": serde_json::to_string(&v).unwrap()})), Err(e) => res.push(json!({"text": c, "error": e.to_string()})) } }
+    let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+    for n in [127usize, 128] { let c = deep(n); match serde_json::from_str::<Value>(&c) { Ok(v) => res.push(json!({"text": c, "written": serde_json::to_string(&v).unwrap()})), Err(e) => res.push(json!({"text": c, "error": e.to_string()})) } }
+    std::fs::write("parse_cases.json", serde_json::to_string(&res).unwrap()).unwrap();
+}

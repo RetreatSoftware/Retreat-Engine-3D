@@ -169,6 +169,11 @@ public:
     [[nodiscard]] bool has_resource() {
         return resources_.contains<T>();
     }
+    // Destroys the resource of type `T`; true if there was one.
+    template <class T>
+    bool remove_resource() {
+        return resources_.remove<T>();
+    }
 
 private:
     template <class T>

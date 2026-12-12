@@ -14,6 +14,7 @@ endif()
 
 add_subdirectory(retreat_engine_probe)
 add_subdirectory(retreat_engine_api)
+add_subdirectory(retreat_engine_store)
 add_subdirectory(retreat_engine_core)
 add_subdirectory(retreat_engine_nav)
 add_subdirectory(retreat_engine_physics)
