@@ -1,10 +1,13 @@
 #include "retreat_engine_platform/render_host.hpp"
 
+#include <chrono>
+#include <format>
 #include <string>
 #include <utility>
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/time.hpp"
+#include "retreat_engine_core/app_exit.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_log.hpp"
 #include "retreat_engine_core/pending_work.hpp"
@@ -48,8 +51,8 @@ CommandResult clear_color_command(World& world, const CommandArgs& args) {
     return CommandOutcome::proceed();
 }
 
-// `render.test_cube <on|off>`.
-CommandResult test_cube_command(World& world, const CommandArgs& args) {
+// `render.test_cube <on|off>` and `render.test_scene <on|off>`.
+CommandResult switch_setting(World& world, const CommandArgs& args, bool RenderSettings::* setting) {
     if (const auto count = args.expect_count(1); !count) {
         return std::unexpected(count.error());
     }
@@ -60,13 +63,112 @@ CommandResult test_cube_command(World& world, const CommandArgs& args) {
     if (*mode != "on" && *mode != "off") {
         return std::unexpected(args.failure("expected `on` or `off`, got `" + *mode + "`"));
     }
-    world.resource<RenderSettings>().cube_shown = *mode == "on";
+    world.resource<RenderSettings>().*setting = *mode == "on";
+    return CommandOutcome::proceed();
+}
+
+CommandResult test_cube_command(World& world, const CommandArgs& args) {
+    return switch_setting(world, args, &RenderSettings::cube_shown);
+}
+
+CommandResult test_scene_command(World& world, const CommandArgs& args) {
+    return switch_setting(world, args, &RenderSettings::field_shown);
+}
+
+// `render.test_instances <count>`.
+CommandResult test_instances_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(1); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto instances = args.parse<std::uint32_t>(0, "count");
+    if (!instances) {
+        return std::unexpected(instances.error());
+    }
+    if (*instances > engine_render::max_test_instances) {
+        return std::unexpected(args.failure("at most " + std::to_string(engine_render::max_test_instances) +
+                                            " instances, got " + std::to_string(*instances)));
+    }
+    world.resource<RenderSettings>().instances = *instances;
+    return CommandOutcome::proceed();
+}
+
+// `render.resize <width> <height>`: what a window resize does, for scripts.
+CommandResult resize_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(2); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto width = args.parse<std::uint32_t>(0, "width");
+    const auto height = args.parse<std::uint32_t>(1, "height");
+    for (const auto* side : {&width, &height}) {
+        if (!*side) {
+            return std::unexpected(side->error());
+        }
+        if (**side < 1 || **side > 4096) {
+            return std::unexpected(args.failure("a side must be between 1 and 4096, got " + std::to_string(**side)));
+        }
+    }
+    resize_render(world, *width, *height);
+    return CommandOutcome::proceed();
+}
+
+void add_scene(World& world, RenderHost& host) {
+    const auto& settings = world.resource<const RenderSettings>();
+    const std::uint64_t tick = world.resource<const engine_api::FixedTime>().tick();
+    host.renderer->set_clear_color(settings.clear_r, settings.clear_g, settings.clear_b);
+    host.scene->add_to(*host.renderer, {.cube = settings.cube_shown,
+                                        .field = settings.field_shown,
+                                        .instances = settings.instances,
+                                        .angle = static_cast<float>(tick) * cube_turn_per_tick});
+}
+
+// `render.benchmark <frames>`: draws the current picture `frames` times in a row and logs the wall time per frame.
+// Natively it waits for the GPU to finish; a browser cannot wait, so there it is the CPU time of submitting.
+CommandResult benchmark_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(1); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto frames = args.parse<std::uint32_t>(0, "frames");
+    if (!frames) {
+        return std::unexpected(frames.error());
+    }
+    if (*frames < 1 || *frames > 10000) {
+        return std::unexpected(args.failure("frames must be between 1 and 10000, got " + std::to_string(*frames)));
+    }
+    auto& host = world.resource<RenderHost>();
+    if (host.device == nullptr) {
+        return std::unexpected(args.failure("this app draws nothing (--no-render)"));
+    }
+    const auto draw_one = [&world, &host] {
+        add_scene(world, host);
+        host.renderer->render_frame();
+        host.device->end_frame();
+    };
+    const auto wait_for_gpu = [&host] {
+        if (!engine_core::platform_is_web) {
+            host.device->read_pixels(host.renderer->color(), [](const engine_gpu::Pixels&) {});
+        }
+    };
+    draw_one();  // pipelines and buffers are made before the clock starts
+    wait_for_gpu();
+    const auto start = std::chrono::steady_clock::now();
+    for (std::uint32_t frame = 0; frame < *frames; ++frame) {
+        draw_one();
+    }
+    wait_for_gpu();
+    const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+    engine_core::log_info(world, std::format("perf-render-benchmark frames={} ms_per_frame={:.3f} adapter={}", *frames,
+                                             elapsed.count() / *frames, host.device->adapter_name()));
     return CommandOutcome::proceed();
 }
 
 // The captured frame: encode, store, and give the script its wait back (or fail it with the reason).
-void finish_snapshot(World& world, const std::string& name, const engine_gpu::Pixels& pixels) {
+void finish_snapshot(World& world, const ReadbackInbox::Entry& entry) {
     auto& pending = world.resource<engine_core::PendingCommandWork>();
+    const std::string& name = entry.name;
+    const engine_gpu::Pixels& pixels = entry.pixels;
+    if (entry.epoch != pending.epoch()) {
+        return;  // the wait for it timed out
+    }
     const std::vector<std::uint8_t> png = engine_gpu::encode_png(pixels);
     if (png.empty()) {
         pending.fail("snapshot `" + name + "`: the frame could not be encoded as a PNG (" +
@@ -90,35 +192,35 @@ void draw_frame(World& world) {
     if (!host.presents && requests.pending.empty()) {
         return;
     }
-    const auto& settings = world.resource<const RenderSettings>();
-    const std::uint64_t tick = world.resource<const engine_api::FixedTime>().tick();
-    host.renderer->render({.clear_r = settings.clear_r,
-                           .clear_g = settings.clear_g,
-                           .clear_b = settings.clear_b,
-                           .cube_shown = settings.cube_shown,
-                           .cube_angle = static_cast<float>(tick) * cube_turn_per_tick});
+    add_scene(world, host);
+    host.renderer->render_frame();
     if (host.presents) {
-        host.device->present(host.renderer->color());
+        host.renderer->present();
+    } else {
+        host.device->end_frame();
     }
-    // A GPU error (a shader that does not compile, a validation failure) fails the script instead of drawing nothing.
+    // A GPU error (a lost device, a shader that does not compile, a validation failure) is never silent: it fails
+    // the script, or ends an app that runs none.
     if (const std::string error = host.device->error(); !error.empty() && !host.error_reported) {
         host.error_reported = true;
         engine_core::fail_running_script(world, "gpu error: " + error);
         engine_core::log_error(world, "gpu error: " + error);
+        engine_core::request_exit_failure(world);
     }
     // The callback runs now (native) or on a later frame (browser); it only parks the pixels (ReadbackInbox).
+    const std::uint64_t epoch = world.resource<engine_core::PendingCommandWork>().epoch();
     for (std::string& name : std::exchange(requests.pending, {})) {
         host.device->read_pixels(host.renderer->color(),
-                                 [inbox = host.inbox, name = std::move(name)](engine_gpu::Pixels pixels) {
-                                     inbox->done.emplace_back(name, std::move(pixels));
+                                 [inbox = host.inbox, epoch, name = std::move(name)](engine_gpu::Pixels pixels) {
+                                     inbox->done.push_back({.name = name, .epoch = epoch, .pixels = std::move(pixels)});
                                  });
     }
 }
 
 void finish_snapshots(World& world) {
-    auto done = std::exchange(world.resource<RenderHost>().inbox->done, {});
-    for (const auto& [name, pixels] : done) {
-        finish_snapshot(world, name, pixels);
+    const auto done = std::exchange(world.resource<RenderHost>().inbox->done, {});
+    for (const ReadbackInbox::Entry& entry : done) {
+        finish_snapshot(world, entry);
     }
 }
 
@@ -127,7 +229,8 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
     RenderHost host;
     host.presents = presents;
     if (device != nullptr) {
-        host.renderer = std::make_unique<FrameRenderer>(*device, default_render_width, default_render_height);
+        host.renderer = std::make_unique<engine_render::Renderer>(*device, default_render_width, default_render_height);
+        host.scene = std::make_unique<engine_render::TestScene>(*device);
     }
     host.device = std::move(device);
     world.insert_resource(std::move(host));
@@ -135,6 +238,11 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
     install_snapshot_command(app);
     engine_api::register_command(app, "render.clear_color", "render.clear_color <r> <g> <b>", &clear_color_command);
     engine_api::register_command(app, "render.test_cube", "render.test_cube <on|off>", &test_cube_command);
+    engine_api::register_command(app, "render.test_scene", "render.test_scene <on|off>", &test_scene_command);
+    engine_api::register_command(app, "render.test_instances", "render.test_instances <count>",
+                                 &test_instances_command);
+    engine_api::register_command(app, "render.resize", "render.resize <width> <height>", &resize_command);
+    engine_api::register_command(app, "render.benchmark", "render.benchmark <frames>", &benchmark_command);
     app.declare_set(engine_api::Schedule::PostUpdate, engine_api::set_desc(std::string(render_systems_set)));
     app.add_system(engine_api::Schedule::PostUpdate, engine_api::system_desc("render.draw_frame", &draw_frame, {}, {},
                                                                              {std::string(render_systems_set)}));
@@ -143,6 +251,12 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
 }
 
 }  // namespace
+
+void resize_render(engine_api::World& world, std::uint32_t width, std::uint32_t height) {
+    if (auto& host = world.resource<RenderHost>(); host.renderer != nullptr) {
+        host.renderer->resize(width, height);
+    }
+}
 
 void install_render_host(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> device, bool presents) {
     app.install("engine.render_host", &install_once, std::move(device), presents);

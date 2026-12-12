@@ -1,0 +1,15 @@
+# The C++ renderer core (task R1) on every backend: many meshes with textures, shadows, multisampling, a blended
+# pane, instanced draws and a resize. Look at every picture.
+render.clear_color 0.35 0.5 0.7
+wait 20
+render.test_cube off
+render.test_scene on
+snapshot cpp_render_scene
+render.test_instances 1000
+snapshot cpp_render_instances
+render.test_instances 0
+render.resize 640 640
+snapshot cpp_render_resized
+render.resize 1280 720
+snapshot cpp_render_restored
+quit

@@ -324,7 +324,7 @@ void hold_time_while_script_waits(World& world) {
     if (script.failure()) {
         return;
     }
-    const auto& pending = world.resource<PendingCommandWork>();
+    auto& pending = world.resource<PendingCommandWork>();
     const bool is_busy = pending.is_busy();
     if (pending.progress() != script.progress_seen) {
         script.progress_seen = pending.progress();
@@ -345,6 +345,10 @@ void hold_time_while_script_waits(World& world) {
             "); " + script.wait_frames.describe() +
             " (for `snapshot`: is a camera rendering to the window or offscreen image?)";
         fail_script(world, script, script.last_line_number(), message);
+        // The script is over but the app may live on (a browser page): nobody waits for the stuck work any more, so
+        // later commands must neither wait for it nor find time still paused.
+        pending.abandon();
+        virtual_time.resume();
     }
 }
 

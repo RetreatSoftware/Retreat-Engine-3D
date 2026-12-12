@@ -28,6 +28,14 @@ public:
     // finished here.
     void report_failure(std::string_view message);
 
+    // Gives up on everything in flight (it timed out): the count goes back to zero and `epoch` changes, so a late
+    // completion of the abandoned work can tell that nobody waits for it any more and must not call `finish` or
+    // `fail` (that would end someone else's wait).
+    void abandon();
+    [[nodiscard]] std::uint64_t epoch() const {
+        return epoch_;
+    }
+
     // True while some work has started and not finished.
     [[nodiscard]] bool is_busy() const {
         return in_flight_ > 0;
@@ -43,6 +51,7 @@ private:
     std::uint32_t in_flight_ = 0;
     std::vector<std::string> failures_;
     std::uint64_t progress_ = 0;
+    std::uint64_t epoch_ = 0;
 };
 
 }  // namespace retreat::engine_core

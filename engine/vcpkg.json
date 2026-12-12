@@ -30,6 +30,7 @@
     "cgltf",
     "stb",
     "glm",
+    { "name": "glslang", "platform": "!emscripten" },
     "rmlui",
     "entt",
     "nlohmann-json"

@@ -1,10 +1,17 @@
-// The engine's one graphics interface (lifted from spike R by task E3; task R1 extends it). Two backends:
-// WebGPU (webgpu.h: Dawn natively, emdawnwebgpu in the browser) and WebGL2 (browser only).
-// Conventions are WebGPU's: texture origin top-left, clip z in [0, 1], CCW front faces.
-// WebGL2 limits are the baseline: uniform buffers only, no storage buffers, no compute.
+// The engine's one graphics interface. `GpuDevice` is the validating front: it owns the handles, the descriptors and
+// the rules (the same on every backend), and calls a thin backend (src/backend.hpp): WebGPU (Dawn natively,
+// emdawnwebgpu in the browser) or WebGL2 (browser only).
+//
+// Errors: a wrong call (stale handle, missing binding, feedback loop, over a baseline limit) is a programming error:
+// the call does nothing, returns a null handle where it returns one, and the first message is kept in `error()`,
+// which the host checks every frame. A lost device is reported there too and is not recovered: restart the app (or
+// reload the page).
+//
+// Lifetime: `destroy` invalidates the handle at once; the backend object is released by the next `end_frame`, so a
+// pass being recorded never loses what it draws with. Destroying a resource also invalidates every bind group that
+// uses it. The destructor releases everything.
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -13,163 +20,76 @@
 #include <string>
 #include <vector>
 
+#include "retreat_engine_gpu/gpu_types.hpp"
+
 namespace retreat::engine_gpu {
 
 enum class BackendKind : std::uint8_t { WebGpu, WebGl2 };
 
-struct BufferId {
-    std::uint32_t id = 0;
-};
-struct TextureId {
-    std::uint32_t id = 0;
-};
-struct SamplerId {
-    std::uint32_t id = 0;
-};
-struct PipelineId {
-    std::uint32_t id = 0;
-};
-struct BindGroupId {
-    std::uint32_t id = 0;
-};
-
-enum class BufferUsage : std::uint8_t { Vertex, Index, Uniform };
-
-enum class TextureFormat : std::uint8_t { Rgba8Unorm, Rgba8UnormSrgb, Depth24Plus };
-
-enum class TextureUsage : std::uint8_t { Sampled, RenderTarget };
-
-struct TextureDesc {
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    TextureFormat format = TextureFormat::Rgba8Unorm;
-    TextureUsage usage = TextureUsage::Sampled;
-};
-
-struct SamplerDesc {
-    bool linear = true;
-    bool repeat = true;
-};
-
-enum class VertexFormat : std::uint8_t { Float32x2, Float32x3, Float32x4, Unorm8x4 };
-
-struct VertexAttribute {
-    std::uint32_t location = 0;
-    VertexFormat format = VertexFormat::Float32x3;
-    std::uint32_t offset = 0;
-};
-
-struct VertexBufferLayout {
-    std::uint32_t stride = 0;
-    bool per_instance = false;
-    std::vector<VertexAttribute> attributes{};
-};
-
-/// Names the GLSL that Tint wrote for a binding, so the WebGL2 backend can find it.
-enum class BindingKind : std::uint8_t { Uniform, Texture, Sampler };
-
-struct BindingLayout {
-    std::uint32_t binding = 0;  // @group(0) @binding(n)
-    BindingKind kind = BindingKind::Uniform;
-    /// The WGSL variable's name. Tint's GLSL names combined samplers after it (WebGL2).
-    std::string name{};
-};
-
-/// One WGSL source, plus the GLSL ES 3.00 that the build translated from it (empty natively).
-struct ShaderSource {
-    std::string wgsl{};
-    std::string glsl_vertex{};
-    std::string glsl_fragment{};
-};
-
-struct PipelineDesc {
-    ShaderSource shader{};  // entry points `vs_main` and `fs_main`
-    std::vector<VertexBufferLayout> vertex_buffers{};
-    std::vector<BindingLayout> bindings{};
-    TextureFormat color_format = TextureFormat::Rgba8Unorm;
-    bool depth = true;
-    /// Source over destination with premultiplied alpha (UI); off: opaque.
-    bool blend_premultiplied = false;
-    bool cull_back_faces = true;
-};
-
-struct BindGroupEntry {
-    std::uint32_t binding = 0;
-    BufferId buffer{};    // Uniform
-    TextureId texture{};  // Texture
-    SamplerId sampler{};  // Sampler
-};
-
-struct PassDesc {
-    TextureId color{};  // a RenderTarget texture
-    TextureId depth{};  // a Depth24Plus RenderTarget texture; id 0: no depth attachment
-    std::array<float, 4> clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
-};
-
-struct ScissorRect {
-    std::uint32_t x = 0;
-    std::uint32_t y = 0;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-};
-
-struct Draw {
-    PipelineId pipeline{};
-    BindGroupId bind_group{};
-    std::vector<BufferId> vertex_buffers{};
-    std::uint32_t vertex_count = 0;
-    std::uint32_t instance_count = 1;
-    /// With an index buffer (32-bit indices) `index_count` indices from `first_index` are drawn
-    /// instead of `vertex_count` vertices.
-    BufferId index_buffer{};
-    std::uint32_t first_index = 0;
-    std::uint32_t index_count = 0;
-    /// Only pixels inside it are written, in target pixels from the top left; clipped to the target
-    /// by the caller. Width or height 0: the whole target.
-    ScissorRect scissor{};
-};
-
-/// RGBA8 rows, top row first.
-struct Pixels {
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    std::vector<std::uint8_t> rgba{};
-};
+class GpuBackend;
 
 class GpuDevice {
 public:
-    GpuDevice() = default;
+    explicit GpuDevice(std::unique_ptr<GpuBackend> backend);
     GpuDevice(const GpuDevice&) = delete;
     GpuDevice& operator=(const GpuDevice&) = delete;
     GpuDevice(GpuDevice&&) = delete;
     GpuDevice& operator=(GpuDevice&&) = delete;
-    virtual ~GpuDevice() = default;
+    ~GpuDevice();
 
-    [[nodiscard]] virtual BackendKind backend() const = 0;
+    [[nodiscard]] BackendKind backend() const;
     /// The adapter or GL renderer name, for logs.
-    [[nodiscard]] virtual std::string adapter_name() const = 0;
+    [[nodiscard]] std::string adapter_name() const;
 
-    virtual BufferId create_buffer(BufferUsage usage, std::span<const std::byte> data) = 0;
-    virtual void write_buffer(BufferId buffer, std::span<const std::byte> data) = 0;
-    /// The id must not be used again. Call after the last `render` that draws with it.
-    virtual void destroy_buffer(BufferId buffer) = 0;
-    virtual void destroy_texture(TextureId texture) = 0;
-    virtual void destroy_bind_group(BindGroupId group) = 0;
-    /// `rgba` is empty for render targets.
-    virtual TextureId create_texture(const TextureDesc& desc, std::span<const std::uint8_t> rgba) = 0;
-    virtual SamplerId create_sampler(const SamplerDesc& desc) = 0;
-    virtual PipelineId create_pipeline(const PipelineDesc& desc) = 0;
-    virtual BindGroupId create_bind_group(PipelineId pipeline, std::span<const BindGroupEntry> entries) = 0;
+    /// `size` bytes, zeroed.
+    BufferId create_buffer(BufferUsage usage, std::size_t size);
+    /// A buffer holding `data`.
+    BufferId create_buffer(BufferUsage usage, std::span<const std::byte> data);
+    /// `offset` is a multiple of 4. Passes recorded before this call keep the old contents.
+    void write_buffer(BufferId buffer, std::span<const std::byte> data, std::size_t offset = 0);
 
-    /// One render pass: clear color and depth, then the draws in order.
-    virtual void render(const PassDesc& pass, std::span<const Draw> draws) = 0;
-    /// Shows a color target on the window or canvas. No effect without one.
-    virtual void present(TextureId color) = 0;
-    /// Calls `done` with the color target's pixels once all submitted work is finished: at once
+    TextureId create_texture(const TextureDesc& desc);
+    /// One mip level of a sampled RGBA8 texture, tightly packed rows, top row first.
+    void write_texture(TextureId texture, std::uint32_t level, std::span<const std::uint8_t> rgba);
+    SamplerId create_sampler(const SamplerDesc& desc);
+
+    BindGroupLayoutId create_bind_group_layout(const BindGroupLayoutDesc& desc);
+    BindGroupId create_bind_group(BindGroupLayoutId layout, std::span<const BindGroupEntry> entries);
+    PipelineId create_pipeline(const PipelineDesc& desc);
+
+    void destroy(BufferId id);
+    void destroy(TextureId id);
+    void destroy(SamplerId id);
+    void destroy(BindGroupLayoutId id);
+    void destroy(BindGroupId id);
+    void destroy(PipelineId id);
+
+    /// One render pass, submitted at once, with every draw of the pass (so a buffer written between two passes has
+    /// the same effect on both backends).
+    void render(const PassDesc& pass, std::span<const Draw> draws);
+
+    /// Shows a single-sample Rgba8UnormSrgb texture on the window or canvas (the one place the picture is encoded
+    /// for the screen: shaders/present.wgsl). No effect without a surface.
+    void present(TextureId color);
+    [[nodiscard]] bool has_surface() const;
+    /// The window or canvas changed size. Render targets are the caller's to recreate.
+    void resize_surface(std::uint32_t width, std::uint32_t height);
+
+    /// Calls `done` with a single-sample color texture's pixels once all submitted work is finished: at once
     /// natively, later in the browser.
-    virtual void read_pixels(TextureId color, std::function<void(Pixels)> done) = 0;
-    /// The first GPU error (validation, shader compile), or empty. Checked after setup and frames.
-    [[nodiscard]] virtual std::string error() const = 0;
+    void read_pixels(TextureId color, std::function<void(Pixels)> done);
+
+    /// Ends the frame: releases what was destroyed.
+    void end_frame();
+
+    [[nodiscard]] DeviceStats stats() const;
+    /// The first error (see the file comment), or empty.
+    [[nodiscard]] std::string error() const;
+
+private:
+    struct State;
+    std::unique_ptr<GpuBackend> backend_;
+    std::unique_ptr<State> state_;
 };
 
 /// What to draw into: a native window (HWND), a canvas selector, or nothing (headless).
@@ -181,9 +101,13 @@ struct SurfaceTarget {
     std::uint32_t height = 720;
 };
 
+/// How long a native device creation may take before it fails.
+inline constexpr std::uint32_t default_create_timeout_ms = 30000;
+
 struct DeviceRequest {
     SurfaceTarget surface{};
     bool software = false;  // WARP / SwiftShader
+    std::uint32_t timeout_ms = default_create_timeout_ms;
 };
 
 /// Called once with the device, or null and the reason. Synchronous natively; the browser calls it later.

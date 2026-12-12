@@ -1,20 +1,26 @@
-// The WebGL2 backend (browser only): OpenGL ES 3.0 through Emscripten.
-// Shaders are Tint's GLSL, which flips y and remaps depth the way Dawn's own GL backend expects:
-// an offscreen target then has its top row first in memory (as WebGPU), front faces turn
-// clockwise, and showing it on the canvas needs a flipped copy.
+// The WebGL2 backend (browser only): OpenGL ES 3.0 through Emscripten. The front (gpu_device.cpp) has validated
+// every call; vectors are indexed by the handle's slot.
+//
+// Conventions: shaders are Tint's GLSL, which flips y and remaps depth the way Dawn's own GL backend does. So an
+// offscreen target has its top row first in memory (as WebGPU: viewport, scissor, texture coordinates and
+// read-back need no flip), front faces turn clockwise, and only the canvas is bottom-up (present.wgsl is told).
 #include <GLES3/gl3.h>
 #include <emscripten/html5.h>
 
 #include <algorithm>
+#include <array>
+#include <string>
 #include <utility>
+#include <vector>
 
-#include "glsl_es300.hpp"
-#include "retreat_engine_gpu/gpu_device.hpp"
+#include "backend.hpp"
+#include "gpu_shaders_generated.hpp"
 
 namespace retreat::engine_gpu {
 namespace {
 
-constexpr GLenum UNMASKED_RENDERER = 0x9246;  // WEBGL_debug_renderer_info
+constexpr GLenum UNMASKED_RENDERER = 0x9246;       // WEBGL_debug_renderer_info
+constexpr GLenum TEXTURE_MAX_ANISOTROPY = 0x84FE;  // EXT_texture_filter_anisotropic
 constexpr GLuint MAX_ATTRIBUTES = 16;
 
 struct Buffer {
@@ -23,29 +29,47 @@ struct Buffer {
 };
 
 struct Texture {
-    GLuint name = 0;          // sampled textures and color targets
-    GLuint renderbuffer = 0;  // depth targets
-    TextureDesc desc;
+    GLuint name = 0;          // single-sample textures
+    GLuint renderbuffer = 0;  // multisampled attachments
+    TextureDesc desc{};
 };
 
-struct Sampler {
-    GLuint name = 0;
+struct Group {
+    std::uint32_t layout = 0;
+    std::vector<BindGroupEntry> entries{};
 };
 
-struct CombinedSampler {
-    std::uint32_t texture_binding = 0;
-    std::uint32_t sampler_binding = 0;
+struct UniformPoint {
+    std::uint32_t group = 0;
+    std::uint32_t binding = 0;
+    GLuint point = 0;
+};
+
+struct TextureUnit {
+    std::uint32_t group = 0;
+    std::uint32_t binding = 0;
+    int sampler_group = -1;
+    int sampler_binding = -1;
     GLuint unit = 0;
 };
 
 struct Pipeline {
     GLuint program = 0;
-    std::vector<VertexBufferLayout> vertex_buffers;
-    std::vector<CombinedSampler> samplers;
-    bool depth = true;
-    bool blend = false;
-    bool cull = true;
+    std::vector<VertexBufferLayout> vertex_buffers{};
+    std::vector<UniformPoint> uniforms{};
+    std::vector<TextureUnit> textures{};
+    std::optional<DepthState> depth{};
+    BlendMode blend = BlendMode::Opaque;
+    CullMode cull = CullMode::Back;
 };
+
+template <typename T>
+T& at_slot(std::vector<T>& items, std::uint32_t slot) {
+    if (slot >= items.size()) {
+        items.resize(std::size_t{slot} + 1);
+    }
+    return items[slot];
+}
 
 GLint components(VertexFormat format) {
     switch (format) {
@@ -55,32 +79,96 @@ GLint components(VertexFormat format) {
             return 3;
         case VertexFormat::Float32x4:
         case VertexFormat::Unorm8x4:
+        case VertexFormat::Uint8x4:
             return 4;
     }
     return 4;
 }
 
-class WebGl2Device final : public GpuDevice {
+GLenum internal_format(TextureFormat format) {
+    switch (format) {
+        case TextureFormat::Rgba8Unorm:
+            return GL_RGBA8;
+        case TextureFormat::Rgba8UnormSrgb:
+            return GL_SRGB8_ALPHA8;
+        case TextureFormat::Depth24Plus:
+            return GL_DEPTH_COMPONENT24;
+        case TextureFormat::Depth32Float:
+            return GL_DEPTH_COMPONENT32F;
+    }
+    return GL_RGBA8;
+}
+
+GLenum compare_of(CompareFunction compare) {
+    switch (compare) {
+        case CompareFunction::Always:
+            return GL_ALWAYS;
+        case CompareFunction::Less:
+            return GL_LESS;
+        case CompareFunction::LessEqual:
+            return GL_LEQUAL;
+        case CompareFunction::Greater:
+            return GL_GREATER;
+        case CompareFunction::GreaterEqual:
+            return GL_GEQUAL;
+    }
+    return GL_ALWAYS;
+}
+
+GLint wrap_of(AddressMode address) {
+    switch (address) {
+        case AddressMode::ClampToEdge:
+            return GL_CLAMP_TO_EDGE;
+        case AddressMode::Repeat:
+            return GL_REPEAT;
+        case AddressMode::MirrorRepeat:
+            return GL_MIRRORED_REPEAT;
+    }
+    return GL_CLAMP_TO_EDGE;
+}
+
+GLint min_filter_of(const SamplerDesc& desc) {
+    const bool linear = desc.filter == Filter::Linear;
+    const bool mip_linear = desc.mip_filter == Filter::Linear;
+    if (linear) {
+        return mip_linear ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_NEAREST;
+    }
+    return mip_linear ? GL_NEAREST_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST;
+}
+
+class WebGl2Backend final : public GpuBackend {
 public:
-    WebGl2Device(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context, std::uint32_t width, std::uint32_t height)
-        : context_(context), width_(width), height_(height) {
+    WebGl2Backend(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context, const SurfaceTarget& surface)
+        : context_(context), canvas_(surface.canvas_selector), width_(surface.width), height_(surface.height) {
         glGenVertexArrays(1, &vertex_array_);
         glBindVertexArray(vertex_array_);
         glGenFramebuffers(1, &framebuffer_);
+        glGenFramebuffers(1, &resolve_framebuffer_);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        anisotropic_ = emscripten_webgl_enable_extension(context_, "EXT_texture_filter_anisotropic") != 0;
+        GLint alignment = 0;
+        GLint samples = 0;
+        glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &alignment);
+        glGetIntegerv(GL_MAX_SAMPLES, &samples);
+        if (alignment > static_cast<GLint>(uniform_offset_alignment) || samples < static_cast<GLint>(msaa_samples)) {
+            fail("this WebGL2 renderer is below the engine's baseline (uniform offset alignment " +
+                 std::to_string(alignment) + ", samples " + std::to_string(samples) + ")");
+        }
+        emscripten_set_webglcontextlost_callback(canvas_.c_str(), this, 0, &on_context_lost);
     }
-    WebGl2Device(const WebGl2Device&) = delete;
-    WebGl2Device& operator=(const WebGl2Device&) = delete;
-    WebGl2Device(WebGl2Device&&) = delete;
-    WebGl2Device& operator=(WebGl2Device&&) = delete;
+    WebGl2Backend(const WebGl2Backend&) = delete;
+    WebGl2Backend& operator=(const WebGl2Backend&) = delete;
+    WebGl2Backend(WebGl2Backend&&) = delete;
+    WebGl2Backend& operator=(WebGl2Backend&&) = delete;
 
-    ~WebGl2Device() override {
+    ~WebGl2Backend() override {
+        emscripten_set_webglcontextlost_callback(canvas_.c_str(), nullptr, 0, nullptr);
         // Destroying the context frees every GL object.
         emscripten_webgl_destroy_context(context_);
     }
 
-    [[nodiscard]] BackendKind backend() const override {
+    [[nodiscard]] BackendKind kind() const override {
         return BackendKind::WebGl2;
     }
 
@@ -90,175 +178,222 @@ public:
         return name == nullptr ? "unknown WebGL2 renderer" : reinterpret_cast<const char*>(name);  // NOLINT
     }
 
-    BufferId create_buffer(BufferUsage usage, std::span<const std::byte> data) override {
+    void create_buffer(std::uint32_t slot, BufferUsage usage, std::size_t size) override {
         Buffer buffer;
         buffer.target = usage == BufferUsage::Uniform ? GL_UNIFORM_BUFFER
                         : usage == BufferUsage::Index ? GL_ELEMENT_ARRAY_BUFFER
                                                       : GL_ARRAY_BUFFER;
         glGenBuffers(1, &buffer.name);
         glBindBuffer(buffer.target, buffer.name);
-        glBufferData(buffer.target, static_cast<GLsizeiptr>(data.size()), data.data(), GL_DYNAMIC_DRAW);
-        buffers_.push_back(buffer);
-        return {static_cast<std::uint32_t>(buffers_.size())};
+        glBufferData(buffer.target, static_cast<GLsizeiptr>(size), nullptr, GL_DYNAMIC_DRAW);
+        at_slot(buffers_, slot) = buffer;
     }
 
-    void write_buffer(BufferId id, std::span<const std::byte> data) override {
-        const Buffer& buffer = buffers_[id.id - 1];
+    void write_buffer(std::uint32_t slot, std::span<const std::byte> data, std::size_t offset) override {
+        const Buffer& buffer = buffers_[slot];
         glBindBuffer(buffer.target, buffer.name);
-        glBufferSubData(buffer.target, 0, static_cast<GLsizeiptr>(data.size()), data.data());
+        glBufferSubData(buffer.target, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(data.size()),
+                        data.data());
     }
 
-    void destroy_buffer(BufferId id) override {
-        glDeleteBuffers(1, &buffers_[id.id - 1].name);
-        buffers_[id.id - 1] = {};
-    }
-
-    void destroy_texture(TextureId id) override {
-        Texture& texture = textures_[id.id - 1];
-        glDeleteTextures(1, &texture.name);
-        glDeleteRenderbuffers(1, &texture.renderbuffer);
-        texture = {};
-    }
-
-    void destroy_bind_group(BindGroupId group) override {
-        bind_groups_[group.id - 1].clear();
-    }
-
-    TextureId create_texture(const TextureDesc& desc, std::span<const std::uint8_t> rgba) override {
+    void create_texture(std::uint32_t slot, const TextureDesc& desc) override {
         Texture texture;
         texture.desc = desc;
         const auto width = static_cast<GLsizei>(desc.width);
         const auto height = static_cast<GLsizei>(desc.height);
-        if (desc.format == TextureFormat::Depth24Plus) {
+        if (desc.samples > 1) {
             glGenRenderbuffers(1, &texture.renderbuffer);
             glBindRenderbuffer(GL_RENDERBUFFER, texture.renderbuffer);
-            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, static_cast<GLsizei>(desc.samples),
+                                             internal_format(desc.format), width, height);
         } else {
             glGenTextures(1, &texture.name);
+            glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, texture.name);
-            glTexStorage2D(GL_TEXTURE_2D, 1, desc.format == TextureFormat::Rgba8UnormSrgb ? GL_SRGB8_ALPHA8 : GL_RGBA8,
-                           width, height);
-            if (!rgba.empty()) {
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-            }
+            glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(desc.mip_levels), internal_format(desc.format), width,
+                           height);
+            // Used when a shader reads it without a sampler; every other use brings its own sampler object.
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         }
-        textures_.push_back(texture);
-        return {static_cast<std::uint32_t>(textures_.size())};
+        at_slot(textures_, slot) = texture;
     }
 
-    SamplerId create_sampler(const SamplerDesc& desc) override {
-        Sampler sampler;
-        glGenSamplers(1, &sampler.name);
-        const GLint filter = desc.linear ? GL_LINEAR : GL_NEAREST;
-        const GLint wrap = desc.repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
-        glSamplerParameteri(sampler.name, GL_TEXTURE_MIN_FILTER, filter);
-        glSamplerParameteri(sampler.name, GL_TEXTURE_MAG_FILTER, filter);
-        glSamplerParameteri(sampler.name, GL_TEXTURE_WRAP_S, wrap);
-        glSamplerParameteri(sampler.name, GL_TEXTURE_WRAP_T, wrap);
-        samplers_.push_back(sampler);
-        return {static_cast<std::uint32_t>(samplers_.size())};
+    void write_texture(std::uint32_t slot, std::uint32_t level, std::uint32_t width, std::uint32_t height,
+                       std::span<const std::uint8_t> rgba) override {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, textures_[slot].name);
+        glTexSubImage2D(GL_TEXTURE_2D, static_cast<GLint>(level), 0, 0, static_cast<GLsizei>(width),
+                        static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
     }
 
-    PipelineId create_pipeline(const PipelineDesc& desc) override {
+    void create_sampler(std::uint32_t slot, const SamplerDesc& desc) override {
+        GLuint sampler = 0;
+        glGenSamplers(1, &sampler);
+        glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, min_filter_of(desc));
+        glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, desc.filter == Filter::Linear ? GL_LINEAR : GL_NEAREST);
+        glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, wrap_of(desc.address));
+        glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, wrap_of(desc.address));
+        if (desc.compare) {
+            glSamplerParameteri(sampler, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+            glSamplerParameteri(sampler, GL_TEXTURE_COMPARE_FUNC, static_cast<GLint>(compare_of(*desc.compare)));
+        }
+        if (desc.max_anisotropy > 1 && anisotropic_) {
+            glSamplerParameterf(sampler, TEXTURE_MAX_ANISOTROPY, static_cast<GLfloat>(desc.max_anisotropy));
+        }
+        at_slot(samplers_, slot) = sampler;
+    }
+
+    void create_layout(std::uint32_t slot, const BindGroupLayoutDesc& desc) override {
+        at_slot(layouts_, slot) = desc;
+    }
+
+    void create_bind_group(std::uint32_t slot, std::uint32_t layout_slot,
+                           std::span<const BindGroupEntry> entries) override {
+        at_slot(groups_, slot) = {.layout = layout_slot, .entries = {entries.begin(), entries.end()}};
+    }
+
+    void create_pipeline(std::uint32_t slot, const PipelineDesc& desc) override {
         Pipeline pipeline;
         pipeline.vertex_buffers = desc.vertex_buffers;
         pipeline.depth = desc.depth;
-        pipeline.blend = desc.blend_premultiplied;
-        pipeline.cull = desc.cull_back_faces;
-        const GlslEs300 vertex = to_glsl_es300(desc.shader.glsl_vertex);
-        const GlslEs300 fragment = to_glsl_es300(desc.shader.glsl_fragment);
-        const GLuint vertex_shader = compile(GL_VERTEX_SHADER, vertex.source);
-        const GLuint fragment_shader = compile(GL_FRAGMENT_SHADER, fragment.source);
-        pipeline.program = glCreateProgram();
-        glAttachShader(pipeline.program, vertex_shader);
-        glAttachShader(pipeline.program, fragment_shader);
-        glLinkProgram(pipeline.program);
-        glDeleteShader(vertex_shader);
-        glDeleteShader(fragment_shader);
-        GLint linked = GL_FALSE;
-        glGetProgramiv(pipeline.program, GL_LINK_STATUS, &linked);
-        if (linked != GL_TRUE) {
-            char log[1024] = {};
-            glGetProgramInfoLog(pipeline.program, sizeof log, nullptr, log);
-            fail(std::string("shader link: ") + log);
-        }
+        pipeline.blend = desc.blend;
+        pipeline.cull = desc.cull;
+        pipeline.program = link(desc.shader);
         glUseProgram(pipeline.program);
-        // A WGSL binding is the GL uniform buffer binding point, for both stages.
-        for (const GlslEs300* stage : {&vertex, &fragment}) {
-            for (const UniformBlock& block : stage->uniform_blocks) {
-                const GLuint index = glGetUniformBlockIndex(pipeline.program, block.name.c_str());
-                if (index != GL_INVALID_INDEX) {
-                    glUniformBlockBinding(pipeline.program, index, block.binding);
-                }
+        for (const GlslUniform& uniform : desc.shader.glsl_uniforms) {
+            const auto binding = std::ranges::find_if(desc.shader.bindings, [&](const ShaderBinding& candidate) {
+                return candidate.group == uniform.group && candidate.binding == uniform.binding;
+            });
+            if (binding != desc.shader.bindings.end() && binding->type == BindingType::Uniform) {
+                bind_block(desc.shader.name, uniform, pipeline);
+            } else {
+                bind_sampler(desc.shader.name, uniform, pipeline);
             }
         }
-        bind_samplers(desc, pipeline);
-        pipelines_.push_back(std::move(pipeline));
-        return {static_cast<std::uint32_t>(pipelines_.size())};
+        at_slot(pipelines_, slot) = std::move(pipeline);
+        check("create pipeline `" + desc.shader.name + "`");
     }
 
-    BindGroupId create_bind_group(PipelineId, std::span<const BindGroupEntry> entries) override {
-        bind_groups_.emplace_back(entries.begin(), entries.end());
-        return {static_cast<std::uint32_t>(bind_groups_.size())};
+    void release_buffer(std::uint32_t slot) override {
+        if (slot < buffers_.size() && buffers_[slot].name != 0) {
+            glDeleteBuffers(1, &buffers_[slot].name);
+            buffers_[slot] = {};
+        }
+    }
+    void release_texture(std::uint32_t slot) override {
+        if (slot < textures_.size()) {
+            glDeleteTextures(1, &textures_[slot].name);
+            glDeleteRenderbuffers(1, &textures_[slot].renderbuffer);
+            textures_[slot] = {};
+        }
+    }
+    void release_sampler(std::uint32_t slot) override {
+        if (slot < samplers_.size() && samplers_[slot] != 0) {
+            glDeleteSamplers(1, &samplers_[slot]);
+            samplers_[slot] = 0;
+        }
+    }
+    void release_layout(std::uint32_t slot) override {
+        if (slot < layouts_.size()) {
+            layouts_[slot] = {};
+        }
+    }
+    void release_bind_group(std::uint32_t slot) override {
+        if (slot < groups_.size()) {
+            groups_[slot] = {};
+        }
+    }
+    void release_pipeline(std::uint32_t slot) override {
+        if (slot < pipelines_.size() && pipelines_[slot].program != 0) {
+            glDeleteProgram(pipelines_[slot].program);
+            pipelines_[slot] = {};
+        }
     }
 
     void render(const PassDesc& pass, std::span<const Draw> draws) override {
-        const Texture& color = textures_[pass.color.id - 1];
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color.name, 0);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
-                                  pass.depth.id != 0 ? textures_[pass.depth.id - 1].renderbuffer : 0);
+        std::array<GLenum, max_color_attachments> buffers{GL_NONE, GL_NONE, GL_NONE, GL_NONE};
+        for (std::uint32_t i = 0; i < max_color_attachments; ++i) {
+            const bool used = i < pass.colors.size();
+            attach(GL_COLOR_ATTACHMENT0 + i, used ? &textures_[pass.colors[i].texture.index] : nullptr);
+            buffers[i] = used ? GL_COLOR_ATTACHMENT0 + i : GL_NONE;
+        }
+        attach(GL_DEPTH_ATTACHMENT, pass.depth ? &textures_[pass.depth->texture.index] : nullptr);
+        glDrawBuffers(max_color_attachments, buffers.data());
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             fail("the framebuffer is incomplete");
+            return;
         }
-        glViewport(0, 0, static_cast<GLsizei>(color.desc.width), static_cast<GLsizei>(color.desc.height));
-        glClearColor(pass.clear_color[0], pass.clear_color[1], pass.clear_color[2], pass.clear_color[3]);
-        glClearDepthf(1.0F);
-        glDepthMask(GL_TRUE);
+        const TextureDesc& target =
+            textures_[pass.colors.empty() ? pass.depth->texture.index : pass.colors.front().texture.index].desc;
+        const Rect viewport = pass.viewport.value_or(Rect{.width = target.width, .height = target.height});
+        glViewport(static_cast<GLint>(viewport.x), static_cast<GLint>(viewport.y), static_cast<GLsizei>(viewport.width),
+                   static_cast<GLsizei>(viewport.height));
         glDisable(GL_SCISSOR_TEST);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glDepthMask(GL_TRUE);
+        for (std::uint32_t i = 0; i < pass.colors.size(); ++i) {
+            if (pass.colors[i].load == LoadOp::Clear) {
+                glClearBufferfv(GL_COLOR, static_cast<GLint>(i), pass.colors[i].clear.data());
+            }
+        }
+        if (pass.depth && pass.depth->load == LoadOp::Clear) {
+            glClearBufferfv(GL_DEPTH, 0, &pass.depth->clear);
+        }
         glCullFace(GL_BACK);
         glFrontFace(GL_CW);  // counterclockwise in WebGPU terms; Tint's y flip reverses it
-        glDepthFunc(GL_LESS);
         for (const Draw& draw : draws) {
-            // The target's first row in memory is the top one (see the file comment), so a top-left
-            // scissor rectangle needs no flip.
-            if (draw.scissor.width != 0 && draw.scissor.height != 0) {
-                glEnable(GL_SCISSOR_TEST);
-                glScissor(static_cast<GLint>(draw.scissor.x), static_cast<GLint>(draw.scissor.y),
-                          static_cast<GLsizei>(draw.scissor.width), static_cast<GLsizei>(draw.scissor.height));
-            } else {
-                glDisable(GL_SCISSOR_TEST);
-            }
             draw_one(draw);
         }
-        glDisable(GL_SCISSOR_TEST);  // present() blits, which the scissor test would clip
-        glDisable(GL_BLEND);         // a UI pass must not leave it on for other GL code
-        const GLenum status = glGetError();
-        if (status != GL_NO_ERROR) {
-            fail("GL error " + std::to_string(status));
+        glDisable(GL_SCISSOR_TEST);
+        resolve(pass, target);
+        check("render");
+    }
+
+    [[nodiscard]] bool has_surface() const override {
+        return true;
+    }
+
+    void resize_surface(std::uint32_t width, std::uint32_t height) override {
+        width_ = width;
+        height_ = height;
+        emscripten_set_canvas_element_size(canvas_.c_str(), static_cast<int>(width), static_cast<int>(height));
+    }
+
+    void present(std::uint32_t texture_slot) override {
+        if (present_program_ == 0) {
+            create_present();
         }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, static_cast<GLsizei>(width_), static_cast<GLsizei>(height_));
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glUseProgram(present_program_);
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, present_flip_);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, textures_[texture_slot].name);
+        glBindSampler(0, present_sampler_);
+        for (GLuint location = 0; location < MAX_ATTRIBUTES; ++location) {
+            glDisableVertexAttribArray(location);
+        }
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        check("present");
     }
 
-    void present(TextureId color) override {
-        const Texture& source = textures_[color.id - 1];
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_);
-        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, source.name, 0);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        glBlitFramebuffer(0, 0, static_cast<GLint>(source.desc.width), static_cast<GLint>(source.desc.height), 0,
-                          static_cast<GLint>(height_), static_cast<GLint>(width_), 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    }
-
-    void read_pixels(TextureId color, std::function<void(Pixels)> done) override {
-        const Texture& source = textures_[color.id - 1];
+    void read_pixels(std::uint32_t texture_slot, std::function<void(Pixels)> done) override {
+        const Texture& source = textures_[texture_slot];
         Pixels pixels;
         pixels.width = source.desc.width;
         pixels.height = source.desc.height;
         pixels.rgba.resize(std::size_t{pixels.width} * pixels.height * 4);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_framebuffer_);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, source.name, 0);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
         glReadPixels(0, 0, static_cast<GLsizei>(pixels.width), static_cast<GLsizei>(pixels.height), GL_RGBA,
                      GL_UNSIGNED_BYTE, pixels.rgba.data());
+        check("read pixels");
         done(std::move(pixels));
     }
 
@@ -267,13 +402,27 @@ public:
     }
 
 private:
+    static EM_BOOL on_context_lost(int /*type*/, const void* /*event*/, void* backend) {
+        static_cast<WebGl2Backend*>(backend)->fail(
+            "the WebGL2 context was lost (the GPU was reset or the tab was too heavy). The engine does not recover "
+            "a lost device: reload the page");
+        return EM_TRUE;
+    }
+
     void fail(const std::string& message) {
         if (error_.empty()) {
             error_ = message;
         }
     }
 
-    GLuint compile(GLenum stage, const std::string& source) {
+    void check(const std::string& where) {
+        const GLenum status = glGetError();
+        if (status != GL_NO_ERROR) {
+            fail("GL error " + std::to_string(status) + " in " + where);
+        }
+    }
+
+    GLuint compile(GLenum stage, const std::string& source, const std::string& name) {
         const GLuint shader = glCreateShader(stage);
         const char* text = source.c_str();
         glShaderSource(shader, 1, &text, nullptr);
@@ -281,110 +430,250 @@ private:
         GLint compiled = GL_FALSE;
         glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
         if (compiled != GL_TRUE) {
-            char log[1024] = {};
-            glGetShaderInfoLog(shader, sizeof log, nullptr, log);
-            fail(std::string("shader compile: ") + log);
+            std::array<char, 1024> log{};
+            glGetShaderInfoLog(shader, log.size(), nullptr, log.data());
+            fail("shader `" + name + "` does not compile: " + log.data());
         }
         return shader;
     }
 
-    // Tint merges a texture and a sampler into one GLSL uniform named `<stage>_<texture>_<sampler>`.
-    static void bind_samplers(const PipelineDesc& desc, Pipeline& pipeline) {
-        GLuint unit = 0;
-        for (const BindingLayout& texture : desc.bindings) {
-            if (texture.kind != BindingKind::Texture) {
+    GLuint link(const ShaderSource& source) {
+        const GLuint vertex = compile(GL_VERTEX_SHADER, source.glsl_vertex, source.name);
+        const GLuint fragment = compile(GL_FRAGMENT_SHADER, source.glsl_fragment, source.name);
+        const GLuint program = glCreateProgram();
+        glAttachShader(program, vertex);
+        glAttachShader(program, fragment);
+        glLinkProgram(program);
+        glDeleteShader(vertex);
+        glDeleteShader(fragment);
+        GLint linked = GL_FALSE;
+        glGetProgramiv(program, GL_LINK_STATUS, &linked);
+        if (linked != GL_TRUE) {
+            std::array<char, 1024> log{};
+            glGetProgramInfoLog(program, log.size(), nullptr, log.data());
+            fail("shader `" + source.name + "` does not link: " + log.data());
+        }
+        return program;
+    }
+
+    // Each (group, binding) gets one GL binding point of this program, shared by both stages' blocks.
+    void bind_block(const std::string& shader, const GlslUniform& uniform, Pipeline& pipeline) {
+        const GLuint index = glGetUniformBlockIndex(pipeline.program, uniform.name.c_str());
+        if (index == GL_INVALID_INDEX) {
+            return;  // optimized away by the driver
+        }
+        const auto same = std::ranges::find_if(pipeline.uniforms, [&](const UniformPoint& point) {
+            return point.group == uniform.group && point.binding == uniform.binding;
+        });
+        GLuint point = 0;
+        if (same != pipeline.uniforms.end()) {
+            point = same->point;
+        } else {
+            point = static_cast<GLuint>(pipeline.uniforms.size());
+            pipeline.uniforms.push_back({.group = uniform.group, .binding = uniform.binding, .point = point});
+        }
+        if (point >= 24) {
+            fail("shader `" + shader + "` uses more than 24 uniform blocks (a WebGL2 limit)");
+            return;
+        }
+        glUniformBlockBinding(pipeline.program, index, point);
+    }
+
+    void bind_sampler(const std::string& shader, const GlslUniform& uniform, Pipeline& pipeline) {
+        const GLint location = glGetUniformLocation(pipeline.program, uniform.name.c_str());
+        if (location < 0) {
+            return;  // optimized away by the driver
+        }
+        const auto unit = static_cast<GLuint>(pipeline.textures.size());
+        if (unit >= 16) {
+            fail("shader `" + shader + "` uses more than 16 textures in one program (a WebGL2 limit)");
+            return;
+        }
+        glUniform1i(location, static_cast<GLint>(unit));
+        pipeline.textures.push_back({.group = uniform.group,
+                                     .binding = uniform.binding,
+                                     .sampler_group = uniform.sampler_group,
+                                     .sampler_binding = uniform.sampler_binding,
+                                     .unit = unit});
+    }
+
+    static void attach(GLenum point, const Texture* texture) {
+        if (texture == nullptr) {
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, point, GL_RENDERBUFFER, 0);
+        } else if (texture->renderbuffer != 0) {
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, point, GL_RENDERBUFFER, texture->renderbuffer);
+        } else {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, point, GL_TEXTURE_2D, texture->name, 0);
+        }
+    }
+
+    // Multisampled color attachments with a resolve target are resolved by a blit, one attachment at a time.
+    void resolve(const PassDesc& pass, const TextureDesc& target) {
+        for (std::uint32_t i = 0; i < pass.colors.size(); ++i) {
+            if (!pass.colors[i].resolve) {
                 continue;
             }
-            for (const BindingLayout& sampler : desc.bindings) {
-                if (sampler.kind != BindingKind::Sampler) {
-                    continue;
-                }
-                for (const char* stage : {"v_", "f_"}) {
-                    const std::string name = stage + texture.name + "_" + sampler.name;
-                    const GLint location = glGetUniformLocation(pipeline.program, name.c_str());
-                    if (location >= 0) {
-                        glUniform1i(location, static_cast<GLint>(unit));
-                        pipeline.samplers.push_back({texture.binding, sampler.binding, unit});
-                        ++unit;
-                    }
-                }
-            }
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_framebuffer_);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                   textures_[pass.colors[i].resolve.index].name, 0);
+            const GLenum first = GL_COLOR_ATTACHMENT0;
+            glDrawBuffers(1, &first);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer_);
+            glReadBuffer(GL_COLOR_ATTACHMENT0 + i);
+            const auto width = static_cast<GLint>(target.width);
+            const auto height = static_cast<GLint>(target.height);
+            glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         }
     }
 
     void draw_one(const Draw& draw) {
-        const Pipeline& pipeline = pipelines_[draw.pipeline.id - 1];
+        const Pipeline& pipeline = pipelines_[draw.pipeline.index];
         glUseProgram(pipeline.program);
-        if (pipeline.depth) {
-            glEnable(GL_DEPTH_TEST);
-        } else {
-            glDisable(GL_DEPTH_TEST);
-        }
-        if (pipeline.cull) {
-            glEnable(GL_CULL_FACE);
-        } else {
-            glDisable(GL_CULL_FACE);
-        }
-        if (pipeline.blend) {
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        } else {
-            glDisable(GL_BLEND);
-        }
-        const std::vector<BindGroupEntry>& group = bind_groups_[draw.bind_group.id - 1];
-        const auto entry_of = [&group](std::uint32_t binding) {
-            return std::find_if(group.begin(), group.end(),
-                                [binding](const BindGroupEntry& entry) { return entry.binding == binding; });
-        };
-        for (const BindGroupEntry& entry : group) {
-            if (entry.buffer.id != 0) {
-                glBindBufferBase(GL_UNIFORM_BUFFER, entry.binding, buffers_[entry.buffer.id - 1].name);
-            }
-        }
-        for (const CombinedSampler& combined : pipeline.samplers) {
-            glActiveTexture(GL_TEXTURE0 + combined.unit);
-            glBindTexture(GL_TEXTURE_2D, textures_[entry_of(combined.texture_binding)->texture.id - 1].name);
-            glBindSampler(combined.unit, samplers_[entry_of(combined.sampler_binding)->sampler.id - 1].name);
-        }
+        set_state(pipeline, draw);
+        bind_resources(pipeline, draw);
         for (GLuint location = 0; location < MAX_ATTRIBUTES; ++location) {
             glDisableVertexAttribArray(location);
         }
         for (std::size_t slot = 0; slot < pipeline.vertex_buffers.size(); ++slot) {
             const VertexBufferLayout& layout = pipeline.vertex_buffers[slot];
-            glBindBuffer(GL_ARRAY_BUFFER, buffers_[draw.vertex_buffers[slot].id - 1].name);
+            const VertexSlot& source = draw.vertex_buffers[slot];
+            glBindBuffer(GL_ARRAY_BUFFER, buffers_[source.buffer.index].name);
             for (const VertexAttribute& attribute : layout.attributes) {
+                const auto* offset = reinterpret_cast<const void*>(  // NOLINT: GL takes offsets as pointers
+                    std::uintptr_t{attribute.offset} + source.offset);
+                const auto stride = static_cast<GLsizei>(layout.stride);
                 glEnableVertexAttribArray(attribute.location);
-                const bool bytes = attribute.format == VertexFormat::Unorm8x4;
-                glVertexAttribPointer(attribute.location, components(attribute.format),
-                                      bytes ? GL_UNSIGNED_BYTE : GL_FLOAT, bytes ? GL_TRUE : GL_FALSE,
-                                      static_cast<GLsizei>(layout.stride),
-                                      reinterpret_cast<const void*>(std::uintptr_t{attribute.offset}));  // NOLINT
+                if (attribute.format == VertexFormat::Uint8x4) {
+                    glVertexAttribIPointer(attribute.location, 4, GL_UNSIGNED_BYTE, stride, offset);
+                } else {
+                    const bool bytes = attribute.format == VertexFormat::Unorm8x4;
+                    glVertexAttribPointer(attribute.location, components(attribute.format),
+                                          bytes ? GL_UNSIGNED_BYTE : GL_FLOAT, bytes ? GL_TRUE : GL_FALSE, stride,
+                                          offset);
+                }
                 glVertexAttribDivisor(attribute.location, layout.per_instance ? 1 : 0);
             }
         }
-        if (draw.index_buffer.id != 0) {
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers_[draw.index_buffer.id - 1].name);
-            glDrawElementsInstanced(
-                GL_TRIANGLES, static_cast<GLsizei>(draw.index_count), GL_UNSIGNED_INT,
-                reinterpret_cast<const void*>(std::uintptr_t{draw.first_index} * sizeof(std::uint32_t)),  // NOLINT
-                static_cast<GLsizei>(draw.instance_count));
+        const auto instances = static_cast<GLsizei>(draw.instance_count);
+        if (draw.index_buffer) {
+            const bool small = draw.index_format == IndexFormat::Uint16;
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers_[draw.index_buffer.index].name);
+            const auto* offset = reinterpret_cast<const void*>(  // NOLINT: GL takes offsets as pointers
+                std::uintptr_t{draw.first} * (small ? 2 : 4));
+            glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(draw.count),
+                                    small ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, offset, instances);
         } else {
-            glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(draw.vertex_count),
-                                  static_cast<GLsizei>(draw.instance_count));
+            glDrawArraysInstanced(GL_TRIANGLES, static_cast<GLint>(draw.first), static_cast<GLsizei>(draw.count),
+                                  instances);
         }
     }
 
+    void set_state(const Pipeline& pipeline, const Draw& draw) {
+        if (draw.scissor) {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(static_cast<GLint>(draw.scissor->x), static_cast<GLint>(draw.scissor->y),
+                      static_cast<GLsizei>(draw.scissor->width), static_cast<GLsizei>(draw.scissor->height));
+        } else {
+            glDisable(GL_SCISSOR_TEST);
+        }
+        if (pipeline.depth) {
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(compare_of(pipeline.depth->compare));
+            glDepthMask(pipeline.depth->write ? GL_TRUE : GL_FALSE);
+        } else {
+            glDisable(GL_DEPTH_TEST);
+        }
+        if (pipeline.depth && (pipeline.depth->bias != 0 || pipeline.depth->bias_slope != 0.0F)) {
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(pipeline.depth->bias_slope, static_cast<GLfloat>(pipeline.depth->bias));
+        } else {
+            glDisable(GL_POLYGON_OFFSET_FILL);
+        }
+        if (pipeline.cull == CullMode::None) {
+            glDisable(GL_CULL_FACE);
+        } else {
+            glEnable(GL_CULL_FACE);
+            glCullFace(pipeline.cull == CullMode::Back ? GL_BACK : GL_FRONT);
+        }
+        if (pipeline.blend == BlendMode::Opaque) {
+            glDisable(GL_BLEND);
+            return;
+        }
+        glEnable(GL_BLEND);
+        const GLenum source = pipeline.blend == BlendMode::AlphaPremultiplied ? GL_ONE : GL_SRC_ALPHA;
+        const GLenum destination = pipeline.blend == BlendMode::Additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA;
+        glBlendFuncSeparate(source, destination, GL_ONE, destination);
+    }
+
+    void bind_resources(const Pipeline& pipeline, const Draw& draw) {
+        const auto entry_of = [&](std::uint32_t group, std::uint32_t binding) -> const BindGroupEntry& {
+            const Group& bound = groups_[draw.groups[group].group.index];
+            return *std::ranges::find(bound.entries, binding, &BindGroupEntry::binding);
+        };
+        for (const UniformPoint& uniform : pipeline.uniforms) {
+            const Group& bound = groups_[draw.groups[uniform.group].group.index];
+            const BindGroupLayoutDesc& layout = layouts_[bound.layout];
+            const BindingDesc& desc = *std::ranges::find(layout.bindings, uniform.binding, &BindingDesc::binding);
+            const BindGroupEntry& entry = entry_of(uniform.group, uniform.binding);
+            const std::uint32_t offset =
+                entry.buffer_offset + (desc.dynamic_offset ? draw.groups[uniform.group].dynamic_offset : 0);
+            glBindBufferRange(GL_UNIFORM_BUFFER, uniform.point, buffers_[entry.buffer.index].name,
+                              static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(desc.size));
+        }
+        for (const TextureUnit& texture : pipeline.textures) {
+            glActiveTexture(GL_TEXTURE0 + texture.unit);
+            glBindTexture(GL_TEXTURE_2D, textures_[entry_of(texture.group, texture.binding).texture.index].name);
+            GLuint sampler = 0;
+            if (texture.sampler_group >= 0) {
+                const BindGroupEntry& entry = entry_of(static_cast<std::uint32_t>(texture.sampler_group),
+                                                       static_cast<std::uint32_t>(texture.sampler_binding));
+                sampler = samplers_[entry.sampler.index];
+            }
+            glBindSampler(texture.unit, sampler);
+        }
+    }
+
+    void create_present() {
+        const ShaderSource source = present_shader();
+        present_program_ = link(source);
+        glUseProgram(present_program_);
+        for (const GlslUniform& uniform : source.glsl_uniforms) {
+            const GLuint block = glGetUniformBlockIndex(present_program_, uniform.name.c_str());
+            if (block != GL_INVALID_INDEX) {
+                glUniformBlockBinding(present_program_, block, 0);
+            } else {
+                glUniform1i(glGetUniformLocation(present_program_, uniform.name.c_str()), 0);
+            }
+        }
+        glGenBuffers(1, &present_flip_);
+        glBindBuffer(GL_UNIFORM_BUFFER, present_flip_);
+        const std::array<float, 4> flip{1.0F, 0.0F, 0.0F, 0.0F};  // the canvas is bottom-up
+        glBufferData(GL_UNIFORM_BUFFER, sizeof(flip), flip.data(), GL_STATIC_DRAW);
+        glGenSamplers(1, &present_sampler_);
+        glSamplerParameteri(present_sampler_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glSamplerParameteri(present_sampler_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glSamplerParameteri(present_sampler_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(present_sampler_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context_;
+    std::string canvas_;
     std::uint32_t width_;
     std::uint32_t height_;
+    bool anisotropic_ = false;
     GLuint vertex_array_ = 0;
     GLuint framebuffer_ = 0;
+    GLuint resolve_framebuffer_ = 0;
+    GLuint present_program_ = 0;
+    GLuint present_flip_ = 0;
+    GLuint present_sampler_ = 0;
     std::string error_;
     std::vector<Buffer> buffers_;
     std::vector<Texture> textures_;
-    std::vector<Sampler> samplers_;
+    std::vector<GLuint> samplers_;
+    std::vector<BindGroupLayoutDesc> layouts_;
+    std::vector<Group> groups_;
     std::vector<Pipeline> pipelines_;
-    std::vector<std::vector<BindGroupEntry>> bind_groups_;
 };
 
 }  // namespace
@@ -403,7 +692,7 @@ void create_webgl2_device(const DeviceRequest& request, const DeviceReady& ready
         ready(nullptr, "no WebGL2 context");
         return;
     }
-    ready(std::make_unique<WebGl2Device>(context, request.surface.width, request.surface.height), "");
+    ready(std::make_unique<GpuDevice>(std::make_unique<WebGl2Backend>(context, request.surface)), "");
 }
 
 }  // namespace retreat::engine_gpu

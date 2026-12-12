@@ -52,5 +52,15 @@ TEST(PendingWork, finishing_with_nothing_in_flight_stays_idle) {
     EXPECT_FALSE(work.is_busy());
 }
 
+TEST(PendingCommandWork, abandoning_frees_the_wait_and_changes_the_epoch) {
+    PendingCommandWork work;
+    work.start();
+    work.start();
+    const auto before = work.epoch();
+    work.abandon();
+    EXPECT_FALSE(work.is_busy());
+    EXPECT_NE(work.epoch(), before);
+}
+
 }  // namespace
 }  // namespace retreat::engine_core

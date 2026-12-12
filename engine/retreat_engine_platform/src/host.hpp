@@ -13,6 +13,7 @@
 
 #include "retreat_engine_api/app.hpp"
 #include "retreat_engine_core/app_runner.hpp"
+#include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/launch_options.hpp"
 #include "retreat_engine_gpu/gpu_device.hpp"
 #include "retreat_engine_platform/platform.hpp"
@@ -53,12 +54,15 @@ private:
     Host() : runner_(app_) {}
 
     void serve_bridge_request();
-    void settle_bridge_request();
+    void settle_bridge_request(engine_api::DurationNs real_delta_ns);
 
     engine_api::App app_;
     engine_core::AppRunner runner_;
     // The bridge command that started pending work and has not been answered yet.
     std::optional<std::uint32_t> waiting_request_;
+    // How long it has waited without progress: the same timeout as a script line's.
+    engine_core::WaitFrames bridge_wait_;
+    std::uint64_t bridge_progress_seen_ = 0;
     std::string published_status_;
 };
 

@@ -104,6 +104,11 @@ std::optional<std::string> failure_after_frames(engine_api::DurationNs timeout_n
             break;
         }
     }
+    if (world.resource<CommandScript>().failure()) {
+        // A failed script leaves nothing in flight and time running, so a page's later commands still work.
+        EXPECT_FALSE(world.resource<PendingCommandWork>().is_busy());
+        EXPECT_FALSE(world.resource<engine_api::VirtualTime>().paused());
+    }
     return world.resource<CommandScript>().failure();
 }
 

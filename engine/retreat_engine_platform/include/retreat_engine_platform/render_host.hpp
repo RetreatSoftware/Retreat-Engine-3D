@@ -17,7 +17,8 @@
 
 #include "retreat_engine_api/app.hpp"
 #include "retreat_engine_gpu/gpu_device.hpp"
-#include "retreat_engine_platform/frame_renderer.hpp"
+#include "retreat_engine_render/renderer.hpp"
+#include "retreat_engine_render/test_scene.hpp"
 
 namespace retreat::engine_platform {
 
@@ -31,13 +32,22 @@ struct RenderSettings {
     float clear_g = 0.07F;
     float clear_b = 0.10F;
     bool cube_shown = true;
+    // The proof scene (meshes, textures, shadows) and how many instanced cubes it adds.
+    bool field_shown = false;
+    std::uint32_t instances = 0;
 };
 
 // Read-backs that finished: the GPU calls back synchronously (native) or on a later frame (browser), so the callback
 // only parks the pixels here (shared, so a late callback after shutdown is harmless) and the PreUpdate system
 // `render.finish_snapshots` stores them. The World is only ever changed inside schedules.
 struct ReadbackInbox {
-    std::vector<std::pair<std::string, engine_gpu::Pixels>> done;
+    struct Entry {
+        std::string name;
+        // PendingCommandWork::epoch when the picture was asked for: a late picture of abandoned work is dropped.
+        std::uint64_t epoch = 0;
+        engine_gpu::Pixels pixels;
+    };
+    std::vector<Entry> done;
 };
 
 // The set the draw system is in; the UI task orders its pass before it and the capture happens after.
@@ -50,14 +60,19 @@ struct RenderHost {
     std::unique_ptr<engine_gpu::GpuDevice> device;
     // The frame is shown on a window or canvas every frame.
     bool presents = false;
-    std::unique_ptr<FrameRenderer> renderer;
+    std::unique_ptr<engine_render::Renderer> renderer;
+    std::unique_ptr<engine_render::TestScene> scene;
     // The first GPU error was already reported to the script.
     bool error_reported = false;
 };
 
 // Inserts RenderHost (taking the device; null for no rendering), RenderSettings and SnapshotRequests, registers
-// `snapshot`, `render.clear_color` and `render.test_cube`, and the PostUpdate system `render.draw_frame`.
+// `snapshot`, `render.clear_color`, `render.test_cube`, `render.test_scene`, `render.test_instances`,
+// `render.resize` and `render.benchmark`, and the PostUpdate system `render.draw_frame`.
 // Install id `engine.render_host`. The GPU device is created by the platform layer (it knows the window).
 void install_render_host(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> device, bool presents);
+
+// The window or canvas changed size (nothing without a renderer, or for a size of zero: a minimized window).
+void resize_render(engine_api::World& world, std::uint32_t width, std::uint32_t height);
 
 }  // namespace retreat::engine_platform

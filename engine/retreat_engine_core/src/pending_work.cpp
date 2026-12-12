@@ -22,6 +22,11 @@ void PendingCommandWork::fail(std::string_view message) {
     failures_.emplace_back(message);
 }
 
+void PendingCommandWork::abandon() {
+    in_flight_ = 0;
+    ++epoch_;
+}
+
 void PendingCommandWork::report_failure(std::string_view message) {
     failures_.emplace_back(message);
 }

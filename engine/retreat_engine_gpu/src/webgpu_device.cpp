@@ -1,13 +1,18 @@
 // The WebGPU backend: Dawn natively, emdawnwebgpu in the browser, one code through webgpu.h.
-// Handles index into vectors owned by the device (id n is element n - 1).
+// Vectors are indexed by the handle's slot; the front (gpu_device.cpp) has validated every call.
 #include <webgpu/webgpu.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
+#include <format>
+#include <mutex>
 #include <utility>
+#include <vector>
 
-#include "retreat_engine_gpu/gpu_device.hpp"
+#include "backend.hpp"
+#include "gpu_shaders_generated.hpp"
 #ifndef __EMSCRIPTEN__
 #include "software_adapter.hpp"
 #endif
@@ -37,6 +42,8 @@ WGPUTextureFormat format_of(TextureFormat format) {
             return WGPUTextureFormat_RGBA8UnormSrgb;
         case TextureFormat::Depth24Plus:
             return WGPUTextureFormat_Depth24Plus;
+        case TextureFormat::Depth32Float:
+            return WGPUTextureFormat_Depth32Float;
     }
     return WGPUTextureFormat_Undefined;
 }
@@ -51,62 +58,150 @@ WGPUVertexFormat format_of(VertexFormat format) {
             return WGPUVertexFormat_Float32x4;
         case VertexFormat::Unorm8x4:
             return WGPUVertexFormat_Unorm8x4;
+        case VertexFormat::Uint8x4:
+            return WGPUVertexFormat_Uint8x4;
     }
     return WGPUVertexFormat_Float32x3;
 }
 
-std::uint64_t padded(std::size_t size) {
-    return (size + 15U) & ~std::size_t{15U};  // uniform buffers need 16, writes need 4
+WGPUCompareFunction compare_of(CompareFunction compare) {
+    switch (compare) {
+        case CompareFunction::Always:
+            return WGPUCompareFunction_Always;
+        case CompareFunction::Less:
+            return WGPUCompareFunction_Less;
+        case CompareFunction::LessEqual:
+            return WGPUCompareFunction_LessEqual;
+        case CompareFunction::Greater:
+            return WGPUCompareFunction_Greater;
+        case CompareFunction::GreaterEqual:
+            return WGPUCompareFunction_GreaterEqual;
+    }
+    return WGPUCompareFunction_Always;
+}
+
+WGPUAddressMode address_of(AddressMode address) {
+    switch (address) {
+        case AddressMode::ClampToEdge:
+            return WGPUAddressMode_ClampToEdge;
+        case AddressMode::Repeat:
+            return WGPUAddressMode_Repeat;
+        case AddressMode::MirrorRepeat:
+            return WGPUAddressMode_MirrorRepeat;
+    }
+    return WGPUAddressMode_ClampToEdge;
+}
+
+std::optional<WGPUBlendState> blend_of(BlendMode mode) {
+    const auto state = [](WGPUBlendFactor source, WGPUBlendFactor destination) {
+        const WGPUBlendComponent color{
+            .operation = WGPUBlendOperation_Add, .srcFactor = source, .dstFactor = destination};
+        const WGPUBlendComponent alpha{
+            .operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_One, .dstFactor = destination};
+        return WGPUBlendState{.color = color, .alpha = alpha};
+    };
+    switch (mode) {
+        case BlendMode::Opaque:
+            return std::nullopt;
+        case BlendMode::Alpha:
+            return state(WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha);
+        case BlendMode::AlphaPremultiplied:
+            return state(WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha);
+        case BlendMode::Additive:
+            return state(WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_One);
+    }
+    return std::nullopt;
 }
 
 /// Shared with the callbacks, which can outlive a call.
+// The device-lost callback may run on a driver thread.
 struct ErrorLog {
-    std::string first;
     void add(const std::string& message) {
-        if (first.empty()) {
-            first = message;
+        const std::scoped_lock lock(mutex_);
+        if (first_.empty()) {
+            first_ = message;
         }
     }
+    [[nodiscard]] std::string first() const {
+        const std::scoped_lock lock(mutex_);
+        return first_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::string first_;
 };
+
+/// The vector element of a slot, growing the vector on demand.
+template <typename T>
+T& at_slot(std::vector<T>& items, std::uint32_t slot) {
+    if (slot >= items.size()) {
+        items.resize(std::size_t{slot} + 1);
+    }
+    return items[slot];
+}
 
 struct Texture {
     WGPUTexture texture = nullptr;
-    WGPUTextureView view = nullptr;
-    TextureDesc desc;
+    WGPUTextureView view = nullptr;        // every mip level, for sampling
+    WGPUTextureView attachment = nullptr;  // level 0, for rendering
+    TextureDesc desc{};
 };
 
-class WebGpuDevice final : public GpuDevice {
+struct Layout {
+    WGPUBindGroupLayout layout = nullptr;
+    BindGroupLayoutDesc desc{};
+};
+
+struct Pipeline {
+    WGPURenderPipeline pipeline = nullptr;
+    std::vector<std::uint32_t> dynamic;  // per group: 1 when the layout has a dynamic binding
+    std::uint32_t groups = 0;
+    std::uint32_t vertex_buffers = 0;
+};
+
+struct PresentState {
+    WGPURenderPipeline pipeline = nullptr;
+    WGPUSampler sampler = nullptr;
+    WGPUBuffer flip = nullptr;
+};
+
+class WebGpuBackend final : public GpuBackend {
 public:
-    WebGpuDevice(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, std::shared_ptr<ErrorLog> errors)
+    WebGpuBackend(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, std::shared_ptr<ErrorLog> errors)
         : instance_(instance),
           adapter_(adapter),
           device_(device),
           queue_(wgpuDeviceGetQueue(device)),
           errors_(std::move(errors)) {}
-    WebGpuDevice(const WebGpuDevice&) = delete;
-    WebGpuDevice& operator=(const WebGpuDevice&) = delete;
-    WebGpuDevice(WebGpuDevice&&) = delete;
-    WebGpuDevice& operator=(WebGpuDevice&&) = delete;
+    WebGpuBackend(const WebGpuBackend&) = delete;
+    WebGpuBackend& operator=(const WebGpuBackend&) = delete;
+    WebGpuBackend(WebGpuBackend&&) = delete;
+    WebGpuBackend& operator=(WebGpuBackend&&) = delete;
 
-    ~WebGpuDevice() override {
-        for (auto* group : bind_groups_) {
-            if (group != nullptr) {
-                wgpuBindGroupRelease(group);
-            }
+    ~WebGpuBackend() override {
+        for (std::uint32_t i = 0; i < groups_.size(); ++i) {
+            release_bind_group(i);
         }
-        for (auto* pipeline : pipelines_) {
-            wgpuRenderPipelineRelease(pipeline);
+        for (std::uint32_t i = 0; i < pipelines_.size(); ++i) {
+            release_pipeline(i);
         }
-        for (auto* sampler : samplers_) {
-            wgpuSamplerRelease(sampler);
+        for (std::uint32_t i = 0; i < layouts_.size(); ++i) {
+            release_layout(i);
         }
-        for (auto& texture : textures_) {
-            release(texture);
+        for (std::uint32_t i = 0; i < samplers_.size(); ++i) {
+            release_sampler(i);
         }
-        for (auto* buffer : buffers_) {
-            if (buffer != nullptr) {
-                wgpuBufferRelease(buffer);
-            }
+        for (std::uint32_t i = 0; i < textures_.size(); ++i) {
+            release_texture(i);
+        }
+        for (std::uint32_t i = 0; i < buffers_.size(); ++i) {
+            release_buffer(i);
+        }
+        if (present_.pipeline != nullptr) {
+            wgpuRenderPipelineRelease(present_.pipeline);
+            wgpuSamplerRelease(present_.sampler);
+            wgpuBufferRelease(present_.flip);
         }
         if (surface_ != nullptr) {
             wgpuSurfaceRelease(surface_);
@@ -119,17 +214,21 @@ public:
 
     void set_surface(WGPUSurface surface, std::uint32_t width, std::uint32_t height) {
         surface_ = surface;
-        WGPUSurfaceConfiguration config = WGPU_SURFACE_CONFIGURATION_INIT;
-        config.device = device_;
-        config.format = WGPUTextureFormat_RGBA8Unorm;
-        config.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopyDst;
-        config.width = width;
-        config.height = height;
-        config.presentMode = WGPUPresentMode_Fifo;
-        wgpuSurfaceConfigure(surface_, &config);
+        WGPUSurfaceCapabilities capabilities = WGPU_SURFACE_CAPABILITIES_INIT;
+        wgpuSurfaceGetCapabilities(surface_, adapter_, &capabilities);
+        for (std::size_t i = 0; i < capabilities.formatCount; ++i) {
+            const WGPUTextureFormat format = capabilities.formats[i];
+            // Not an sRGB format: present.wgsl encodes, once.
+            if (format == WGPUTextureFormat_BGRA8Unorm || format == WGPUTextureFormat_RGBA8Unorm) {
+                surface_format_ = format;
+                break;
+            }
+        }
+        wgpuSurfaceCapabilitiesFreeMembers(capabilities);
+        resize_surface(width, height);
     }
 
-    [[nodiscard]] BackendKind backend() const override {
+    [[nodiscard]] BackendKind kind() const override {
         return BackendKind::WebGpu;
     }
 
@@ -144,234 +243,372 @@ public:
         return name;
     }
 
-    BufferId create_buffer(BufferUsage usage, std::span<const std::byte> data) override {
+    void create_buffer(std::uint32_t slot, BufferUsage usage, std::size_t size) override {
         WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
-        desc.size = padded(data.size());
+        desc.size = size;
         desc.usage = WGPUBufferUsage_CopyDst;
         desc.usage |= usage == BufferUsage::Uniform ? WGPUBufferUsage_Uniform
                       : usage == BufferUsage::Index ? WGPUBufferUsage_Index
                                                     : WGPUBufferUsage_Vertex;
-        buffers_.push_back(wgpuDeviceCreateBuffer(device_, &desc));
-        const BufferId id{static_cast<std::uint32_t>(buffers_.size())};
-        write_buffer(id, data);
-        return id;
+        at_slot(buffers_, slot) = wgpuDeviceCreateBuffer(device_, &desc);
     }
 
-    void write_buffer(BufferId buffer, std::span<const std::byte> data) override {
+    void write_buffer(std::uint32_t slot, std::span<const std::byte> data, std::size_t offset) override {
+        const std::size_t padded = (data.size() + 3U) & ~std::size_t{3U};  // writes need 4
+        if (padded == data.size()) {
+            wgpuQueueWriteBuffer(queue_, buffers_[slot], offset, data.data(), data.size());
+            return;
+        }
         std::vector<std::byte> bytes(data.begin(), data.end());
-        bytes.resize(padded(data.size()));
-        wgpuQueueWriteBuffer(queue_, buffers_[buffer.id - 1], 0, bytes.data(), bytes.size());
+        bytes.resize(padded);
+        wgpuQueueWriteBuffer(queue_, buffers_[slot], offset, bytes.data(), bytes.size());
     }
 
-    // Releasing drops our reference; submitted work keeps what it uses (unlike wgpu*Destroy).
-    void destroy_buffer(BufferId buffer) override {
-        wgpuBufferRelease(std::exchange(buffers_[buffer.id - 1], nullptr));
-    }
-
-    void destroy_texture(TextureId texture) override {
-        release(textures_[texture.id - 1]);
-    }
-
-    void destroy_bind_group(BindGroupId group) override {
-        wgpuBindGroupRelease(std::exchange(bind_groups_[group.id - 1], nullptr));
-    }
-
-    TextureId create_texture(const TextureDesc& desc, std::span<const std::uint8_t> rgba) override {
+    void create_texture(std::uint32_t slot, const TextureDesc& desc) override {
         WGPUTextureDescriptor texture_desc = WGPU_TEXTURE_DESCRIPTOR_INIT;
         texture_desc.size = {.width = desc.width, .height = desc.height, .depthOrArrayLayers = 1};
         texture_desc.format = format_of(desc.format);
-        texture_desc.usage = desc.usage == TextureUsage::RenderTarget
-                                 ? WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc
-                                 : WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        texture_desc.mipLevelCount = desc.mip_levels;
+        texture_desc.sampleCount = desc.samples;
+        texture_desc.usage = WGPUTextureUsage_None;
+        if (desc.sampled) {
+            texture_desc.usage |= WGPUTextureUsage_TextureBinding;
+            if (!is_depth_format(desc.format)) {
+                texture_desc.usage |= WGPUTextureUsage_CopyDst;
+            }
+        }
+        if (desc.render_target) {
+            texture_desc.usage |= WGPUTextureUsage_RenderAttachment;
+            if (desc.samples == 1 && !is_depth_format(desc.format)) {
+                texture_desc.usage |= WGPUTextureUsage_CopySrc;
+            }
+        }
         Texture texture;
         texture.desc = desc;
         texture.texture = wgpuDeviceCreateTexture(device_, &texture_desc);
         texture.view = wgpuTextureCreateView(texture.texture, nullptr);
-        if (!rgba.empty()) {
-            WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-            destination.texture = texture.texture;
-            WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-            layout.bytesPerRow = desc.width * bytes_per_pixel;
-            layout.rowsPerImage = desc.height;
-            wgpuQueueWriteTexture(queue_, &destination, rgba.data(), rgba.size(), &layout, &texture_desc.size);
-        }
-        textures_.push_back(texture);
-        return {static_cast<std::uint32_t>(textures_.size())};
+        WGPUTextureViewDescriptor level = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+        level.mipLevelCount = 1;
+        texture.attachment = wgpuTextureCreateView(texture.texture, &level);
+        at_slot(textures_, slot) = texture;
     }
 
-    SamplerId create_sampler(const SamplerDesc& desc) override {
+    void write_texture(std::uint32_t slot, std::uint32_t level, std::uint32_t width, std::uint32_t height,
+                       std::span<const std::uint8_t> rgba) override {
+        WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        destination.texture = textures_[slot].texture;
+        destination.mipLevel = level;
+        WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+        layout.bytesPerRow = width * bytes_per_pixel;
+        layout.rowsPerImage = height;
+        const WGPUExtent3D size{.width = width, .height = height, .depthOrArrayLayers = 1};
+        wgpuQueueWriteTexture(queue_, &destination, rgba.data(), rgba.size(), &layout, &size);
+    }
+
+    void create_sampler(std::uint32_t slot, const SamplerDesc& desc) override {
         WGPUSamplerDescriptor sampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
-        const auto filter = desc.linear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
-        const auto address = desc.repeat ? WGPUAddressMode_Repeat : WGPUAddressMode_ClampToEdge;
+        const auto filter = desc.filter == Filter::Linear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
         sampler.magFilter = filter;
         sampler.minFilter = filter;
-        sampler.addressModeU = address;
-        sampler.addressModeV = address;
-        samplers_.push_back(wgpuDeviceCreateSampler(device_, &sampler));
-        return {static_cast<std::uint32_t>(samplers_.size())};
+        sampler.mipmapFilter =
+            desc.mip_filter == Filter::Linear ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest;
+        sampler.addressModeU = address_of(desc.address);
+        sampler.addressModeV = address_of(desc.address);
+        sampler.maxAnisotropy = desc.max_anisotropy;
+        if (desc.compare) {
+            sampler.compare = compare_of(*desc.compare);
+        }
+        at_slot(samplers_, slot) = wgpuDeviceCreateSampler(device_, &sampler);
     }
 
-    PipelineId create_pipeline(const PipelineDesc& desc) override {
-        WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
-        wgsl.code = view_of(desc.shader.wgsl);
-        WGPUShaderModuleDescriptor module_desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
-        module_desc.nextInChain = &wgsl.chain;
-        WGPUShaderModule module = wgpuDeviceCreateShaderModule(device_, &module_desc);
-
-        std::vector<std::vector<WGPUVertexAttribute>> attributes(desc.vertex_buffers.size());
-        std::vector<WGPUVertexBufferLayout> layouts;
-        for (std::size_t i = 0; i < desc.vertex_buffers.size(); ++i) {
-            const VertexBufferLayout& buffer = desc.vertex_buffers[i];
-            for (const VertexAttribute& attribute : buffer.attributes) {
-                WGPUVertexAttribute out = WGPU_VERTEX_ATTRIBUTE_INIT;
-                out.format = format_of(attribute.format);
-                out.offset = attribute.offset;
-                out.shaderLocation = attribute.location;
-                attributes[i].push_back(out);
+    void create_layout(std::uint32_t slot, const BindGroupLayoutDesc& desc) override {
+        std::vector<WGPUBindGroupLayoutEntry> entries;
+        for (const BindingDesc& binding : desc.bindings) {
+            WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+            entry.binding = binding.binding;
+            entry.visibility = binding.stages == ShaderStages::Vertex ? WGPUShaderStage_Vertex
+                               : binding.stages == ShaderStages::Fragment
+                                   ? WGPUShaderStage_Fragment
+                                   : WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+            switch (binding.type) {
+                case BindingType::Uniform:
+                    entry.buffer.type = WGPUBufferBindingType_Uniform;
+                    entry.buffer.hasDynamicOffset = binding.dynamic_offset ? 1 : 0;
+                    entry.buffer.minBindingSize = binding.size;
+                    break;
+                case BindingType::Texture:
+                case BindingType::DepthTexture:
+                    entry.texture.sampleType = binding.type == BindingType::DepthTexture ? WGPUTextureSampleType_Depth
+                                                                                         : WGPUTextureSampleType_Float;
+                    entry.texture.viewDimension = WGPUTextureViewDimension_2D;
+                    break;
+                case BindingType::Sampler:
+                case BindingType::ComparisonSampler:
+                    entry.sampler.type = binding.type == BindingType::ComparisonSampler
+                                             ? WGPUSamplerBindingType_Comparison
+                                             : WGPUSamplerBindingType_Filtering;
+                    break;
             }
-            WGPUVertexBufferLayout layout = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
-            layout.arrayStride = buffer.stride;
-            layout.stepMode = buffer.per_instance ? WGPUVertexStepMode_Instance : WGPUVertexStepMode_Vertex;
-            layout.attributeCount = attributes[i].size();
-            layout.attributes = attributes[i].data();
-            layouts.push_back(layout);
+            entries.push_back(entry);
         }
-
-        WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
-        color.format = format_of(desc.color_format);
-        WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
-        blend.color = {.operation = WGPUBlendOperation_Add,
-                       .srcFactor = WGPUBlendFactor_One,
-                       .dstFactor = WGPUBlendFactor_OneMinusSrcAlpha};
-        blend.alpha = blend.color;
-        if (desc.blend_premultiplied) {
-            color.blend = &blend;
-        }
-        WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
-        fragment.module = module;
-        fragment.entryPoint = {.data = "fs_main", .length = WGPU_STRLEN};
-        fragment.targetCount = 1;
-        fragment.targets = &color;
-        WGPUDepthStencilState depth = WGPU_DEPTH_STENCIL_STATE_INIT;
-        depth.format = WGPUTextureFormat_Depth24Plus;
-        depth.depthWriteEnabled = WGPUOptionalBool_True;
-        depth.depthCompare = WGPUCompareFunction_Less;
-
-        WGPURenderPipelineDescriptor pipeline = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-        pipeline.vertex.module = module;
-        pipeline.vertex.entryPoint = {.data = "vs_main", .length = WGPU_STRLEN};
-        pipeline.vertex.bufferCount = layouts.size();
-        pipeline.vertex.buffers = layouts.data();
-        pipeline.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-        pipeline.primitive.frontFace = WGPUFrontFace_CCW;
-        pipeline.primitive.cullMode = desc.cull_back_faces ? WGPUCullMode_Back : WGPUCullMode_None;
-        pipeline.depthStencil = desc.depth ? &depth : nullptr;
-        pipeline.fragment = &fragment;
-        pipelines_.push_back(wgpuDeviceCreateRenderPipeline(device_, &pipeline));
-        wgpuShaderModuleRelease(module);
-        return {static_cast<std::uint32_t>(pipelines_.size())};
+        WGPUBindGroupLayoutDescriptor layout = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+        layout.entryCount = entries.size();
+        layout.entries = entries.data();
+        at_slot(layouts_, slot) = {.layout = wgpuDeviceCreateBindGroupLayout(device_, &layout), .desc = desc};
     }
 
-    BindGroupId create_bind_group(PipelineId pipeline, std::span<const BindGroupEntry> entries) override {
-        WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(pipelines_[pipeline.id - 1], 0);
+    void create_bind_group(std::uint32_t slot, std::uint32_t layout_slot,
+                           std::span<const BindGroupEntry> entries) override {
+        const Layout& layout = layouts_[layout_slot];
         std::vector<WGPUBindGroupEntry> out;
         for (const BindGroupEntry& entry : entries) {
+            const auto binding = std::ranges::find(layout.desc.bindings, entry.binding, &BindingDesc::binding);
             WGPUBindGroupEntry item = WGPU_BIND_GROUP_ENTRY_INIT;
             item.binding = entry.binding;
-            if (entry.buffer.id != 0) {
-                item.buffer = buffers_[entry.buffer.id - 1];
-                item.size = wgpuBufferGetSize(item.buffer);
-            }
-            if (entry.texture.id != 0) {
-                item.textureView = textures_[entry.texture.id - 1].view;
-            }
-            if (entry.sampler.id != 0) {
-                item.sampler = samplers_[entry.sampler.id - 1];
+            switch (binding->type) {
+                case BindingType::Uniform:
+                    item.buffer = buffers_[entry.buffer.index];
+                    item.offset = entry.buffer_offset;
+                    item.size = binding->size;
+                    break;
+                case BindingType::Texture:
+                case BindingType::DepthTexture:
+                    item.textureView = textures_[entry.texture.index].view;
+                    break;
+                case BindingType::Sampler:
+                case BindingType::ComparisonSampler:
+                    item.sampler = samplers_[entry.sampler.index];
+                    break;
             }
             out.push_back(item);
         }
         WGPUBindGroupDescriptor desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-        desc.layout = layout;
+        desc.layout = layout.layout;
         desc.entryCount = out.size();
         desc.entries = out.data();
-        bind_groups_.push_back(wgpuDeviceCreateBindGroup(device_, &desc));
-        wgpuBindGroupLayoutRelease(layout);
-        return {static_cast<std::uint32_t>(bind_groups_.size())};
+        at_slot(groups_, slot) = wgpuDeviceCreateBindGroup(device_, &desc);
+    }
+
+    void create_pipeline(std::uint32_t slot, const PipelineDesc& desc) override {
+        std::vector<WGPUBindGroupLayout> group_layouts;
+        Pipeline out;
+        for (const BindGroupLayoutId id : desc.layouts) {
+            const Layout& layout = layouts_[id.index];
+            group_layouts.push_back(layout.layout);
+            out.dynamic.push_back(std::ranges::any_of(layout.desc.bindings, &BindingDesc::dynamic_offset) ? 1U : 0U);
+        }
+        out.groups = static_cast<std::uint32_t>(group_layouts.size());
+        out.vertex_buffers = static_cast<std::uint32_t>(desc.vertex_buffers.size());
+        WGPUPipelineLayoutDescriptor layout_desc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+        layout_desc.bindGroupLayoutCount = group_layouts.size();
+        layout_desc.bindGroupLayouts = group_layouts.data();
+        WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device_, &layout_desc);
+
+        std::vector<std::vector<WGPUVertexAttribute>> attributes(desc.vertex_buffers.size());
+        std::vector<WGPUVertexBufferLayout> buffers;
+        buffers.reserve(desc.vertex_buffers.size());
+        for (std::size_t i = 0; i < desc.vertex_buffers.size(); ++i) {
+            const VertexBufferLayout& buffer = desc.vertex_buffers[i];
+            for (const VertexAttribute& attribute : buffer.attributes) {
+                WGPUVertexAttribute item = WGPU_VERTEX_ATTRIBUTE_INIT;
+                item.format = format_of(attribute.format);
+                item.offset = attribute.offset;
+                item.shaderLocation = attribute.location;
+                attributes[i].push_back(item);
+            }
+            WGPUVertexBufferLayout item = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
+            item.arrayStride = buffer.stride;
+            item.stepMode = buffer.per_instance ? WGPUVertexStepMode_Instance : WGPUVertexStepMode_Vertex;
+            item.attributeCount = attributes[i].size();
+            item.attributes = attributes[i].data();
+            buffers.push_back(item);
+        }
+        std::vector<WGPUTextureFormat> formats;
+        formats.reserve(desc.color_formats.size());
+        for (const TextureFormat format : desc.color_formats) {
+            formats.push_back(format_of(format));
+        }
+        out.pipeline = build_pipeline(desc.shader, layout, buffers, formats, desc);
+        wgpuPipelineLayoutRelease(layout);
+        at_slot(pipelines_, slot) = std::move(out);
+    }
+
+    void release_buffer(std::uint32_t slot) override {
+        // Releasing drops our reference; submitted work keeps what it uses (unlike wgpu*Destroy).
+        if (slot < buffers_.size() && buffers_[slot] != nullptr) {
+            wgpuBufferRelease(std::exchange(buffers_[slot], nullptr));
+        }
+    }
+    void release_texture(std::uint32_t slot) override {
+        if (slot < textures_.size() && textures_[slot].texture != nullptr) {
+            wgpuTextureViewRelease(std::exchange(textures_[slot].view, nullptr));
+            wgpuTextureViewRelease(std::exchange(textures_[slot].attachment, nullptr));
+            wgpuTextureRelease(std::exchange(textures_[slot].texture, nullptr));
+        }
+    }
+    void release_sampler(std::uint32_t slot) override {
+        if (slot < samplers_.size() && samplers_[slot] != nullptr) {
+            wgpuSamplerRelease(std::exchange(samplers_[slot], nullptr));
+        }
+    }
+    void release_layout(std::uint32_t slot) override {
+        if (slot < layouts_.size() && layouts_[slot].layout != nullptr) {
+            wgpuBindGroupLayoutRelease(std::exchange(layouts_[slot].layout, nullptr));
+        }
+    }
+    void release_bind_group(std::uint32_t slot) override {
+        if (slot < groups_.size() && groups_[slot] != nullptr) {
+            wgpuBindGroupRelease(std::exchange(groups_[slot], nullptr));
+        }
+    }
+    void release_pipeline(std::uint32_t slot) override {
+        if (slot < pipelines_.size() && pipelines_[slot].pipeline != nullptr) {
+            wgpuRenderPipelineRelease(std::exchange(pipelines_[slot].pipeline, nullptr));
+        }
     }
 
     void render(const PassDesc& pass, std::span<const Draw> draws) override {
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, nullptr);
-        WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-        color.view = textures_[pass.color.id - 1].view;
-        color.loadOp = WGPULoadOp_Clear;
-        color.storeOp = WGPUStoreOp_Store;
-        color.clearValue = {
-            .r = pass.clear_color[0], .g = pass.clear_color[1], .b = pass.clear_color[2], .a = pass.clear_color[3]};
+        std::vector<WGPURenderPassColorAttachment> colors;
+        for (const ColorAttachment& attachment : pass.colors) {
+            WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+            color.view = textures_[attachment.texture.index].attachment;
+            if (attachment.resolve) {
+                color.resolveTarget = textures_[attachment.resolve.index].attachment;
+            }
+            color.loadOp = attachment.load == LoadOp::Clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
+            color.storeOp = WGPUStoreOp_Store;
+            color.clearValue = {
+                .r = attachment.clear[0], .g = attachment.clear[1], .b = attachment.clear[2], .a = attachment.clear[3]};
+            colors.push_back(color);
+        }
         WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-        if (pass.depth.id != 0) {
-            depth.view = textures_[pass.depth.id - 1].view;
-            depth.depthLoadOp = WGPULoadOp_Clear;
+        if (pass.depth) {
+            depth.view = textures_[pass.depth->texture.index].attachment;
+            depth.depthLoadOp = pass.depth->load == LoadOp::Clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
             depth.depthStoreOp = WGPUStoreOp_Store;
-            depth.depthClearValue = 1.0F;
+            depth.depthClearValue = pass.depth->clear;
         }
         WGPURenderPassDescriptor pass_desc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-        pass_desc.colorAttachmentCount = 1;
-        pass_desc.colorAttachments = &color;
-        pass_desc.depthStencilAttachment = pass.depth.id != 0 ? &depth : nullptr;
+        pass_desc.colorAttachmentCount = colors.size();
+        pass_desc.colorAttachments = colors.data();
+        pass_desc.depthStencilAttachment = pass.depth ? &depth : nullptr;
         WGPURenderPassEncoder encoded = wgpuCommandEncoderBeginRenderPass(encoder, &pass_desc);
-        const TextureDesc& target = textures_[pass.color.id - 1].desc;
+        TextureId first{};
+        if (!pass.colors.empty()) {
+            first = pass.colors.front().texture;
+        } else if (pass.depth) {
+            first = pass.depth->texture;
+        }
+        const TextureDesc& target = textures_[first.index].desc;
+        if (pass.viewport) {
+            const Rect& v = *pass.viewport;
+            wgpuRenderPassEncoderSetViewport(encoded, static_cast<float>(v.x), static_cast<float>(v.y),
+                                             static_cast<float>(v.width), static_cast<float>(v.height), 0.0F, 1.0F);
+        }
         for (const Draw& draw : draws) {
-            const bool whole = draw.scissor.width == 0 || draw.scissor.height == 0;
-            wgpuRenderPassEncoderSetScissorRect(encoded, whole ? 0 : draw.scissor.x, whole ? 0 : draw.scissor.y,
-                                                whole ? target.width : draw.scissor.width,
-                                                whole ? target.height : draw.scissor.height);
-            wgpuRenderPassEncoderSetPipeline(encoded, pipelines_[draw.pipeline.id - 1]);
-            wgpuRenderPassEncoderSetBindGroup(encoded, 0, bind_groups_[draw.bind_group.id - 1], 0, nullptr);
-            for (std::uint32_t slot = 0; slot < draw.vertex_buffers.size(); ++slot) {
-                wgpuRenderPassEncoderSetVertexBuffer(encoded, slot, buffers_[draw.vertex_buffers[slot].id - 1], 0,
-                                                     WGPU_WHOLE_SIZE);
-            }
-            if (draw.index_buffer.id != 0) {
-                wgpuRenderPassEncoderSetIndexBuffer(encoded, buffers_[draw.index_buffer.id - 1], WGPUIndexFormat_Uint32,
-                                                    0, WGPU_WHOLE_SIZE);
-                wgpuRenderPassEncoderDrawIndexed(encoded, draw.index_count, draw.instance_count, draw.first_index, 0,
-                                                 0);
-            } else {
-                wgpuRenderPassEncoderDraw(encoded, draw.vertex_count, draw.instance_count, 0, 0);
-            }
+            encode(encoded, draw, target);
         }
         wgpuRenderPassEncoderEnd(encoded);
         wgpuRenderPassEncoderRelease(encoded);
         submit(encoder);
     }
 
-    void present(TextureId color) override {
+    void end_frame() override {
+#ifndef __EMSCRIPTEN__
+        wgpuInstanceProcessEvents(instance_);
+#endif
+        if (reconfigure_) {
+            reconfigure_ = false;
+            resize_surface(surface_width_, surface_height_);
+        }
+    }
+
+    [[nodiscard]] bool has_surface() const override {
+        return surface_ != nullptr;
+    }
+
+    void resize_surface(std::uint32_t width, std::uint32_t height) override {
         if (surface_ == nullptr) {
             return;
         }
+        surface_width_ = width;
+        surface_height_ = height;
+        WGPUSurfaceConfiguration config = WGPU_SURFACE_CONFIGURATION_INIT;
+        config.device = device_;
+        config.format = surface_format_;
+        config.usage = WGPUTextureUsage_RenderAttachment;
+        config.width = width;
+        config.height = height;
+        config.presentMode = WGPUPresentMode_Fifo;
+        wgpuSurfaceConfigure(surface_, &config);
+    }
+
+    void present(std::uint32_t texture_slot) override {
         WGPUSurfaceTexture target = WGPU_SURFACE_TEXTURE_INIT;
         wgpuSurfaceGetCurrentTexture(surface_, &target);
-        if (target.texture == nullptr) {
-            errors_->add("the surface gave no texture");
+        if (target.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
+            target.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+            // Outdated or lost (the window changed, the GPU was reset): configure again and skip this frame.
+            if (target.texture != nullptr) {
+                wgpuTextureRelease(target.texture);
+            }
+            resize_surface(surface_width_, surface_height_);
+            // One skipped frame is a resize; a second of them is a surface that never comes back.
+            if (++failed_presents_ == 60) {
+                errors_->add("the window surface could not be acquired for 60 frames in a row");
+            }
             return;
         }
-        const Texture& source = textures_[color.id - 1];
+        failed_presents_ = 0;
+        const bool suboptimal = target.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal;
+        if (present_.pipeline == nullptr) {
+            create_present();
+        }
+        WGPUTextureView view = wgpuTextureCreateView(target.texture, nullptr);
+        WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(present_.pipeline, 0);
+        std::array<WGPUBindGroupEntry, 3> entries{WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+                                                  WGPU_BIND_GROUP_ENTRY_INIT};
+        entries[0].binding = 0;
+        entries[0].textureView = textures_[texture_slot].view;
+        entries[1].binding = 1;
+        entries[1].sampler = present_.sampler;
+        entries[2].binding = 2;
+        entries[2].buffer = present_.flip;
+        entries[2].size = 16;
+        WGPUBindGroupDescriptor group_desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+        group_desc.layout = layout;
+        group_desc.entryCount = entries.size();
+        group_desc.entries = entries.data();
+        WGPUBindGroup group = wgpuDeviceCreateBindGroup(device_, &group_desc);
+
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, nullptr);
-        WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-        from.texture = source.texture;
-        WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-        to.texture = target.texture;
-        const WGPUExtent3D size{.width = source.desc.width, .height = source.desc.height, .depthOrArrayLayers = 1};
-        wgpuCommandEncoderCopyTextureToTexture(encoder, &from, &to, &size);
+        WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+        color.view = view;
+        color.loadOp = WGPULoadOp_Clear;
+        color.storeOp = WGPUStoreOp_Store;
+        WGPURenderPassDescriptor pass_desc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+        pass_desc.colorAttachmentCount = 1;
+        pass_desc.colorAttachments = &color;
+        WGPURenderPassEncoder encoded = wgpuCommandEncoderBeginRenderPass(encoder, &pass_desc);
+        wgpuRenderPassEncoderSetPipeline(encoded, present_.pipeline);
+        wgpuRenderPassEncoderSetBindGroup(encoded, 0, group, 0, nullptr);
+        wgpuRenderPassEncoderDraw(encoded, 3, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(encoded);
+        wgpuRenderPassEncoderRelease(encoded);
         submit(encoder);
 #ifndef __EMSCRIPTEN__
         wgpuSurfacePresent(surface_);  // the browser presents when the frame callback returns
 #endif
+        wgpuBindGroupRelease(group);
+        wgpuBindGroupLayoutRelease(layout);
+        wgpuTextureViewRelease(view);
         wgpuTextureRelease(target.texture);
+        reconfigure_ = suboptimal;
     }
 
-    void read_pixels(TextureId color, std::function<void(Pixels)> done) override {
-        const Texture& source = textures_[color.id - 1];
+    void read_pixels(std::uint32_t texture_slot, std::function<void(Pixels)> done) override {
+        const Texture& source = textures_[texture_slot];
         const std::uint32_t width = source.desc.width;
         const std::uint32_t height = source.desc.height;
         const std::uint32_t row = (width * bytes_per_pixel + row_alignment - 1) / row_alignment * row_alignment;
@@ -440,14 +677,102 @@ public:
     }
 
     [[nodiscard]] std::string error() const override {
-        return errors_->first;
+        return errors_->first();
     }
 
 private:
-    static void release(Texture& texture) {
-        if (texture.texture != nullptr) {
-            wgpuTextureViewRelease(std::exchange(texture.view, nullptr));
-            wgpuTextureRelease(std::exchange(texture.texture, nullptr));
+    WGPURenderPipeline build_pipeline(const ShaderSource& shader, WGPUPipelineLayout layout,
+                                      const std::vector<WGPUVertexBufferLayout>& buffers,
+                                      const std::vector<WGPUTextureFormat>& formats, const PipelineDesc& desc) {
+        WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
+        wgsl.code = view_of(shader.wgsl);
+        WGPUShaderModuleDescriptor module_desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+        module_desc.nextInChain = &wgsl.chain;
+        module_desc.label = view_of(shader.name);
+        WGPUShaderModule module = wgpuDeviceCreateShaderModule(device_, &module_desc);
+
+        const std::optional<WGPUBlendState> blend = blend_of(desc.blend);
+        std::vector<WGPUColorTargetState> targets;
+        for (const WGPUTextureFormat format : formats) {
+            WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
+            target.format = format;
+            target.blend = blend ? &*blend : nullptr;
+            targets.push_back(target);
+        }
+        WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+        fragment.module = module;
+        fragment.entryPoint = {.data = "fs_main", .length = WGPU_STRLEN};
+        fragment.targetCount = targets.size();
+        fragment.targets = targets.data();
+
+        WGPUDepthStencilState depth = WGPU_DEPTH_STENCIL_STATE_INIT;
+        if (desc.depth) {
+            depth.format = format_of(desc.depth->format);
+            depth.depthWriteEnabled = desc.depth->write ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+            depth.depthCompare = compare_of(desc.depth->compare);
+            depth.depthBias = desc.depth->bias;
+            depth.depthBiasSlopeScale = desc.depth->bias_slope;
+        }
+
+        WGPURenderPipelineDescriptor pipeline = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+        pipeline.label = view_of(shader.name);
+        pipeline.layout = layout;
+        pipeline.vertex.module = module;
+        pipeline.vertex.entryPoint = {.data = "vs_main", .length = WGPU_STRLEN};
+        pipeline.vertex.bufferCount = buffers.size();
+        pipeline.vertex.buffers = buffers.data();
+        pipeline.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipeline.primitive.frontFace = WGPUFrontFace_CCW;
+        pipeline.primitive.cullMode = desc.cull == CullMode::None   ? WGPUCullMode_None
+                                      : desc.cull == CullMode::Back ? WGPUCullMode_Back
+                                                                    : WGPUCullMode_Front;
+        pipeline.multisample.count = desc.samples;
+        pipeline.depthStencil = desc.depth ? &depth : nullptr;
+        pipeline.fragment = shader.has_fragment ? &fragment : nullptr;
+        WGPURenderPipeline created = wgpuDeviceCreateRenderPipeline(device_, &pipeline);
+        wgpuShaderModuleRelease(module);
+        return created;
+    }
+
+    void create_present() {
+        PipelineDesc desc;
+        desc.cull = CullMode::None;
+        desc.shader = present_shader();
+        present_.pipeline = build_pipeline(desc.shader, nullptr, {}, {surface_format_}, desc);
+        WGPUSamplerDescriptor sampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
+        sampler.magFilter = WGPUFilterMode_Linear;
+        sampler.minFilter = WGPUFilterMode_Linear;
+        present_.sampler = wgpuDeviceCreateSampler(device_, &sampler);
+        WGPUBufferDescriptor buffer = WGPU_BUFFER_DESCRIPTOR_INIT;
+        buffer.size = 16;
+        buffer.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        present_.flip = wgpuDeviceCreateBuffer(device_, &buffer);
+        const std::array<float, 4> no_flip{};
+        wgpuQueueWriteBuffer(queue_, present_.flip, 0, no_flip.data(), sizeof(no_flip));
+    }
+
+    void encode(WGPURenderPassEncoder encoded, const Draw& draw, const TextureDesc& target) {
+        const Pipeline& pipeline = pipelines_[draw.pipeline.index];
+        const Rect scissor = draw.scissor.value_or(Rect{.width = target.width, .height = target.height});
+        wgpuRenderPassEncoderSetScissorRect(encoded, scissor.x, scissor.y, scissor.width, scissor.height);
+        wgpuRenderPassEncoderSetPipeline(encoded, pipeline.pipeline);
+        for (std::uint32_t group = 0; group < pipeline.groups; ++group) {
+            wgpuRenderPassEncoderSetBindGroup(encoded, group, groups_[draw.groups[group].group.index],
+                                              pipeline.dynamic[group], &draw.groups[group].dynamic_offset);
+        }
+        for (std::uint32_t slot = 0; slot < pipeline.vertex_buffers; ++slot) {
+            const VertexSlot& vertex = draw.vertex_buffers[slot];
+            wgpuRenderPassEncoderSetVertexBuffer(encoded, slot, buffers_[vertex.buffer.index], vertex.offset,
+                                                 WGPU_WHOLE_SIZE);
+        }
+        if (draw.index_buffer) {
+            wgpuRenderPassEncoderSetIndexBuffer(
+                encoded, buffers_[draw.index_buffer.index],
+                draw.index_format == IndexFormat::Uint16 ? WGPUIndexFormat_Uint16 : WGPUIndexFormat_Uint32, 0,
+                WGPU_WHOLE_SIZE);
+            wgpuRenderPassEncoderDrawIndexed(encoded, draw.count, draw.instance_count, draw.first, 0, 0);
+        } else {
+            wgpuRenderPassEncoderDraw(encoded, draw.count, draw.instance_count, draw.first, 0);
         }
     }
 
@@ -461,8 +786,9 @@ private:
 #ifndef __EMSCRIPTEN__
     void wait(WGPUFuture future) {
         WGPUFutureWaitInfo info{.future = future, .completed = false};
-        if (wgpuInstanceWaitAny(instance_, 1, &info, UINT64_MAX) != WGPUWaitStatus_Success) {
-            errors_->add("waiting for the GPU failed");
+        constexpr std::uint64_t timeout_ns = 30'000'000'000ULL;
+        if (wgpuInstanceWaitAny(instance_, 1, &info, timeout_ns) != WGPUWaitStatus_Success) {
+            errors_->add("waiting for the GPU failed or took over 30 s");
         }
     }
 #endif
@@ -472,12 +798,19 @@ private:
     WGPUDevice device_;
     WGPUQueue queue_;
     WGPUSurface surface_ = nullptr;
+    WGPUTextureFormat surface_format_ = WGPUTextureFormat_BGRA8Unorm;
+    std::uint32_t surface_width_ = 0;
+    std::uint32_t surface_height_ = 0;
+    PresentState present_;
     std::shared_ptr<ErrorLog> errors_;
+    int failed_presents_ = 0;
+    bool reconfigure_ = false;
     std::vector<WGPUBuffer> buffers_;
     std::vector<Texture> textures_;
     std::vector<WGPUSampler> samplers_;
-    std::vector<WGPURenderPipeline> pipelines_;
-    std::vector<WGPUBindGroup> bind_groups_;
+    std::vector<Layout> layouts_;
+    std::vector<WGPUBindGroup> groups_;
+    std::vector<Pipeline> pipelines_;
 };
 
 struct Creation {
@@ -487,16 +820,31 @@ struct Creation {
     WGPUSurface surface = nullptr;
     WGPUAdapter adapter = nullptr;
     std::shared_ptr<ErrorLog> errors = std::make_shared<ErrorLog>();
-    std::unique_ptr<WebGpuDevice> device;
+    std::unique_ptr<WebGpuBackend> backend;
     std::string failure;
     bool finished = false;
 
     void finish() {
         finished = true;
-        if (device && surface != nullptr) {
-            device->set_surface(surface, request.surface.width, request.surface.height);
+        std::unique_ptr<GpuDevice> device;
+        if (backend) {
+            if (surface != nullptr) {
+                backend->set_surface(surface, request.surface.width, request.surface.height);
+            }
+            device = std::make_unique<GpuDevice>(std::move(backend));
+        } else {
+            // Nothing owns these; a failed attempt must not leave them behind.
+            if (surface != nullptr) {
+                wgpuSurfaceRelease(std::exchange(surface, nullptr));
+            }
+            if (adapter != nullptr) {
+                wgpuAdapterRelease(std::exchange(adapter, nullptr));
+            }
+            if (instance != nullptr) {
+                wgpuInstanceRelease(std::exchange(instance, nullptr));
+            }
         }
-        ready(std::move(device), failure);
+        std::exchange(ready, nullptr)(std::move(device), failure);
     }
 };
 
@@ -520,11 +868,26 @@ WGPUSurface create_surface(WGPUInstance instance, const SurfaceTarget& target) {
     return wgpuInstanceCreateSurface(instance, &desc);
 }
 
+void on_device_lost(WGPUDevice const* /*device*/, WGPUDeviceLostReason reason, WGPUStringView message, void* log,
+                    void* /*unused*/) {
+    // Destroyed: we released it ourselves.
+    if (reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_CallbackCancelled) {
+        return;
+    }
+    static_cast<ErrorLog*>(log)->add(
+        std::format("the GPU device was lost ({}): {}. The engine does not recover a lost device: restart the app "
+                    "(reload the page)",
+                    static_cast<int>(reason), string_of(message)));
+}
+
 void on_device(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* data, void*) {
     auto* creation = static_cast<Creation*>(data);
+    if (creation->finished) {
+        return;  // timed out
+    }
     if (status == WGPURequestDeviceStatus_Success) {
-        creation->device =
-            std::make_unique<WebGpuDevice>(creation->instance, creation->adapter, device, creation->errors);
+        creation->backend =
+            std::make_unique<WebGpuBackend>(creation->instance, creation->adapter, device, creation->errors);
 #ifdef __EMSCRIPTEN__
         // Only now: a surface claims the canvas, and a claimed canvas gives the WebGL2 fallback no context.
         creation->surface = create_surface(creation->instance, creation->request.surface);
@@ -537,6 +900,9 @@ void on_device(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView
 
 void on_adapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void* data, void*) {
     auto* creation = static_cast<Creation*>(data);
+    if (creation->finished) {
+        return;
+    }
     if (status != WGPURequestAdapterStatus_Success) {
         creation->failure = "no WebGPU adapter: " + string_of(message);
         creation->finish();
@@ -547,6 +913,9 @@ void on_adapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUString
     desc.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType, WGPUStringView text, void* log,
                                                    void*) { static_cast<ErrorLog*>(log)->add(string_of(text)); };
     desc.uncapturedErrorCallbackInfo.userdata1 = creation->errors.get();
+    desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+    desc.deviceLostCallbackInfo.callback = on_device_lost;
+    desc.deviceLostCallbackInfo.userdata1 = creation->errors.get();
     WGPURequestDeviceCallbackInfo info = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
     info.mode = WGPUCallbackMode_AllowSpontaneous;
     info.callback = on_device;
@@ -554,10 +923,29 @@ void on_adapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUString
     wgpuAdapterRequestDevice(adapter, &desc, info);
 }
 
+#ifndef __EMSCRIPTEN__
+// Natively creation is synchronous: pump the events until it finished or the time is up.
+void wait_for(Creation& creation) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(creation.request.timeout_ms);
+    while (!creation.finished) {
+        wgpuInstanceProcessEvents(creation.instance);
+        if (!creation.finished && std::chrono::steady_clock::now() > deadline) {
+            creation.failure = std::format("creating the GPU device took over {} ms (a hung or broken driver)",
+                                           creation.request.timeout_ms);
+            // The callbacks may still come: they see `finished` and do nothing. Leak the handles rather than release
+            // them under a driver that is still working on them.
+            creation.finished = true;
+            std::exchange(creation.ready, nullptr)(nullptr, creation.failure);
+        }
+    }
+}
+#endif
+
 }  // namespace
 
 void create_webgpu_device(const DeviceRequest& request, DeviceReady ready) {
-    // Lives until `finish` has run; the browser calls back after this function returns.
+    // Lives until `finish` has run; the browser calls back after this function returns, and the error log the
+    // device's callbacks write to lives in it.
     static std::vector<std::unique_ptr<Creation>> creations;
     Creation& creation = *creations.emplace_back(std::make_unique<Creation>());
     creation.request = request;
@@ -575,9 +963,7 @@ void create_webgpu_device(const DeviceRequest& request, DeviceReady ready) {
         creation.surface = create_surface(creation.instance, request.surface);
         on_adapter(WGPURequestAdapterStatus_Success, software.adapter, {.data = nullptr, .length = 0}, &creation,
                    nullptr);
-        while (!creation.finished) {
-            wgpuInstanceProcessEvents(creation.instance);
-        }
+        wait_for(creation);
         return;
     }
 #endif
@@ -613,9 +999,7 @@ void create_webgpu_device(const DeviceRequest& request, DeviceReady ready) {
     info.userdata1 = &creation;
     wgpuInstanceRequestAdapter(creation.instance, &options, info);
 #ifndef __EMSCRIPTEN__
-    while (!creation.finished) {
-        wgpuInstanceProcessEvents(creation.instance);
-    }
+    wait_for(creation);
 #endif
 }
 

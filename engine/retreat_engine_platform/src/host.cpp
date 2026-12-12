@@ -87,9 +87,11 @@ void Host::serve_bridge_request() {
         return;
     }
     waiting_request_ = request->id;
+    bridge_wait_ = engine_core::WaitFrames();
+    bridge_progress_seen_ = world.resource<engine_core::PendingCommandWork>().progress();
 }
 
-void Host::settle_bridge_request() {
+void Host::settle_bridge_request(engine_api::DurationNs real_delta_ns) {
     if (!waiting_request_.has_value()) {
         return;
     }
@@ -100,13 +102,27 @@ void Host::settle_bridge_request() {
     } else if (!pending.is_busy()) {
         bridge_reply(*waiting_request_, true, "ok");
         waiting_request_.reset();
+    } else {
+        if (pending.progress() != bridge_progress_seen_) {
+            bridge_progress_seen_ = pending.progress();
+            bridge_wait_ = engine_core::WaitFrames();
+        }
+        bridge_wait_.frame(real_delta_ns);
+        if (bridge_wait_.counted_ns() > engine_core::pending_work_timeout_ns) {
+            // Abandoned, so the next command does not wait behind work that never finishes.
+            pending.abandon();
+            bridge_reply(*waiting_request_, false,
+                         "the work this command started did not finish within 30 s without progress; " +
+                             bridge_wait_.describe());
+            waiting_request_.reset();
+        }
     }
 }
 
 void Host::frame(engine_api::DurationNs real_delta_ns) {
     serve_bridge_request();
     runner_.update(real_delta_ns);
-    settle_bridge_request();
+    settle_bridge_request(real_delta_ns);
     if (engine_core::platform_is_web) {
         const std::string status = engine_core::script_status_json(engine_core::script_progress(app_.world()));
         if (status != published_status_) {

@@ -15,6 +15,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 #include "bridge.hpp"
 #include "host.hpp"
@@ -80,6 +81,16 @@ std::optional<std::string> unsupported_option(const engine_core::LaunchOptions& 
     return std::nullopt;
 }
 
+// The window in pixels (on a scaled display more than the size it was asked for).
+std::pair<std::uint32_t, std::uint32_t> pixel_size(SDL_Window* window) {
+    int width = 0;
+    int height = 0;
+    if (!SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) {
+        return {default_render_width, default_render_height};
+    }
+    return {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
+}
+
 std::unique_ptr<engine_gpu::GpuDevice> create_device(const engine_core::LaunchOptions& options, SDL_Window* window,
                                                      std::string& failure) {
     engine_gpu::DeviceRequest request;
@@ -87,6 +98,9 @@ std::unique_ptr<engine_gpu::GpuDevice> create_device(const engine_core::LaunchOp
     request.surface.width = default_render_width;
     request.surface.height = default_render_height;
     if (window != nullptr) {
+        const auto [width, height] = pixel_size(window);
+        request.surface.width = width;
+        request.surface.height = height;
         const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
         request.surface.native_window = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
         request.surface.native_instance =
@@ -159,6 +173,10 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
             } else {
                 const auto wait = engine_core::LaunchOptions::headless_frame_wait(options->commands_file.has_value(),
                                                                                   options->real_time);
+                if (window != nullptr) {
+                    const auto [width, height] = pixel_size(window);
+                    resize_render((*host)->app().world(), width, height);
+                }
                 auto previous = Clock::now();
                 bool first = true;
                 try {
@@ -166,6 +184,10 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
                         bool window_closed = false;
                         for (SDL_Event event{}; SDL_PollEvent(&event);) {
                             window_closed = window_closed || event.type == SDL_EVENT_QUIT;
+                            if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+                                resize_render((*host)->app().world(), static_cast<std::uint32_t>(event.window.data1),
+                                              static_cast<std::uint32_t>(event.window.data2));
+                            }
                         }
                         if (window_closed) {
                             break;
