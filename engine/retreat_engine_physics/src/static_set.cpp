@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "internal_faces.hpp"
 #include "retreat_coresdk_math/scalar.hpp"
 
 namespace retreat::engine_physics {
@@ -77,7 +78,26 @@ std::uint32_t StaticSet::add(StaticBody body) {
             }
         }
     }
+    update_internal_faces(index);
     return index;
+}
+
+// The new box can cover faces of its neighbours and they can cover its own: recompute all of them. A mask is a
+// function of the boxes present, so the add order does not matter.
+void StaticSet::update_internal_faces(std::uint32_t added) {
+    std::vector<std::uint32_t> touched;
+    overlapping(grown(bounds_[added], seam_tolerance), touched);
+    std::vector<std::uint32_t> around;
+    std::vector<const StaticBody*> neighbours;
+    for (const std::uint32_t index : touched) {
+        around.clear();
+        overlapping(grown(bounds_[index], seam_tolerance), around);
+        neighbours.clear();
+        for (const std::uint32_t other : around) {
+            neighbours.push_back(&bodies_[other]);
+        }
+        bodies_[index].internal_faces = internal_faces_of(bodies_[index], neighbours);
+    }
 }
 
 void StaticSet::overlapping(const Aabb& box, std::vector<std::uint32_t>& out) const {

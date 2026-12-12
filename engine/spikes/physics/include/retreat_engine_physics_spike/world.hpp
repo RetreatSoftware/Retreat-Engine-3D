@@ -116,6 +116,9 @@ public:
     [[nodiscard]] const std::vector<MovingBody>& moving() const {
         return bodies_;
     }
+    [[nodiscard]] const std::vector<StaticBody>& statics() const {
+        return *statics_;
+    }
     [[nodiscard]] const std::vector<Contact>& contacts() const {
         return contacts_;
     }

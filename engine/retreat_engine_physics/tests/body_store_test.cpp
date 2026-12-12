@@ -58,7 +58,9 @@ TEST(PhysicsBodyStore, RanksStayPackedAfterRemovalAndReuseOfASlot) {
     EXPECT_EQ(store.rank_of(a), 0U);
     EXPECT_EQ(store.rank_of(c), 1U);
     const BodyId between = must_add(store, box("bb"));  // reuses b's slot, ranks between a and c
-    EXPECT_EQ(between, b);
+    EXPECT_EQ(between.index(), b.index());
+    EXPECT_NE(between, b);  // a later generation
+    EXPECT_FALSE(store.is_live(b));
     EXPECT_EQ(store.rank_of(a), 0U);
     EXPECT_EQ(store.rank_of(between), 1U);
     EXPECT_EQ(store.rank_of(c), 2U);

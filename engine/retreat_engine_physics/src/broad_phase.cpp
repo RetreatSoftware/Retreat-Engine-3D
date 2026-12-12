@@ -38,7 +38,7 @@ std::vector<BodyPair> find_pairs(const BodyStore& store, const BroadPhaseSetting
             settings.contact_margin + (body.asleep ? 0.0F
                                                    : coresdk_math::min_of(length(body.linear) * settings.tick_seconds,
                                                                           settings.max_speed_margin));
-        const BodyId id = BodyId::moving(slot);
+        const BodyId id = store.moving_id(slot);
         entries.push_back({.box = grown(bounds_of(body.shape, body.center, body.rotation), grow),
                            .id = id,
                            .rank = store.rank_of(id),

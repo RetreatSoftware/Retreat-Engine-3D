@@ -3,6 +3,7 @@
 // Why each is shaped so: engine CLAUDE.md, "One check runner".
 
 import { availableParallelism } from "node:os";
+import { fileURLToPath } from "node:url";
 
 /** Ninja jobs of one C++ gate: half the threads, because Cargo gates run beside it. */
 export function cppBuildJobs(threads = availableParallelism()) {
@@ -17,8 +18,10 @@ export function cppBuildJobs(threads = availableParallelism()) {
  * `native`). The release tests also run at "low" when a changed file matches `simulationMath`: the repository's
  * simulation-math paths (patterns as in `whenChanged`), where an optimizer or a wasm release difference can
  * change the bits (decided by task C1, replacing D1's interim rule that a session runs release builds itself).
+ * `simulationFolders` are the folders of simulation code: the gate `cpp_libm` (from "low", also in `--fast`)
+ * fails when one calls libm math (`libm_scan.mjs`).
  */
-export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = null, appEnv = {}, simulationMath = [] } = {}) {
+export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = null, appEnv = {}, simulationMath = [], simulationFolders = [] } = {}) {
   const env = { CMAKE_BUILD_PARALLEL_LEVEL: String(cppBuildJobs()) };
   // One resource per `vcpkg_installed` folder (native, web): two configures must not write into one.
   const gate = (name, uses, args, extra = {}) => ({ name, pool: "cpp", uses: [uses], env, run: ["node", script, ...args], ...extra });
@@ -28,7 +31,10 @@ export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = nu
     gate("cpp_release_web", "cpp-web", ["test", "web-release"], { minRisk: "medium", ...lowWhenChanged }),
   ];
   if (verify.length > 0 && !app) throw new Error("cppGates: verify scripts need the app that runs them");
+  const libm = fileURLToPath(new URL("./libm_scan.mjs", import.meta.url));
+  const libmGates = simulationFolders.length > 0 ? [{ name: "cpp_libm", pool: "tool", mode: "both", run: ["node", libm, ...simulationFolders] }] : [];
   return [
+    ...libmGates,
     { name: "cpp_format", pool: "tool", mode: "both", run: ["node", script, "format-check"] },
     gate("cpp_native", "cpp-native", ["test", "native-debug"]),
     gate("cpp_tidy", "cpp-native", ["tidy"]),

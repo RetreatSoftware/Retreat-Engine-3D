@@ -42,7 +42,10 @@ function cppBrowserCheck(stem, backend) {
 }
 
 /** C++ paths where a change can alter simulation bits: the release tests then run at low risk (`cppGates`). */
-const CPP_SIMULATION_MATH = ["engine/spikes/physics/**", "engine/retreat_engine_physics*/**", "engine/retreat_engine_math*/**", "engine/coresdk.pin", "engine/CMakePresets.json", "engine/retreat_deps.cmake"];
+const CPP_SIMULATION_MATH = ["engine/spikes/physics/**", "engine/retreat_engine_physics*/**", "engine/retreat_engine_math*/**", "engine/retreat_engine_nav*/**", "engine/coresdk.pin", "engine/CMakePresets.json", "engine/retreat_deps.cmake"];
+
+/** C++ simulation code: it may not call libm (gate `cpp_libm`). A new simulation library is added here. */
+const CPP_SIMULATION_FOLDERS = ["engine/retreat_engine_physics", "engine/retreat_engine_nav"];
 
 /** A browser check: the runner on one script of the web build. */
 function browserCheck(name, script, options = []) {
@@ -111,7 +114,7 @@ function networkCheck(name, scenario, { browser = false, servedPage = false } = 
 }
 
 export const ENGINE_GATES = [
-  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationMath: CPP_SIMULATION_MATH }),
+  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationMath: CPP_SIMULATION_MATH, simulationFolders: CPP_SIMULATION_FOLDERS }),
   // A failing script fails the run (exit code 1 with the line and the reason), natively.
   {
     name: "cpp_verify_fails:cpp_fail_probe",

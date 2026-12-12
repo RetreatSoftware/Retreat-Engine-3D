@@ -39,3 +39,10 @@ test("a change under a simulation-math path adds the release tests at low risk, 
 test("without a simulation-math list the release tests start at medium", () => {
   assert.equal(names({ risk: "low", changed: ["engine/retreat_engine_physics/src/world.cpp"] }).includes("cpp_release_native"), false);
 });
+
+test("simulation folders add the libm gate at every risk and in --fast", () => {
+  const scanned = expandGateList(cppGates({ simulationFolders: ["engine/retreat_engine_physics"] }), () => []);
+  assert.equal(selectGates(scanned, { risk: "low" })[0].name, "cpp_libm");
+  assert.equal(selectGates(scanned, { fast: true })[0].name, "cpp_libm");
+  assert.equal(names({ risk: "low" }).includes("cpp_libm"), false);
+});

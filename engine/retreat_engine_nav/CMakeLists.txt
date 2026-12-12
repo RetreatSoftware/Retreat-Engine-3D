@@ -1,6 +1,7 @@
 # Navigation grids for AI (port of navigation.rs): pure value types and A*, no engine internals, so a module
-# links it alone. Plain local vector types until CoreSDK's math library (task P1) replaces them (nav_math.hpp).
+# links it and CoreSDK's math only.
 retreat_add_library(retreat_engine_nav src/nav_grid.cpp)
+target_link_libraries(retreat_engine_nav PUBLIC retreat_coresdk_math)
 if(RETREAT_ENGINE_BUILD_TESTS)
     find_package(nlohmann_json CONFIG REQUIRED)
     retreat_add_test(retreat_engine_nav tests/nav_grid_test.cpp)

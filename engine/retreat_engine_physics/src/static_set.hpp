@@ -46,6 +46,7 @@ private:
     using Cell = std::pair<std::int32_t, std::int32_t>;
 
     [[nodiscard]] std::size_t position_of(const BodyKey& key) const;
+    void update_internal_faces(std::uint32_t added);
 
     std::vector<StaticBody> bodies_;
     std::vector<Aabb> bounds_;

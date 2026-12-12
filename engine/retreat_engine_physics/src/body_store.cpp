@@ -47,7 +47,8 @@ std::expected<BodyId, PhysicsError> BodyStore::add(const BodyDesc& desc) {
                                                    .shape = desc.shape,
                                                    .shape_offset = desc.shape_offset,
                                                    .center = center,
-                                                   .rotation = desc.rotation});
+                                                   .rotation = desc.rotation,
+                                                   .zone = desc.zone});
         return BodyId::fixed(index);
     }
     std::uint32_t slot = 0;
@@ -55,6 +56,7 @@ std::expected<BodyId, PhysicsError> BodyStore::add(const BodyDesc& desc) {
         slot = static_cast<std::uint32_t>(moving_.size());
         moving_.emplace_back();
         ranks_.push_back(0);
+        generations_.push_back(0);
     } else {
         slot = free_.back();
         free_.pop_back();
@@ -71,7 +73,7 @@ std::expected<BodyId, PhysicsError> BodyStore::add(const BodyDesc& desc) {
     const std::size_t position = position_of(desc.key);
     sorted_.insert(sorted_.begin() + static_cast<std::ptrdiff_t>(position), slot);
     renumber_from(position);
-    return BodyId::moving(slot);
+    return moving_id(slot);
 }
 
 std::expected<void, PhysicsError> BodyStore::remove(BodyId id) {
@@ -86,6 +88,7 @@ std::expected<void, PhysicsError> BodyStore::remove(BodyId id) {
     renumber_from(position);
     moving_[id.index()] = MovingBody{};
     free_.push_back(id.index());
+    ++generations_[id.index()];
     return {};
 }
 
@@ -93,7 +96,7 @@ bool BodyStore::is_live(BodyId id) const {
     if (id.is_static()) {
         return id.index() < statics_->size();
     }
-    return id.index() < moving_.size() && moving_[id.index()].alive;
+    return id.index() < moving_.size() && moving_[id.index()].alive && generations_[id.index()] == id.generation();
 }
 
 const MovingBody& BodyStore::moving(BodyId id) const {
@@ -111,7 +114,7 @@ std::size_t BodyStore::static_count() const {
 std::optional<BodyId> BodyStore::find(const BodyKey& key) const {
     const std::size_t position = position_of(key);
     if (position < sorted_.size() && moving_[sorted_[position]].key == key) {
-        return BodyId::moving(sorted_[position]);
+        return moving_id(sorted_[position]);
     }
     std::uint32_t index = 0;
     if (statics_->find(key, index)) {
@@ -135,6 +138,7 @@ std::expected<void, PhysicsError> BodyStore::set_center(BodyId id, Vec3 center) 
         return std::unexpected(PhysicsError::NonFinite);
     }
     moving_[id.index()].center = center;
+    moving_[id.index()].asleep = false;
     return {};
 }
 
@@ -149,6 +153,7 @@ std::expected<void, PhysicsError> BodyStore::set_linear_velocity(BodyId id, Vec3
         return std::unexpected(PhysicsError::NonFinite);
     }
     moving_[id.index()].linear = linear;
+    moving_[id.index()].asleep = false;
     return {};
 }
 

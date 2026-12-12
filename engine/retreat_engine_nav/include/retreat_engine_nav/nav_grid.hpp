@@ -20,9 +20,15 @@
 #include <utility>
 #include <vector>
 
-#include "retreat_engine_nav/nav_math.hpp"
+#include "retreat_coresdk_math/vec2.hpp"
+#include "retreat_coresdk_math/vec3.hpp"
 
 namespace retreat::engine_nav {
+
+// The navigation API speaks CoreSDK's value types.
+using coresdk_math::UVec2;
+using coresdk_math::Vec2;
+using coresdk_math::Vec3;
 
 // What a grid covers and for which agent (metres).
 struct NavGridSettings {
