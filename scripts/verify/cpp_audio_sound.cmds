@@ -1,0 +1,16 @@
+# An effect and music on a REAL sound device (quiet: volume 0.2). Run with `--sound` (browser: `?sound=1`); it fails
+# without one, so it is not in the check runner's list (a CI machine has no speakers).
+# Run: <build>/sandbox/retreat_sandbox --headless --sound --commands scripts/verify/cpp_audio_sound.cmds
+assert.audio_output device
+audio.status
+audio.play click sounds/beep.wav 0.2 once
+audio.music theme sounds/tone.wav 0.2
+wait 4
+assert.audio_playing click
+assert.audio_playing theme
+wait 32
+assert.audio_not_playing click
+assert.audio_playing theme
+audio.stop theme
+assert.audio_not_playing theme
+quit

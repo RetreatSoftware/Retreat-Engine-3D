@@ -35,6 +35,7 @@
     "entt",
     "nlohmann-json",
     { "name": "libdatachannel", "default-features": false, "platform": "!emscripten" },
-    { "name": "cpp-httplib", "default-features": false, "platform": "!emscripten" }
+    { "name": "cpp-httplib", "default-features": false, "platform": "!emscripten" },
+    "miniaudio"
   ]
 }

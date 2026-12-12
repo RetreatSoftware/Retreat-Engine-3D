@@ -15,6 +15,25 @@
 <body>
 <canvas id="retreat-canvas" width="1280" height="720" tabindex="0"></canvas>
 <script>
+// Browsers keep audio silent until the player clicks or presses a key on the page: remember every AudioContext the
+// app creates and resume them on the first gesture. Sounds are "playing" for scripts meanwhile (simulation time).
+(() => {
+  const Original = window.AudioContext || window.webkitAudioContext;
+  const contexts = [];
+  if (Original) {
+    window.AudioContext = window.webkitAudioContext = class extends Original {
+      constructor(...args) {
+        super(...args);
+        contexts.push(this);
+      }
+    };
+  }
+  const resumeAll = () => contexts.forEach((context) => context.state === "suspended" && context.resume());
+  for (const type of ["pointerdown", "keydown", "touchend"]) window.addEventListener(type, resumeAll, { capture: true });
+  window.__retreatAudioStates = () => contexts.map((context) => context.state);
+})();
+</script>
+<script>
 const bridge = {
   nextId: 1,
   queue: [],
@@ -57,6 +76,7 @@ window.__retreat = {
     return pngDataUrl(bytes);
   },
   snapshotNames() { return [...bridge.snapshots.keys()]; },
+  audioState() { return window.__retreatAudioStates(); },
 };
 
 // A page error is a failure the runner must see, not a timeout.

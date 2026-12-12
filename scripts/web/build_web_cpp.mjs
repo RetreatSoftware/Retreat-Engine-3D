@@ -1,7 +1,7 @@
 // The C++ build of the browser page (migration task E3): `node scripts/web/build_web.mjs --cpp <web-dev|web-release> ...`
 // calls `buildWebCpp` here. It builds the preset through the one entry point (`scripts/cpp/cpp.mjs`, never cmake), then
 // fills a folder with what a browser needs: <app>.js and <app>.wasm (Emscripten output), index.html (web/index_cpp.html
-// with the title and the app name filled in), retreat-server.json (`null`) and a copy of scripts/verify as
+// with the title and the app name filled in), retreat-server.json (`null`), the assets and a copy of scripts/verify as
 // scripts/verify, so `?commands=<script>` can fetch a script. Serve it with `run_in_browser.mjs --web-dir <out>`.
 //
 //   node scripts/web/build_web.mjs --cpp web-dev [--app retreat_sandbox] [--title "<title>"] [--out target/web_cpp]
@@ -20,7 +20,7 @@ const SCRIPT_FOLDER = dirname(fileURLToPath(import.meta.url));
 const PAGE_TEMPLATE = join(SCRIPT_FOLDER, "..", "..", "web", "index_cpp.html");
 const PRESETS = ["web-dev", "web-release"];
 const USAGE =
-  'usage: node build_web.mjs --cpp <web-dev|web-release> [--app <target name>] [--title "<page title>"] [--out <dir>] [--scripts <dir> | --no-scripts] [--no-build]';
+  'usage: node build_web.mjs --cpp <web-dev|web-release> [--app <target name>] [--title "<page title>"] [--out <dir>] [--scripts <dir> | --no-scripts] [--assets <dir>] [--no-build]';
 
 function fail(message) {
   console.error(`build_web --cpp: ${message}`);
@@ -29,7 +29,7 @@ function fail(message) {
 
 /** Pure: reads the arguments after `--cpp`. Exported for the test. */
 export function parseCppArguments(argv) {
-  const options = { preset: null, app: "retreat_sandbox", title: "Retreat Engine Sandbox", out: "target/web_cpp", scripts: "scripts/verify", build: true, useScripts: true };
+  const options = { preset: null, app: "retreat_sandbox", title: "Retreat Engine Sandbox", out: "target/web_cpp", scripts: "scripts/verify", assets: "sandbox/assets", build: true, useScripts: true };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     const value = () => argv[++index] ?? fail(`${argument} needs a value; ${USAGE}`);
@@ -38,6 +38,7 @@ export function parseCppArguments(argv) {
     else if (argument === "--title") options.title = value();
     else if (argument === "--out") options.out = value();
     else if (argument === "--scripts") options.scripts = value();
+    else if (argument === "--assets") options.assets = value();
     else if (argument === "--no-scripts") options.useScripts = false;
     else if (argument === "--no-build") options.build = false;
     else fail(`unknown argument ${argument}; ${USAGE}`);
@@ -78,6 +79,8 @@ export function buildWebCpp(argv) {
     mkdirSync(join(out, "scripts"), { recursive: true });
     cpSync(options.scripts, join(out, "scripts", "verify"), { recursive: true });
   }
+  if (!existsSync(options.assets)) fail(`the directory \`${options.assets}\` does not exist (run from the repository root)`);
+  cpSync(options.assets, join(out, "assets"), { recursive: true });
   const sizes = measureWebFolder(out);
   console.log(`build_web --cpp: built ${options.out} from the ${options.preset} preset`);
   console.log(`build_web --cpp: sizes: wasm ${megabytes(sizes.wasmBytes)}, ${sizes.files} files ${megabytes(sizes.uncompressedBytes)}`);

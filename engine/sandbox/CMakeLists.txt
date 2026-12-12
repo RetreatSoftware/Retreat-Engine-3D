@@ -4,6 +4,16 @@ add_executable(retreat_sandbox src/main.cpp src/tally.cpp)
 target_link_libraries(retreat_sandbox PRIVATE retreat_engine_platform retreat_engine_physics_cmd)
 retreat_apply_options(retreat_sandbox)
 retreat_copy_gpu_runtime(retreat_sandbox)
+# The app reads `assets/` beside its executable (RETREAT_ASSET_ROOT overrides the folder holding it). The web build
+# copies the same folder (build_web_cpp.mjs).
+if(NOT EMSCRIPTEN)
+    # A target, not POST_BUILD: a changed asset is copied even when nothing relinks.
+    add_custom_target(retreat_sandbox_assets ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/../../sandbox/assets"
+                "$<TARGET_FILE_DIR:retreat_sandbox>/assets"
+        VERBATIM)
+    add_dependencies(retreat_sandbox retreat_sandbox_assets)
+endif()
 if(EMSCRIPTEN)
     # A page, not a node program (the other targets' tests run under node).
     target_link_options(retreat_sandbox PRIVATE -sENVIRONMENT=web -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2)

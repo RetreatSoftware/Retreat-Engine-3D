@@ -16,6 +16,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "bridge.hpp"
 #include "host.hpp"
@@ -64,6 +65,57 @@ std::expected<void, std::string> store_snapshot(std::string_view name, std::span
 }
 
 namespace {
+
+// Assets are files under `<root>/assets`, read at once. The root is RETREAT_ASSET_ROOT, else the executable's folder.
+// SDL, the environment and asset paths are UTF-8; a path built from plain chars is read as the ANSI code page on
+// Windows.
+std::filesystem::path utf8_path(std::string_view text) {
+    return {std::u8string(text.begin(), text.end())};
+}
+
+std::string utf8_text(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+std::unexpected<engine_core::AssetError> read_failed(std::string message) {
+    return std::unexpected(
+        engine_core::AssetError{.code = engine_core::AssetErrorCode::ReadFailed, .message = std::move(message)});
+}
+
+class FileAssetSource final : public engine_core::AssetSource {
+public:
+    FileAssetSource() {
+        const char* root = SDL_getenv("RETREAT_ASSET_ROOT");
+        const char* base = root != nullptr ? root : SDL_GetBasePath();
+        folder_ = utf8_path(base != nullptr ? base : ".") / "assets";
+    }
+
+    std::shared_ptr<engine_core::AssetLoad> load(const engine_core::AssetLocation& location) override {
+        auto load = std::make_shared<engine_core::AssetLoad>();
+        const std::filesystem::path path = location.kind == engine_core::AssetLocation::Kind::AbsoluteFile
+                                               ? utf8_path(location.path)
+                                               : folder_ / utf8_path(location.path);
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
+        if (!in) {
+            load->result = read_failed("cannot open " + utf8_text(path));
+            return load;
+        }
+        const std::streamoff size = in.tellg();
+        std::vector<std::byte> bytes(size > 0 ? static_cast<std::size_t>(size) : 0U);
+        in.seekg(0);
+        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));  // NOLINT
+        if (size < 0 || !in) {
+            load->result = read_failed("cannot read " + utf8_text(path));
+            return load;
+        }
+        load->result = std::move(bytes);
+        return load;
+    }
+
+private:
+    std::filesystem::path folder_;
+};
 
 using Clock = std::chrono::steady_clock;
 
@@ -167,8 +219,8 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
             }
         }
         if (code == 0) {
-            auto host =
-                Host::create(*options, std::move(script), std::move(device), window != nullptr, add_game_plugins);
+            auto host = Host::create(*options, std::move(script), std::move(device), window != nullptr,
+                                     add_game_plugins, std::make_unique<FileAssetSource>());
             if (!host) {
                 code = fail(1, "launch: " + host.error());
             } else {

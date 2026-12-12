@@ -13,6 +13,7 @@
 
 #include "retreat_engine_api/app.hpp"
 #include "retreat_engine_core/app_runner.hpp"
+#include "retreat_engine_core/asset_source.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/launch_options.hpp"
 #include "retreat_engine_gpu/gpu_device.hpp"
@@ -29,11 +30,13 @@ struct ScriptSource {
 
 class Host {
 public:
-    // Installs, in this order: the engine commands, the render host (taking `device`, null for none), input, the launch
+    // Installs, in this order: the engine commands, the render host (taking `device`, null for none), input, audio
+    // (with `assets`, null for none; silent under `sound_muted` options or without a window or canvas), the launch
     // script, the game's plugins. Starts the app (finish + Startup). The error says what failed.
     [[nodiscard]] static std::expected<std::unique_ptr<Host>, std::string> create(
         const engine_core::LaunchOptions& options, std::optional<ScriptSource> script,
-        std::unique_ptr<engine_gpu::GpuDevice> device, bool presents, AddGamePlugins add_game_plugins);
+        std::unique_ptr<engine_gpu::GpuDevice> device, bool presents, AddGamePlugins add_game_plugins,
+        std::unique_ptr<engine_core::AssetSource> assets = nullptr);
 
     // One display frame: serves one bridge request, runs the app's frame with the real time since the last frame
     // (0 for the first), settles the bridge request and publishes the script status when it changed.
@@ -54,7 +57,8 @@ public:
 private:
     [[nodiscard]] static std::expected<std::unique_ptr<Host>, std::string> create_unchecked(
         const engine_core::LaunchOptions& options, std::optional<ScriptSource> script,
-        std::unique_ptr<engine_gpu::GpuDevice> device, bool presents, AddGamePlugins add_game_plugins);
+        std::unique_ptr<engine_gpu::GpuDevice> device, bool presents, AddGamePlugins add_game_plugins,
+        std::unique_ptr<engine_core::AssetSource> assets);
 
     Host() : runner_(app_) {}
 

@@ -16,6 +16,7 @@
 
 #include <cstdlib>
 #include <exception>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -84,6 +85,29 @@ EM_JS(void, js_bridge_store, (const char* name, const unsigned char* bytes, int 
         window.__retreatBridge.store(UTF8ToString(name), HEAPU8.slice(bytes, bytes + length));
     }
 });
+// Assets are fetched with `window.fetch` (so a page cache can wrap it) and polled once a frame.
+EM_JS(void, js_fetch_asset, (int id, const char* url), {
+    const loads = (Module.retreatAssets = Module.retreatAssets || new Map());
+    const address = UTF8ToString(url);
+    loads.set(id, null);
+    fetch(address)
+        .then((response) => {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.arrayBuffer();
+        })
+        .then((buffer) => loads.set(id, { bytes: new Uint8Array(buffer) }))
+        .catch((error) => loads.set(id, { error: "cannot fetch " + address + ": " + error.message }));
+});
+// -2 pending, -1 failed, otherwise the number of bytes.
+EM_JS(int, js_asset_size, (int id), {
+    const load = Module.retreatAssets.get(id);
+    if (!load) return -2;
+    return load.bytes ? load.bytes.length : -1;
+});
+EM_JS(char*, js_asset_error, (int id), { return stringToNewUTF8(Module.retreatAssets.get(id).error); });
+EM_JS(void, js_asset_copy, (int id, unsigned char* target),
+      { HEAPU8.set(Module.retreatAssets.get(id).bytes, target); });
+EM_JS(void, js_asset_forget, (int id), { Module.retreatAssets.delete(id); });
 // clang-format on
 // NOLINTEND
 
@@ -115,6 +139,44 @@ std::expected<void, std::string> store_snapshot(std::string_view name, std::span
 
 namespace {
 
+std::string take_string(char* text);
+
+class FetchAssetSource final : public engine_core::AssetSource {
+public:
+    std::shared_ptr<engine_core::AssetLoad> load(const engine_core::AssetLocation& location) override {
+        auto load = std::make_shared<engine_core::AssetLoad>();
+        const int id = next_id_++;
+        js_fetch_asset(id, ("assets/" + location.path).c_str());
+        pending_.emplace(id, load);
+        return load;
+    }
+
+    // Hands arrived files to their loads. Called between frames, never inside one.
+    void poll() {
+        std::erase_if(pending_, [](auto& entry) {
+            const int size = js_asset_size(entry.first);
+            if (size == -2) {
+                return false;
+            }
+            if (size < 0) {
+                entry.second->result =
+                    std::unexpected(engine_core::AssetError{.code = engine_core::AssetErrorCode::ReadFailed,
+                                                            .message = take_string(js_asset_error(entry.first))});
+            } else {
+                std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+                js_asset_copy(entry.first, reinterpret_cast<unsigned char*>(bytes.data()));  // NOLINT
+                entry.second->result = std::move(bytes);
+            }
+            js_asset_forget(entry.first);
+            return true;
+        });
+    }
+
+private:
+    int next_id_ = 1;
+    std::map<int, std::shared_ptr<engine_core::AssetLoad>> pending_;
+};
+
 // The one startup in progress and then the one running host (a page has exactly one app). Heap-held for the life of
 // the page: nothing is destroyed on the web.
 struct WebApp {
@@ -128,6 +190,8 @@ struct WebApp {
     std::unique_ptr<Host> host;
     // SDL takes the canvas's input; it makes no GL or WebGPU context, so the device can claim the canvas.
     SDL_Window* window = nullptr;
+    // Owned by the host's Assets resource.
+    FetchAssetSource* assets = nullptr;
     double previous_ms = -1.0;
 };
 
@@ -154,6 +218,7 @@ void frame(void* /*unused*/) {
     const double delta_ms = app.previous_ms < 0.0 ? 0.0 : now - app.previous_ms;
     app.previous_ms = now;
     try {
+        app.assets->poll();
         engine_api::World& world = app.host->world();
         world.resource<engine_input::PointerFacts>() =
             engine_input::PointerFacts{.has_window = true, .locked = js_pointer_locked() != 0};
@@ -177,8 +242,10 @@ void start_if_ready() {
         return;
     }
     const bool has_device = app.device != nullptr;
-    auto host =
-        Host::create(app.options, std::move(app.script), std::move(app.device), has_device, app.add_game_plugins);
+    auto assets = std::make_unique<FetchAssetSource>();
+    app.assets = assets.get();
+    auto host = Host::create(app.options, std::move(app.script), std::move(app.device), has_device,
+                             app.add_game_plugins, std::move(assets));
     if (!host) {
         fail_startup(host.error());
         return;
