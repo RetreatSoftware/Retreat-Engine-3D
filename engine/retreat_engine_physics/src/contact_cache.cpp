@@ -35,7 +35,7 @@ struct OrderKey {
         return {.shape = body.shape, .center = body.center, .rotation = body.rotation};
     }
     const MovingBody& body = store.moving(id);
-    return {.shape = body.shape, .center = body.center, .rotation = body.rotation};
+    return {.shape = body.shape, .center = body.center(), .rotation = body.rotation};
 }
 
 [[nodiscard]] Vec3 velocity(const BodyStore& store, BodyId id) {
@@ -60,8 +60,7 @@ void carry_impulses(const Contact& old, CachedPoint& point) {
 [[nodiscard]] bool make_contact(const BodyStore& store, const BodyPair& pair, const BroadPhaseSettings& settings,
                                 const Contact* old, Contact& out) {
     const Vec3 relative = velocity(store, pair.first) - velocity(store, pair.second);
-    const FaceMask internal =
-        pair.second.is_static() ? store.static_body(pair.second).internal_faces : static_cast<FaceMask>(0);
+    const FaceMask internal = pair.second.is_static() ? store.internal_faces(pair.second) : static_cast<FaceMask>(0);
     const CollideInput input{
         .margin = settings.contact_margin +
                   coresdk_math::min_of(length(relative) * settings.tick_seconds, settings.max_speed_margin),

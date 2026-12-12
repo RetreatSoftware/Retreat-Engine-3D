@@ -19,6 +19,11 @@ const char* describe(PhysicsError error) {
             return "the body id names no live body: it was removed, or belongs to another store";
         case PhysicsError::StaticBody:
             return "this operation needs a moving body but the id names a static one";
+        case PhysicsError::RotationLocked:
+            return "a character never rotates: do not set its angular velocity (turn its look instead)";
+        case PhysicsError::InvalidMaterial:
+            return "friction must be 0 or more and restitution 0 to 1 (anything else adds energy): fix the "
+                   "body description";
     }
     return "unknown PhysicsError";
 }

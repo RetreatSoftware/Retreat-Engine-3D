@@ -80,7 +80,7 @@ TEST(ContactCache, CarriesImpulsesByFeature) {
     EXPECT_EQ(impulses(cache), std::vector<float>(8, 0.0F));
     mark(cache);
     const std::vector<float> marked = impulses(cache);
-    ASSERT_TRUE(store.set_center(*store.find(BodyKey("n")), {0.001F, 1.498F, 0.0F}).has_value());
+    ASSERT_TRUE(store.set_position(*store.find(BodyKey("n")), {0.001F, 1.498F, 0.0F}).has_value());
     update(cache, store);
     EXPECT_EQ(impulses(cache), marked);
 }
@@ -129,7 +129,7 @@ TEST(ContactCache, KeepsTheContactsOfSleepersUntilOneWakes) {
     update(cache, store);
     EXPECT_EQ(impulses(cache), marked);
     // Writing a pose wakes: the contacts are computed again.
-    ASSERT_TRUE(store.set_center(n, {0.0F, 3.0F, 0.0F}).has_value());
+    ASSERT_TRUE(store.set_position(n, {0.0F, 3.0F, 0.0F}).has_value());
     EXPECT_FALSE(store.moving(n).asleep);
     update(cache, store);
     EXPECT_EQ(pair_names(store, cache), (std::vector<std::string>{"m-floor"}));
@@ -231,7 +231,7 @@ TEST(ContactCache, ContactsReachAsFarAsTheSpeed) {
                 continue;
             }
             const BodyId id = *store.find(desc.key);
-            EXPECT_TRUE(store.set_center(id, store.moving(id).center + Vec3{0.004F, -0.006F, 0.002F}).has_value());
+            EXPECT_TRUE(store.set_position(id, store.moving(id).position + Vec3{0.004F, -0.006F, 0.002F}).has_value());
         }
     }
     update(cache, store);

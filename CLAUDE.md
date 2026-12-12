@@ -306,6 +306,38 @@ points, each with a separation and a feature id. Lifted from the spike; changed:
   the spike (195 at 200 boxes, 1280 at 1000, about 3400 points). Narrow phase and cache 0.05 / 0.78 ms (`native-release`), 0.08 / 1.25 ms
   (`web-release`); `find_pairs` 0.03 / 0.64 and 0.06 / 0.87 ms.
 
+**Solver, sleeping, filters and the world step, task P3 (2026-12-12; an Opus advisor reviewed the design).** `World` (`world.hpp`) is the
+whole physics state as one value: **a copy is a snapshot**, assigning it back restores it, and nothing lives outside it.
+- **Body state is the origin and rotation** (not the shape's center, which `MovingBody::center()` derives), so a pose written by a teleport or wire
+  snapping is read back with the same bits. `BodyStore::write_motion` writes without waking (solver, later snapping); every other wake goes through
+  `BodyStore::wake`, which also resets the still time.
+- **Solver** (`src/solver.cpp`, constants in `solver.hpp`): the spike's TGS Soft (4 substeps, one biased and one relax iteration, contact 30 Hz,
+  damping 10, push at most 3 m/s, speculative bias, coupled two-tangent friction, warm start by feature id), constraints in contact-cache order
+  (rank). Friction is the average of the two bodies (default 0.5), 0 when either is a Character; restitution the average (default 0) by a pass after
+  the substeps for points that approached faster than 1 m/s and got an impulse; that extra impulse is not warm started. The Rust build sets neither
+  material, so its behavior is the defaults. Speeds are capped at 256 m/s (the broad phase's margin) and 100 rad/s before the first solve and inside each substep; friction below 0 or restitution outside 0 to 1 is refused. No damping,
+  no gyroscopic term, no rolling friction.
+- **Characters:** no gravity, never rotate (`set_angular_velocity` is `RotationLocked`), never sleep and so keep their island awake.
+- **Sleeping** (`src/islands.cpp`): union-find islands (root: lowest rank), 0.5 s below 0.05 m/s and 0.1 rad/s; a whole island sleeps and wakes.
+  Waking: a velocity or position write, teleport and remove (wake what touched), an awake body reaching the island, a fixed body added or made
+  tangible on top of a sleeper.
+- **Filters:** the contract has only `Intangible`, so no layers or sensors exist: an intangible body (moving or fixed) meets only fixed bodies that
+  are not intangible. One predicate, `BodyStore::meets` (broad phase; P4's casts use it). Intangible statics are a small list beside the shared
+  static set (a door toggling never copies 1500 boxes), and an intangible box stops covering its neighbours' faces (`BodyStore::internal_faces`,
+  which recomputes a mask per contact while a neighbour is intangible: cache it before P5 reuses the path).
+- **Errors:** `step()` returns `StepError`: a wrong MXCSR steps nothing; an island that got a non-finite value keeps its poses at rest and is named,
+  the rest of the world steps. `add` and `set_position` refuse a non-finite center.
+- **Hashes:** `hash_state` / `state_hash` feed name, origin and rotation of every body in name order (the Rust layout; P5 filters retired bodies and
+  appends module states there; Rust sorted `<name>/physics`, so goldens differ anyway). `full_hash` covers everything that affects the future and no
+  slot or id. Goldens in `tests/world_state_test.cpp` are equal on `native-debug`, `native-release`, `native-asan`, `web-dev`, `web-release`.
+- **Measured** (`retreat_engine_physics_bench`, spike's box rain, 12-thread PC, native / wasm under node 24; spike in
+  brackets): falling mean 200 bodies 0.17 / 0.23 ms (0.22 / 0.28), 1000 bodies 3.3 / 4.3 ms (3.9 / 4.6); at rest median
+  0.02 / 0.04 ms (0.03 / 0.02) and 0.15 / 0.31 ms (0.24 / 0.25); snapshot copy at 1000 bodies 107 / 106 us (120 / 117).
+- **For P4:** casts skip by the same `meets` flags and project normals off internal faces. **For P5:** disabled (map zone) statics and retired
+  bodies go into `meets` and the internal-face rule; interned keys and hot state split for cheap history (a copy still allocates one string per
+  moving body). **For N3:** applying server state keeps this side's cached impulses on that body; add a way to drop them
+  (`ContactCache::forget_body`) if corrections show it.
+
 ## C++ renderer
 
 Migration task R (the spike, 2026-12-11) in `engine/spikes/render/`: throwaway, for task R1 to lift (in `engine/spikes/`, not the task file's top-level `spikes/`, so it builds with the engine presets; top-level builds only). One lit textured mesh (Fox, unskinned) and one custom WGSL material draw the same on WebGPU natively (Dawn, D3D12), WebGPU in the browser and WebGL2 (`?gpu=webgl2`, and by itself when there is no WebGPU adapter).

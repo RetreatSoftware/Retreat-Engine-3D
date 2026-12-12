@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <map>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,12 @@ public:
     // Adds a validated body and returns its index. The caller has checked the key is not in use.
     std::uint32_t add(StaticBody body);
 
+    [[nodiscard]] std::span<const std::uint32_t> in_key_order() const {
+        return sorted_;
+    }
+    // The internal faces of body `index` when the bodies listed in `intangible` (ascending) cover nothing.
+    [[nodiscard]] FaceMask internal_faces(std::uint32_t index, std::span<const std::uint32_t> intangible) const;
+
     // Indices of the bodies whose bounds touch `box`, sorted by rank.
     void overlapping(const Aabb& box, std::vector<std::uint32_t>& out) const;
 
@@ -55,6 +62,9 @@ private:
     // Lookup only: results are sorted afterwards, so the map's iteration order never matters.
     std::map<Cell, std::vector<std::uint32_t>> cells_;
     std::vector<std::uint32_t> large_;
+    // Per index: the bodies near enough to cover one of its faces, by rank when last computed (the order
+    // does not matter: a mask depends only on the set).
+    std::vector<std::vector<std::uint32_t>> neighbours_;
 };
 
 }  // namespace retreat::engine_physics

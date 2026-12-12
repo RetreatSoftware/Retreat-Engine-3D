@@ -31,13 +31,21 @@ std::expected<BodyId, PhysicsError> BodyStore::add(const BodyDesc& desc) {
     if (!is_valid(desc.shape)) {
         return std::unexpected(PhysicsError::InvalidShape);
     }
-    if (!is_finite(desc.shape_offset) || !is_finite(desc.position) || !is_finite(desc.rotation)) {
+    if (!is_finite(desc.shape_offset) || !is_finite(desc.position) || !is_finite(desc.rotation) ||
+        !is_finite(desc.friction) || !is_finite(desc.restitution)) {
+        return std::unexpected(PhysicsError::NonFinite);
+    }
+    if (desc.friction < 0.0F || desc.restitution < 0.0F || desc.restitution > 1.0F) {
+        return std::unexpected(PhysicsError::InvalidMaterial);
+    }
+    // Two finite parts can still add up to an infinite center, which would break the broad phase's sort.
+    const Vec3 center = desc.position + rotate(desc.rotation, desc.shape_offset);
+    if (!is_finite(center)) {
         return std::unexpected(PhysicsError::NonFinite);
     }
     if (find(desc.key).has_value()) {
         return std::unexpected(PhysicsError::DuplicateKey);
     }
-    const Vec3 center = desc.position + rotate(desc.rotation, desc.shape_offset);
     if (desc.kind == BodyKind::Fixed) {
         // Copy on write: a copy of this store (a snapshot) keeps the list it had.
         if (statics_.use_count() > 1) {
@@ -46,10 +54,18 @@ std::expected<BodyId, PhysicsError> BodyStore::add(const BodyDesc& desc) {
         const std::uint32_t index = statics_->add({.key = desc.key,
                                                    .shape = desc.shape,
                                                    .shape_offset = desc.shape_offset,
+                                                   .position = desc.position,
                                                    .center = center,
                                                    .rotation = desc.rotation,
-                                                   .zone = desc.zone});
+                                                   .zone = desc.zone,
+                                                   .friction = desc.friction,
+                                                   .restitution = desc.restitution});
         return BodyId::fixed(index);
+    }
+    // A shape so small or large that its mass is not a number would poison the solver.
+    const MassProperties mass = mass_of(desc.shape, desc.kind);
+    if (!is_finite(mass.inverse_mass) || !is_finite(mass.inverse_inertia)) {
+        return std::unexpected(PhysicsError::InvalidShape);
     }
     std::uint32_t slot = 0;
     if (free_.empty()) {
@@ -65,10 +81,16 @@ std::expected<BodyId, PhysicsError> BodyStore::add(const BodyDesc& desc) {
                      .kind = desc.kind,
                      .shape = desc.shape,
                      .shape_offset = desc.shape_offset,
-                     .center = center,
+                     .position = desc.position,
                      .rotation = desc.rotation,
                      .linear = {},
+                     .angular = {},
+                     .mass = mass,
+                     .friction = desc.friction,
+                     .restitution = desc.restitution,
+                     .sleep_time = 0.0F,
                      .asleep = false,
+                     .intangible = false,
                      .alive = true};
     const std::size_t position = position_of(desc.key);
     sorted_.insert(sorted_.begin() + static_cast<std::ptrdiff_t>(position), slot);
@@ -76,12 +98,19 @@ std::expected<BodyId, PhysicsError> BodyStore::add(const BodyDesc& desc) {
     return moving_id(slot);
 }
 
-std::expected<void, PhysicsError> BodyStore::remove(BodyId id) {
+std::expected<void, PhysicsError> BodyStore::check_moving(BodyId id) const {
     if (id.is_static()) {
         return std::unexpected(PhysicsError::StaticBody);
     }
     if (!is_live(id)) {
         return std::unexpected(PhysicsError::UnknownBody);
+    }
+    return {};
+}
+
+std::expected<void, PhysicsError> BodyStore::remove(BodyId id) {
+    if (const auto valid = check_moving(id); !valid) {
+        return valid;
     }
     const std::size_t position = position_of(moving_[id.index()].key);
     sorted_.erase(sorted_.begin() + static_cast<std::ptrdiff_t>(position));
@@ -123,49 +152,142 @@ std::optional<BodyId> BodyStore::find(const BodyKey& key) const {
     return std::nullopt;
 }
 
+// Merges the two key-sorted lists. Keys are unique across them.
+void BodyStore::ids_in_key_order(std::vector<BodyId>& out) const {
+    const std::span<const std::uint32_t> statics = statics_->in_key_order();
+    std::size_t at_static = 0;
+    for (const std::uint32_t slot : sorted_) {
+        while (at_static < statics.size() && statics_->at(statics[at_static]).key < moving_[slot].key) {
+            out.push_back(BodyId::fixed(statics[at_static]));
+            ++at_static;
+        }
+        out.push_back(moving_id(slot));
+    }
+    for (; at_static < statics.size(); ++at_static) {
+        out.push_back(BodyId::fixed(statics[at_static]));
+    }
+}
+
 std::uint32_t BodyStore::rank_of(BodyId id) const {
     return id.is_static() ? statics_->rank(id.index()) : ranks_.at(id.index());
 }
 
-std::expected<void, PhysicsError> BodyStore::set_center(BodyId id, Vec3 center) {
-    if (id.is_static()) {
-        return std::unexpected(PhysicsError::StaticBody);
+std::expected<void, PhysicsError> BodyStore::set_position(BodyId id, Vec3 position) {
+    if (const auto valid = check_moving(id); !valid) {
+        return valid;
     }
-    if (!is_live(id)) {
-        return std::unexpected(PhysicsError::UnknownBody);
-    }
-    if (!is_finite(center)) {
+    const MovingBody& body = moving_[id.index()];
+    if (!is_finite(position) || !is_finite(position + rotate(body.rotation, body.shape_offset))) {
         return std::unexpected(PhysicsError::NonFinite);
     }
-    moving_[id.index()].center = center;
-    moving_[id.index()].asleep = false;
+    moving_[id.index()].position = position;
+    wake(id);
     return {};
 }
 
 std::expected<void, PhysicsError> BodyStore::set_linear_velocity(BodyId id, Vec3 linear) {
-    if (id.is_static()) {
-        return std::unexpected(PhysicsError::StaticBody);
-    }
-    if (!is_live(id)) {
-        return std::unexpected(PhysicsError::UnknownBody);
+    if (const auto valid = check_moving(id); !valid) {
+        return valid;
     }
     if (!is_finite(linear)) {
         return std::unexpected(PhysicsError::NonFinite);
     }
     moving_[id.index()].linear = linear;
-    moving_[id.index()].asleep = false;
+    wake(id);
+    return {};
+}
+
+std::expected<void, PhysicsError> BodyStore::set_angular_velocity(BodyId id, Vec3 angular) {
+    if (const auto valid = check_moving(id); !valid) {
+        return valid;
+    }
+    if (moving_[id.index()].kind == BodyKind::Character) {
+        return std::unexpected(PhysicsError::RotationLocked);
+    }
+    if (!is_finite(angular)) {
+        return std::unexpected(PhysicsError::NonFinite);
+    }
+    moving_[id.index()].angular = angular;
+    wake(id);
     return {};
 }
 
 std::expected<void, PhysicsError> BodyStore::set_asleep(BodyId id, bool asleep) {
-    if (id.is_static()) {
-        return std::unexpected(PhysicsError::StaticBody);
+    if (const auto valid = check_moving(id); !valid) {
+        return valid;
     }
+    if (asleep) {
+        moving_[id.index()].asleep = true;
+    } else {
+        wake(id);
+    }
+    return {};
+}
+
+std::expected<void, PhysicsError> BodyStore::write_motion(BodyId id, const Motion& motion) {
+    if (const auto valid = check_moving(id); !valid) {
+        return valid;
+    }
+    if (!is_finite(motion.position) || !is_finite(motion.rotation) || !is_finite(motion.linear) ||
+        !is_finite(motion.angular) || !is_finite(motion.sleep_time)) {
+        return std::unexpected(PhysicsError::NonFinite);
+    }
+    MovingBody& body = moving_[id.index()];
+    body.position = motion.position;
+    body.rotation = motion.rotation;
+    body.linear = motion.linear;
+    body.angular = body.kind == BodyKind::Character ? Vec3{} : motion.angular;
+    body.sleep_time = motion.sleep_time;
+    body.asleep = motion.asleep;
+    return {};
+}
+
+void BodyStore::wake(BodyId id) {
+    if (id.is_static() || !is_live(id)) {
+        return;
+    }
+    moving_[id.index()].asleep = false;
+    moving_[id.index()].sleep_time = 0.0F;
+}
+
+std::expected<void, PhysicsError> BodyStore::set_intangible(BodyId id, bool intangible) {
     if (!is_live(id)) {
         return std::unexpected(PhysicsError::UnknownBody);
     }
-    moving_[id.index()].asleep = asleep;
+    if (!id.is_static()) {
+        moving_[id.index()].intangible = intangible;
+        return {};
+    }
+    const auto found = std::ranges::lower_bound(intangible_statics_, id.index());
+    const bool listed = found != intangible_statics_.end() && *found == id.index();
+    if (intangible && !listed) {
+        intangible_statics_.insert(found, id.index());
+    } else if (!intangible && listed) {
+        intangible_statics_.erase(found);
+    }
     return {};
+}
+
+bool BodyStore::is_intangible(BodyId id) const {
+    if (id.is_static()) {
+        return std::ranges::binary_search(intangible_statics_, id.index());
+    }
+    return moving_.at(id.index()).intangible;
+}
+
+bool BodyStore::meets(BodyId a, BodyId b) const {
+    if (a.is_static() && b.is_static()) {
+        return false;
+    }
+    if (!a.is_static() && !b.is_static()) {
+        return !moving_[a.index()].intangible && !moving_[b.index()].intangible;
+    }
+    // One moving, one static: the moving body's own flag does not matter, the static's does.
+    return !is_intangible(a.is_static() ? a : b);
+}
+
+FaceMask BodyStore::internal_faces(BodyId id) const {
+    return statics_->internal_faces(id.index(), intangible_statics_);
 }
 
 void BodyStore::statics_overlapping(const Aabb& box, std::vector<BodyId>& out) const {

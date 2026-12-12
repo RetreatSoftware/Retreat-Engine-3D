@@ -39,7 +39,7 @@ std::vector<BodyPair> find_pairs(const BodyStore& store, const BroadPhaseSetting
                                                    : coresdk_math::min_of(length(body.linear) * settings.tick_seconds,
                                                                           settings.max_speed_margin));
         const BodyId id = store.moving_id(slot);
-        entries.push_back({.box = grown(bounds_of(body.shape, body.center, body.rotation), grow),
+        entries.push_back({.box = grown(bounds_of(body.shape, body.center(), body.rotation), grow),
                            .id = id,
                            .rank = store.rank_of(id),
                            .awake = !body.asleep});
@@ -58,7 +58,8 @@ std::vector<BodyPair> find_pairs(const BodyStore& store, const BroadPhaseSetting
         const Entry& first = entries[i];
         for (std::size_t j = i + 1; j < entries.size() && entries[j].box.low.x <= first.box.high.x; ++j) {
             const Entry& second = entries[j];
-            if (!(first.awake || second.awake) || !overlaps(first.box, second.box)) {
+            if (!(first.awake || second.awake) || !overlaps(first.box, second.box) ||
+                !store.meets(first.id, second.id)) {
                 continue;
             }
             const Entry& lower = first.rank < second.rank ? first : second;
@@ -77,6 +78,9 @@ std::vector<BodyPair> find_pairs(const BodyStore& store, const BroadPhaseSetting
         found.clear();
         store.statics_overlapping(entry.box, found);
         for (const BodyId other : found) {
+            if (!store.meets(entry.id, other)) {
+                continue;
+            }
             keyed.push_back({.first_rank = entry.rank,
                              .second_kind = 1,
                              .second_rank = store.rank_of(other),

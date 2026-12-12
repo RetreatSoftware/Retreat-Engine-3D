@@ -53,7 +53,7 @@ struct Slide {
 // Moves body "mover" for `ticks` at `velocity` along the floor, under gravity.
 [[nodiscard]] Slide slide(BodyStore& store, Vec3 velocity, int ticks) {
     const BodyId mover = *store.find(BodyKey("mover"));
-    const float start_height = store.moving(mover).center.y;
+    const float start_height = store.moving(mover).position.y;
     Slide result{.lowest = start_height, .highest = start_height};
     ContactCache cache;
     Vec3 speed = velocity;
@@ -77,8 +77,8 @@ struct Slide {
         }
         const Vec3 along{speed.x - velocity.x, 0.0F, speed.z - velocity.z};
         result.worst_speed_loss = max_of(result.worst_speed_loss, length(along));
-        const Vec3 next = store.moving(mover).center + (speed * tick);
-        EXPECT_TRUE(store.set_center(mover, next).has_value());
+        const Vec3 next = store.moving(mover).position + (speed * tick);
+        EXPECT_TRUE(store.set_position(mover, next).has_value());
         result.lowest = retreat::coresdk_math::min_of(result.lowest, next.y);
         result.highest = max_of(result.highest, next.y);
         result.end = next;

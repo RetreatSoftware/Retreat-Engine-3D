@@ -8,17 +8,18 @@
 namespace retreat::engine_physics {
 namespace {
 
+// 64 bits, so a loop over a range that ends at the highest cell still ends.
 struct CellRange {
-    std::int32_t low_x = 0;
-    std::int32_t high_x = 0;
-    std::int32_t low_z = 0;
-    std::int32_t high_z = 0;
+    std::int64_t low_x = 0;
+    std::int64_t high_x = 0;
+    std::int64_t low_z = 0;
+    std::int64_t high_z = 0;
 
     [[nodiscard]] std::int64_t span_x() const {
-        return static_cast<std::int64_t>(high_x) - low_x + 1;
+        return high_x - low_x + 1;
     }
     [[nodiscard]] std::int64_t span_z() const {
-        return static_cast<std::int64_t>(high_z) - low_z + 1;
+        return high_z - low_z + 1;
     }
 };
 
@@ -63,6 +64,7 @@ std::uint32_t StaticSet::add(StaticBody body) {
     const std::size_t position = position_of(body.key);
     bodies_.push_back(std::move(body));
     bounds_.push_back(box);
+    neighbours_.emplace_back();
     ranks_.push_back(0);
     sorted_.insert(sorted_.begin() + static_cast<std::ptrdiff_t>(position), index);
     for (std::size_t i = position; i < sorted_.size(); ++i) {
@@ -72,9 +74,9 @@ std::uint32_t StaticSet::add(StaticBody body) {
     if (too_wide(range)) {
         large_.push_back(index);
     } else {
-        for (std::int32_t x = range.low_x; x <= range.high_x; ++x) {
-            for (std::int32_t z = range.low_z; z <= range.high_z; ++z) {
-                cells_[{x, z}].push_back(index);
+        for (std::int64_t x = range.low_x; x <= range.high_x; ++x) {
+            for (std::int64_t z = range.low_z; z <= range.high_z; ++z) {
+                cells_[{static_cast<std::int32_t>(x), static_cast<std::int32_t>(z)}].push_back(index);
             }
         }
     }
@@ -96,8 +98,26 @@ void StaticSet::update_internal_faces(std::uint32_t added) {
         for (const std::uint32_t other : around) {
             neighbours.push_back(&bodies_[other]);
         }
+        neighbours_[index] = around;
         bodies_[index].internal_faces = internal_faces_of(bodies_[index], neighbours);
     }
+}
+
+FaceMask StaticSet::internal_faces(std::uint32_t index, std::span<const std::uint32_t> intangible) const {
+    const StaticBody& self = bodies_.at(index);
+    const auto is_intangible = [intangible](std::uint32_t other) {
+        return std::ranges::binary_search(intangible, other);
+    };
+    if (self.internal_faces == 0 || std::ranges::none_of(neighbours_[index], is_intangible)) {
+        return self.internal_faces;
+    }
+    std::vector<const StaticBody*> solid;
+    for (const std::uint32_t other : neighbours_[index]) {
+        if (!is_intangible(other)) {
+            solid.push_back(&bodies_[other]);
+        }
+    }
+    return internal_faces_of(self, solid);
 }
 
 void StaticSet::overlapping(const Aabb& box, std::vector<std::uint32_t>& out) const {
@@ -110,9 +130,9 @@ void StaticSet::overlapping(const Aabb& box, std::vector<std::uint32_t>& out) co
         }
     } else {
         candidates = large_;
-        for (std::int32_t x = range.low_x; x <= range.high_x; ++x) {
-            for (std::int32_t z = range.low_z; z <= range.high_z; ++z) {
-                const auto cell = cells_.find({x, z});
+        for (std::int64_t x = range.low_x; x <= range.high_x; ++x) {
+            for (std::int64_t z = range.low_z; z <= range.high_z; ++z) {
+                const auto cell = cells_.find({static_cast<std::int32_t>(x), static_cast<std::int32_t>(z)});
                 if (cell != cells_.end()) {
                     candidates.insert(candidates.end(), cell->second.begin(), cell->second.end());
                 }

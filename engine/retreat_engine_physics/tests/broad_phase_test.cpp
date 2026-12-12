@@ -114,7 +114,7 @@ NamePairs brute_force(const BodyStore& store, const BroadPhaseSettings& settings
             settings.contact_margin +
             (body.asleep ? 0.0F : std::min(length(body.linear) * settings.tick_seconds, settings.max_speed_margin));
         movers.push_back({.id = BodyId::moving(slot),
-                          .box = grown(bounds_of(body.shape, body.center, body.rotation), grow),
+                          .box = grown(bounds_of(body.shape, body.center(), body.rotation), grow),
                           .awake = !body.asleep});
     }
     for (std::uint32_t index = 0; index < store.static_count(); ++index) {

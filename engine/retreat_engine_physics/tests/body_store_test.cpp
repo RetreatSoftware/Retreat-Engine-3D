@@ -93,9 +93,9 @@ TEST(PhysicsBodyStore, SettersRejectNonFiniteValuesAndLeaveTheBodyAlone) {
     BodyStore store;
     const BodyId id = must_add(store, box("a", BodyKind::Dynamic, {1.0F, 2.0F, 3.0F}));
     constexpr float inf = std::numeric_limits<float>::infinity();
-    EXPECT_EQ(store.set_center(id, {inf, 0.0F, 0.0F}).error(), PhysicsError::NonFinite);
-    EXPECT_EQ(store.moving(id).center, Vec3(1.0F, 2.0F, 3.0F));
-    EXPECT_TRUE(store.set_center(id, {4.0F, 5.0F, 6.0F}).has_value());
+    EXPECT_EQ(store.set_position(id, {inf, 0.0F, 0.0F}).error(), PhysicsError::NonFinite);
+    EXPECT_EQ(store.moving(id).position, Vec3(1.0F, 2.0F, 3.0F));
+    EXPECT_TRUE(store.set_position(id, {4.0F, 5.0F, 6.0F}).has_value());
     EXPECT_EQ(store.set_linear_velocity(id, {0.0F, inf, 0.0F}).error(), PhysicsError::NonFinite);
     EXPECT_TRUE(store.set_asleep(id, true).has_value());
     EXPECT_TRUE(store.moving(id).asleep);

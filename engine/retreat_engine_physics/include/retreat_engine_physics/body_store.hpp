@@ -1,12 +1,17 @@
 // Body storage with a stable solve key.
 //
 // Moving bodies live in slots (index + free list); static bodies are add-only and shared between copies of the
-// store (a copy is a snapshot: the static list is copy-on-write, so copying never copies 1500 boxes).
+// store (a copy is a snapshot: the static list is copy-on-write, so copying never copies 1500 boxes). The one
+// thing that changes about a static at run time, being intangible, is a small list of its own, so switching a
+// door never copies the static list.
 // **Order never depends on slots or add order.** Every body has a unique `BodyKey` (its name); `rank_of`
 // is the body's index among the live bodies of its kind sorted by key, a pure function of the live key set:
 // two stores holding the same keys rank them the same whatever order they were built in, and a store that
 // lacks some of the other's bodies still orders the shared ones the same way. Ranks are for comparing,
 // never for identity (they change when a body is added or removed).
+//
+// A body's pose is its origin (the entity's Transform) and rotation; the shape's center is derived from them,
+// so a pose written here (teleport, wire snapping) is read back with the same bits.
 #pragma once
 
 #include <cstdint>
@@ -19,12 +24,16 @@
 #include "retreat_engine_physics/body_id.hpp"
 #include "retreat_engine_physics/body_key.hpp"
 #include "retreat_engine_physics/contact.hpp"
+#include "retreat_engine_physics/mass.hpp"
 #include "retreat_engine_physics/physics_error.hpp"
 #include "retreat_engine_physics/shape.hpp"
 
 namespace retreat::engine_physics {
 
 class StaticSet;
+
+// Rapier's default friction, which the Rust build never changed. A contact with a character has none.
+inline constexpr float default_friction = 0.5F;
 
 // What a caller describes when adding a body. Kind `Fixed` makes a static body.
 struct BodyDesc {
@@ -37,6 +46,8 @@ struct BodyDesc {
     // Statics only: the map zone. Only boxes of one zone cover each other's faces (the seam filter), so
     // switching a zone off never leaves a face wrongly internal. 0 is the default zone.
     std::uint32_t zone = 0;
+    float friction = default_friction;  // a contact uses the average of its two bodies
+    float restitution = 0.0F;           // bounciness, 0 to 1; a contact uses the average of its two bodies
 };
 
 struct MovingBody {
@@ -44,21 +55,45 @@ struct MovingBody {
     BodyKind kind = BodyKind::Dynamic;
     Shape shape;
     coresdk_math::Vec3 shape_offset;
-    coresdk_math::Vec3 center;  // the shape's center
+    coresdk_math::Vec3 position;  // the entity's origin
     coresdk_math::Quat rotation;
     coresdk_math::Vec3 linear;
+    coresdk_math::Vec3 angular;  // always zero for a character
+    MassProperties mass;
+    float friction = default_friction;
+    float restitution = 0.0F;
+    float sleep_time = 0.0F;  // seconds spent slow enough to fall asleep
     bool asleep = false;
+    bool intangible = false;
     bool alive = false;
+
+    // The shape's center, which is also the center of mass.
+    [[nodiscard]] coresdk_math::Vec3 center() const {
+        return position + rotate(rotation, shape_offset);
+    }
 };
 
 struct StaticBody {
     BodyKey key;
     Shape shape;
     coresdk_math::Vec3 shape_offset;
-    coresdk_math::Vec3 center;
+    coresdk_math::Vec3 position;  // the entity's origin
+    coresdk_math::Vec3 center;    // the shape's center
     coresdk_math::Quat rotation;
     std::uint32_t zone = 0;
-    FaceMask internal_faces = 0;  // faces covered by neighbouring statics, kept up to date by `add`
+    FaceMask internal_faces = 0;  // faces covered by neighbouring statics; use BodyStore::internal_faces
+    float friction = default_friction;
+    float restitution = 0.0F;
+};
+
+// The part of a moving body that a step or a server state changes.
+struct Motion {
+    coresdk_math::Vec3 position;
+    coresdk_math::Quat rotation;
+    coresdk_math::Vec3 linear;
+    coresdk_math::Vec3 angular;
+    float sleep_time = 0.0F;
+    bool asleep = false;
 };
 
 class BodyStore {
@@ -87,15 +122,31 @@ public:
     }
     [[nodiscard]] std::size_t static_count() const;
     [[nodiscard]] std::optional<BodyId> find(const BodyKey& key) const;
+    // Every live body, moving and static, in key order (hashes and replication walk this).
+    void ids_in_key_order(std::vector<BodyId>& out) const;
 
     // Position in the key order among the live bodies of the same kind (moving or static): 0 is the smallest key.
     [[nodiscard]] std::uint32_t rank_of(BodyId id) const;
 
     // Updates; errors: UnknownBody, StaticBody, NonFinite (the body is unchanged). Writing a position or velocity
     // wakes the body: a sleeper would otherwise keep the contacts of the place where it fell asleep.
-    [[nodiscard]] std::expected<void, PhysicsError> set_center(BodyId id, coresdk_math::Vec3 center);
+    // RotationLocked: a character's angular velocity cannot be set.
+    [[nodiscard]] std::expected<void, PhysicsError> set_position(BodyId id, coresdk_math::Vec3 position);
     [[nodiscard]] std::expected<void, PhysicsError> set_linear_velocity(BodyId id, coresdk_math::Vec3 linear);
+    [[nodiscard]] std::expected<void, PhysicsError> set_angular_velocity(BodyId id, coresdk_math::Vec3 angular);
     [[nodiscard]] std::expected<void, PhysicsError> set_asleep(BodyId id, bool asleep);
+    // Replaces the whole motion **without** waking: the solver's write-back and wire snapping.
+    [[nodiscard]] std::expected<void, PhysicsError> write_motion(BodyId id, const Motion& motion);
+    // The one way a body wakes: clears the flag and the time it was still. A static or dead id is ignored.
+    void wake(BodyId id);
+
+    // An intangible body (moving or static) meets only static bodies that are not intangible.
+    [[nodiscard]] std::expected<void, PhysicsError> set_intangible(BodyId id, bool intangible);
+    [[nodiscard]] bool is_intangible(BodyId id) const;
+    // Whether two live bodies can touch at all: the one collision filter (broad phase, casts).
+    [[nodiscard]] bool meets(BodyId a, BodyId b) const;
+    // The internal faces of a static box that count now: a face covered with help from an intangible box does not.
+    [[nodiscard]] FaceMask internal_faces(BodyId id) const;
 
     // Appends to `out` every static body whose bounds touch `box`, sorted by rank (never by grid or add order).
     void statics_overlapping(const Aabb& box, std::vector<BodyId>& out) const;
@@ -103,12 +154,14 @@ public:
 private:
     [[nodiscard]] std::size_t position_of(const BodyKey& key) const;  // lower bound in sorted_
     void renumber_from(std::size_t position);
+    [[nodiscard]] std::expected<void, PhysicsError> check_moving(BodyId id) const;
 
     std::vector<MovingBody> moving_;
-    std::vector<std::uint32_t> free_;         // dead slots, reused last in first out
-    std::vector<std::uint32_t> sorted_;       // live slots by key
-    std::vector<std::uint32_t> ranks_;        // per slot: its position in sorted_ (valid while alive)
-    std::vector<std::uint32_t> generations_;  // per slot: how often it has been freed
+    std::vector<std::uint32_t> free_;                // dead slots, reused last in first out
+    std::vector<std::uint32_t> sorted_;              // live slots by key
+    std::vector<std::uint32_t> ranks_;               // per slot: its position in sorted_ (valid while alive)
+    std::vector<std::uint32_t> generations_;         // per slot: how often it has been freed
+    std::vector<std::uint32_t> intangible_statics_;  // static indices, ascending
     std::shared_ptr<StaticSet> statics_;
 };
 

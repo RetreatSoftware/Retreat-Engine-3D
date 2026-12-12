@@ -1,5 +1,6 @@
-// Broad-phase cost with 1000 moving bodies and 1500 static boxes (the mines' size), the persistent grid against a
-// sweep that includes every static body each call (what the spike did). Run by hand on a release preset.
+// Run by hand on a release preset: the broad phase with 1000 moving bodies and 1500 static boxes (the mines'
+// size), the persistent grid against a sweep over every body (what the spike did), then the world step and a
+// snapshot copy on the spike's box rain.
 
 #include <algorithm>
 #include <chrono>
@@ -7,7 +8,9 @@
 #include <print>
 #include <vector>
 
+#include "../tests/world_scenes.hpp"
 #include "retreat_engine_physics/broad_phase.hpp"
+#include "retreat_engine_physics/world.hpp"
 
 namespace {
 
@@ -23,8 +26,9 @@ std::size_t sweep_everything(const BodyStore& store, const BroadPhaseSettings& s
     std::vector<Entry> entries;
     for (const MovingBody& body : store.moving_slots()) {
         if (body.alive) {
-            entries.push_back({.box = grown(bounds_of(body.shape, body.center, body.rotation), settings.contact_margin),
-                               .awake = !body.asleep});
+            entries.push_back(
+                {.box = grown(bounds_of(body.shape, body.center(), body.rotation), settings.contact_margin),
+                 .awake = !body.asleep});
         }
     }
     for (std::uint32_t i = 0; i < store.static_count(); ++i) {
@@ -53,6 +57,45 @@ double median_ms(Function&& function) {
     }
     std::ranges::sort(times);
     return times[times.size() / 2];
+}
+
+template <typename Function>
+double timed_ms(Function&& function) {
+    const auto start = std::chrono::steady_clock::now();
+    function();
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+// Falling: the mean step of the first 256 ticks while the pile forms. At rest: the median step after 20 s.
+// Snapshot: 100 copies kept alive.
+bool bench_world(int count) {
+    World world;
+    for (const BodyDesc& body : retreat::engine_physics::test::box_rain(count, false)) {
+        if (!world.add(body).has_value()) {
+            return false;
+        }
+    }
+    bool stepped = true;
+    const auto step = [&] { stepped = stepped && world.step().has_value(); };
+    constexpr int falling_ticks = 256;
+    double falling_ms = 0.0;
+    for (int i = 0; i < falling_ticks; ++i) {
+        falling_ms += timed_ms(step);
+    }
+    for (int i = falling_ticks; i < 1280; ++i) {
+        step();
+    }
+    const double rest_ms = median_ms(step);
+    std::vector<World> copies;
+    copies.reserve(100);
+    const double copies_ms = timed_ms([&] {
+        for (int i = 0; i < 100; ++i) {
+            copies.push_back(world);
+        }
+    });
+    std::println("{} boxes: falling mean {:.3f} ms, at rest median {:.3f} ms, snapshot copy {:.1f} us", count,
+                 falling_ms / falling_ticks, rest_ms, copies_ms * 10.0);
+    return stepped;
 }
 
 int run() {
@@ -95,6 +138,9 @@ int run() {
     std::println("  find_pairs (sweep + static grid, key order): median {:.3f} ms, {} pairs", grid_ms, pairs);
     std::println("  spike-style sweep over every body (no key order): median {:.3f} ms, {} pairs", spike_ms,
                  spike_pairs);
+    if (!bench_world(200) || !bench_world(1000)) {
+        return 1;
+    }
     return 0;
 }
 

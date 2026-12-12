@@ -9,13 +9,14 @@
 #include <vector>
 
 #include "retreat_engine_physics/body_store.hpp"
+#include "retreat_engine_physics/tick.hpp"
 
 namespace retreat::engine_physics {
 
 struct BroadPhaseSettings {
     float contact_margin = 0.02F;   // every box is grown by this much
     float max_speed_margin = 4.0F;  // a moving awake body also grows by its speed * tick, at most this
-    float tick_seconds = 1.0F / 64.0F;
+    float tick_seconds = engine_physics::tick_seconds;
 };
 
 // `first` is always a moving body; in a moving-moving pair it has the smaller rank. A pair is reported when
