@@ -46,6 +46,10 @@ public:
     }
 
 private:
+    [[nodiscard]] static std::expected<std::unique_ptr<Host>, std::string> create_unchecked(
+        const engine_core::LaunchOptions& options, std::optional<ScriptSource> script,
+        std::unique_ptr<engine_gpu::GpuDevice> device, bool presents, AddGamePlugins add_game_plugins);
+
     Host() : runner_(app_) {}
 
     void serve_bridge_request();

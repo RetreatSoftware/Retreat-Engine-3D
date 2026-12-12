@@ -1,5 +1,6 @@
 #include "host.hpp"
 
+#include <exception>
 #include <utility>
 
 #include "bridge.hpp"
@@ -17,6 +18,20 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create(const engine_core
                                                                std::optional<ScriptSource> script,
                                                                std::unique_ptr<engine_gpu::GpuDevice> device,
                                                                bool presents, AddGamePlugins add_game_plugins) {
+    try {
+        return create_unchecked(options, std::move(script), std::move(device), presents, add_game_plugins);
+    } catch (const std::exception& error) {
+        // A start-up FatalError (duplicate command id, bad registration, a throwing Startup system) ends here with its
+        // message instead of std::terminate.
+        return std::unexpected(std::string("start-up failed: ") + error.what());
+    }
+}
+
+std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(const engine_core::LaunchOptions& options,
+                                                                         std::optional<ScriptSource> script,
+                                                                         std::unique_ptr<engine_gpu::GpuDevice> device,
+                                                                         bool presents,
+                                                                         AddGamePlugins add_game_plugins) {
     std::unique_ptr<Host> host(new Host());  // NOLINT(cppcoreguidelines-owning-memory): private constructor
     engine_api::App& app = host->app_;
     engine_core::install_engine_commands(app, options.seed);

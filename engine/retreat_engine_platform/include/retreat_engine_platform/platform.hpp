@@ -34,8 +34,8 @@ using AddGamePlugins = void (*)(engine_api::App&);
 // gives the same run in either.
 [[nodiscard]] int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins add_game_plugins);
 
-// Where a finished snapshot goes. Native: `snapshots/<name>.png` in the working directory (temp file, then rename).
-// Browser: the page's memory (`__retreat.snapshotPng(name)`). `name` must already be valid
+// Where a finished snapshot goes. Native: `target/snapshots/cpp/<name>.png` in the working directory (temp file, then
+// rename). Browser: the page's memory (`__retreat.snapshotPng(name)`). `name` must already be valid
 // (`snapshot_file_name`). The error says what failed.
 [[nodiscard]] std::expected<void, std::string> store_snapshot(std::string_view name, std::span<const std::uint8_t> png);
 

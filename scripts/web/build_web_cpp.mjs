@@ -57,7 +57,7 @@ export function buildWebCpp(argv) {
   const options = parseCppArguments(argv);
   if (options.build) {
     try {
-      execFileSync("node", ["scripts/cpp/cpp.mjs", "build", options.preset], { stdio: "inherit" });
+      execFileSync("node", ["scripts/cpp/cpp.mjs", "build", options.preset], { stdio: "inherit", windowsHide: true });
     } catch {
       fail(`\`node scripts/cpp/cpp.mjs build ${options.preset}\` failed; its messages are above`);
     }

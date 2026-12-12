@@ -31,7 +31,7 @@ const CPP_VERIFY_SCRIPTS = ["cpp_snapshot"];
 const CPP_WEB_DIR = "target/web_cpp";
 /** A C++ script in the browser, on one backend: `webgpu` is the page default, `webgl2` is `?gpu=webgl2`. */
 function cppBrowserCheck(stem, backend) {
-  const query = backend === "webgl2" ? ["--query", "gpu=webgl2"] : [];
+  const query = ["--query", `gpu=${backend}`];
   const pictures = backend === "webgl2" ? "target/snapshots/web_cpp_webgl2" : "target/snapshots/web_cpp";
   return {
     name: `cpp_browser:${stem}:${backend}`,

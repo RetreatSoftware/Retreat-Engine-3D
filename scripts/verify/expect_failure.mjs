@@ -12,7 +12,7 @@ if (!expected || !program) {
   console.error('usage: node expect_failure.mjs "<expected text>" <program> <args...>');
   process.exit(2);
 }
-const result = spawnSync(program, args, { encoding: "utf8", windowsHide: true });
+const result = spawnSync(program, args, { encoding: "utf8", windowsHide: true, timeout: 600000 });
 const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
 if (result.error) {
   console.error(`expect_failure: could not run ${program}: ${result.error.message}`);

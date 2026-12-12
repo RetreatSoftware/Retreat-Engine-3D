@@ -35,7 +35,12 @@ EM_JS(char*, js_query_key, (int index),
       { return stringToNewUTF8([...new URLSearchParams(window.location.search).keys()][index]); });
 EM_JS(char*, js_query_value, (int index),
       { return stringToNewUTF8([...new URLSearchParams(window.location.search).values()][index]); });
-EM_JS(char*, js_fragment, (), { return stringToNewUTF8(window.location.hash.replace(/^#/, "")); });
+EM_JS(char*, js_fragment, (), {
+    const fragment = window.location.hash.replace(/^#/, "");
+    // The play token must not stay in the address bar or the history (as in the Rust page).
+    if (fragment.includes("play_token=")) history.replaceState(null, "", window.location.pathname + window.location.search);
+    return stringToNewUTF8(fragment);
+});
 // The bridge exists only on the game's page (web/index_cpp.html). Under node (the unit tests run there) there is
 // none: nothing is queued and replies, status and pictures go nowhere.
 EM_JS(int, js_bridge_pop, (), {
