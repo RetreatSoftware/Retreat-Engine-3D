@@ -23,13 +23,13 @@ std::size_t sweep_everything(const BodyStore& store, const BroadPhaseSettings& s
     std::vector<Entry> entries;
     for (const MovingBody& body : store.moving_slots()) {
         if (body.alive) {
-            entries.push_back(
-                {grown(bounds_of(body.shape, body.center, body.rotation), settings.contact_margin), !body.asleep});
+            entries.push_back({.box = grown(bounds_of(body.shape, body.center, body.rotation), settings.contact_margin),
+                               .awake = !body.asleep});
         }
     }
     for (std::uint32_t i = 0; i < store.static_count(); ++i) {
         const StaticBody& body = store.static_body(BodyId::fixed(i));
-        entries.push_back({bounds_of(body.shape, body.center, body.rotation), false});
+        entries.push_back({.box = bounds_of(body.shape, body.center, body.rotation), .awake = false});
     }
     std::ranges::sort(entries, [](const Entry& l, const Entry& r) { return l.box.low.x < r.box.low.x; });
     std::size_t count = 0;
@@ -55,9 +55,7 @@ double median_ms(Function&& function) {
     return times[times.size() / 2];
 }
 
-}  // namespace
-
-int main() {
+int run() {
     BodyStore store;
     std::uint32_t random = 12345;
     const auto next = [&random] {
@@ -66,12 +64,15 @@ int main() {
     };
     // 1500 statics: wall pieces on a 150 m x 150 m map, like a mines level.
     for (int i = 0; i < 1500; ++i) {
-        (void)store.add({.key = BodyKey("wall_" + std::to_string(i)),
-                         .kind = BodyKind::Fixed,
-                         .shape = Shape::cuboid({0.5F + next(), 2.0F, 0.5F + next()}),
-                         .shape_offset = {},
-                         .position = {(next() * 150.0F) - 75.0F, 1.0F, (next() * 150.0F) - 75.0F},
-                         .rotation = {}});
+        const auto wall = store.add({.key = BodyKey("wall_" + std::to_string(i)),
+                                     .kind = BodyKind::Fixed,
+                                     .shape = Shape::cuboid({0.5F + next(), 2.0F, 0.5F + next()}),
+                                     .shape_offset = {},
+                                     .position = {(next() * 150.0F) - 75.0F, 1.0F, (next() * 150.0F) - 75.0F},
+                                     .rotation = {}});
+        if (!wall.has_value()) {
+            return 1;
+        }
     }
     // 1000 movers, a quarter of them asleep.
     for (int i = 0; i < 1000; ++i) {
@@ -81,8 +82,8 @@ int main() {
                                    .shape_offset = {},
                                    .position = {(next() * 150.0F) - 75.0F, 0.5F + next(), (next() * 150.0F) - 75.0F},
                                    .rotation = {}});
-        if (i % 4 == 0) {
-            (void)store.set_asleep(*id, true);
+        if (!id.has_value() || (i % 4 == 0 && !store.set_asleep(*id, true).has_value())) {
+            return 1;
         }
     }
     const BroadPhaseSettings settings;
@@ -95,4 +96,14 @@ int main() {
     std::println("  spike-style sweep over every body (no key order): median {:.3f} ms, {} pairs", spike_ms,
                  spike_pairs);
     return 0;
+}
+
+}  // namespace
+
+int main() {
+    try {
+        return run();
+    } catch (...) {
+        return 1;
+    }
 }

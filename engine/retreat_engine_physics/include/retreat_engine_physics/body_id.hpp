@@ -11,10 +11,10 @@ public:
     BodyId() = default;
 
     [[nodiscard]] static BodyId moving(std::uint32_t index) {
-        return BodyId(index, false);
+        return {index, false};
     }
     [[nodiscard]] static BodyId fixed(std::uint32_t index) {
-        return BodyId(index, true);
+        return {index, true};
     }
 
     [[nodiscard]] bool is_static() const {

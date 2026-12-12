@@ -30,6 +30,9 @@ struct Shape {
 struct Aabb {
     coresdk_math::Vec3 low;
     coresdk_math::Vec3 high;
+
+    Aabb() = default;
+    Aabb(coresdk_math::Vec3 low_corner, coresdk_math::Vec3 high_corner) : low(low_corner), high(high_corner) {}
 };
 
 // Touching boxes overlap. NaN coordinates never overlap anything.

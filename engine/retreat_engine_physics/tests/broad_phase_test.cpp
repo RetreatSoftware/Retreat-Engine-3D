@@ -113,12 +113,14 @@ NamePairs brute_force(const BodyStore& store, const BroadPhaseSettings& settings
         const float grow =
             settings.contact_margin +
             (body.asleep ? 0.0F : std::min(length(body.linear) * settings.tick_seconds, settings.max_speed_margin));
-        movers.push_back(
-            {BodyId::moving(slot), grown(bounds_of(body.shape, body.center, body.rotation), grow), !body.asleep});
+        movers.push_back({.id = BodyId::moving(slot),
+                          .box = grown(bounds_of(body.shape, body.center, body.rotation), grow),
+                          .awake = !body.asleep});
     }
     for (std::uint32_t index = 0; index < store.static_count(); ++index) {
         const StaticBody& body = store.static_body(BodyId::fixed(index));
-        statics.push_back({BodyId::fixed(index), bounds_of(body.shape, body.center, body.rotation), false});
+        statics.push_back(
+            {.id = BodyId::fixed(index), .box = bounds_of(body.shape, body.center, body.rotation), .awake = false});
     }
     struct Ranked {
         std::uint32_t a = 0;
@@ -130,12 +132,18 @@ NamePairs brute_force(const BodyStore& store, const BroadPhaseSettings& settings
     for (const Item& x : movers) {
         for (const Item& y : movers) {
             if (store.rank_of(x.id) < store.rank_of(y.id) && (x.awake || y.awake) && overlaps(x.box, y.box)) {
-                ranked.push_back({store.rank_of(x.id), 0, store.rank_of(y.id), {x.id, y.id}});
+                ranked.push_back({.a = store.rank_of(x.id),
+                                  .kind = 0,
+                                  .b = store.rank_of(y.id),
+                                  .pair = {.first = x.id, .second = y.id}});
             }
         }
         for (const Item& s : statics) {
             if (x.awake && overlaps(x.box, s.box)) {
-                ranked.push_back({store.rank_of(x.id), 1, store.rank_of(s.id), {x.id, s.id}});
+                ranked.push_back({.a = store.rank_of(x.id),
+                                  .kind = 1,
+                                  .b = store.rank_of(s.id),
+                                  .pair = {.first = x.id, .second = s.id}});
             }
         }
     }
@@ -143,6 +151,7 @@ NamePairs brute_force(const BodyStore& store, const BroadPhaseSettings& settings
         return std::pair{l.a, std::pair{l.kind, l.b}} < std::pair{r.a, std::pair{r.kind, r.b}};
     });
     std::vector<BodyPair> pairs;
+    pairs.reserve(ranked.size());
     for (const Ranked& r : ranked) {
         pairs.push_back(r.pair);
     }
@@ -282,12 +291,13 @@ TEST(PhysicsBroadPhase, FastBodiesReachFartherThroughTheirSpeedMargin) {
                                     .shape_offset = {},
                                     .position = {},
                                     .rotation = {}});
-    (void)store.add({.key = BodyKey("wall"),
-                     .kind = BodyKind::Fixed,
-                     .shape = Shape::cuboid({0.1F, 2.0F, 2.0F}),
-                     .shape_offset = {},
-                     .position = {1.5F, 0.0F, 0.0F},
-                     .rotation = {}});
+    const auto wall = store.add({.key = BodyKey("wall"),
+                                 .kind = BodyKind::Fixed,
+                                 .shape = Shape::cuboid({0.1F, 2.0F, 2.0F}),
+                                 .shape_offset = {},
+                                 .position = {1.5F, 0.0F, 0.0F},
+                                 .rotation = {}});
+    ASSERT_TRUE(wall.has_value());
     EXPECT_TRUE(find_pairs(store, {}).empty());
     ASSERT_TRUE(store.set_linear_velocity(fast, {64.0F, 0.0F, 0.0F}).has_value());  // one metre per tick
     EXPECT_EQ(find_pairs(store, {}).size(), 1U);

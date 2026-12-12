@@ -31,11 +31,11 @@ TEST(PhysicsShape, RotatedCuboidBoundsGrowToTheTurnedBox) {
 }
 
 TEST(PhysicsShape, OverlapIncludesTouchingAndRejectsNaN) {
-    const Aabb a{{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F}};
-    const Aabb touching{{1.0F, 0.0F, 0.0F}, {2.0F, 1.0F, 1.0F}};
-    const Aabb apart{{1.5F, 0.0F, 0.0F}, {2.0F, 1.0F, 1.0F}};
+    const Aabb a(Vec3(0.0F, 0.0F, 0.0F), Vec3(1.0F, 1.0F, 1.0F));
+    const Aabb touching(Vec3(1.0F, 0.0F, 0.0F), Vec3(2.0F, 1.0F, 1.0F));
+    const Aabb apart(Vec3(1.5F, 0.0F, 0.0F), Vec3(2.0F, 1.0F, 1.0F));
     constexpr float nan = std::numeric_limits<float>::quiet_NaN();
-    const Aabb broken{{nan, 0.0F, 0.0F}, {nan, 1.0F, 1.0F}};
+    const Aabb broken(Vec3(nan, 0.0F, 0.0F), Vec3(nan, 1.0F, 1.0F));
     EXPECT_TRUE(overlaps(a, touching));
     EXPECT_FALSE(overlaps(a, apart));
     EXPECT_FALSE(overlaps(a, broken));

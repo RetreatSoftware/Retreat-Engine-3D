@@ -50,12 +50,12 @@ Aabb bounds_of(const Shape& shape, Vec3 center, Quat rotation) {
         const Axes axes = axes_of(rotation);
         reach = (abs_of(axes.x) * shape.half.x) + (abs_of(axes.y) * shape.half.y) + (abs_of(axes.z) * shape.half.z);
     }
-    return {.low = center - reach, .high = center + reach};
+    return {center - reach, center + reach};
 }
 
 Aabb grown(const Aabb& box, float amount) {
     const Vec3 by{amount, amount, amount};
-    return {.low = box.low - by, .high = box.high + by};
+    return {box.low - by, box.high + by};
 }
 
 }  // namespace retreat::engine_physics
