@@ -1,0 +1,3 @@
+# Only third-party code lives here. clang-tidy needs at least one check; this one finds nothing.
+Checks: '-*,misc-definitions-in-headers'
+InheritParentConfig: false

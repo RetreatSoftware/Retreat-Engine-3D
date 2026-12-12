@@ -1,0 +1,63 @@
+// The engine's drawing for task E3: owns the GPU device and draws one frame (a clear color and one lit test cube)
+// so `snapshot` has something to capture on every backend. Task R1 replaces the frame renderer with the real one
+// and keeps this shape: a resource that owns the device, a system in PostUpdate that draws and answers snapshot
+// requests, commands to drive it.
+//
+// Windowed apps draw and present every frame. A headless app draws only when a snapshot is waiting (no window and
+// no one watching), so four checks in parallel do not each render 64 frames a second. An app with no device
+// (`--no-render`) draws nothing, and `snapshot` fails with that reason.
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "retreat_engine_api/app.hpp"
+#include "retreat_engine_gpu/gpu_device.hpp"
+#include "retreat_engine_platform/frame_renderer.hpp"
+
+namespace retreat::engine_platform {
+
+// Size of the offscreen picture (the window's size natively, the canvas's in the browser, 1280x720 headless).
+inline constexpr std::uint32_t default_render_width = 1280;
+inline constexpr std::uint32_t default_render_height = 720;
+
+struct RenderSettings {
+    // sRGB 0-1.
+    float clear_r = 0.05F;
+    float clear_g = 0.07F;
+    float clear_b = 0.10F;
+    bool cube_shown = true;
+};
+
+// Read-backs that finished: the GPU calls back synchronously (native) or on a later frame (browser), so the callback
+// only parks the pixels here (shared, so a late callback after shutdown is harmless) and the PreUpdate system
+// `render.finish_snapshots` stores them. The World is only ever changed inside schedules.
+struct ReadbackInbox {
+    std::vector<std::pair<std::string, engine_gpu::Pixels>> done;
+};
+
+// The set the draw system is in; the UI task orders its pass before it and the capture happens after.
+inline constexpr std::string_view render_systems_set = "render.systems";
+
+// A resource.
+struct RenderHost {
+    std::shared_ptr<ReadbackInbox> inbox = std::make_shared<ReadbackInbox>();
+    // Null: nothing is drawn (`--no-render`).
+    std::unique_ptr<engine_gpu::GpuDevice> device;
+    // The frame is shown on a window or canvas every frame.
+    bool presents = false;
+    std::unique_ptr<FrameRenderer> renderer;
+    // The first GPU error was already reported to the script.
+    bool error_reported = false;
+};
+
+// Inserts RenderHost (taking the device; null for no rendering), RenderSettings and SnapshotRequests, registers
+// `snapshot`, `render.clear_color` and `render.test_cube`, and the PostUpdate system `render.draw_frame`.
+// Install id `engine.render_host`. The GPU device is created by the platform layer (it knows the window).
+void install_render_host(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> device, bool presents);
+
+}  // namespace retreat::engine_platform

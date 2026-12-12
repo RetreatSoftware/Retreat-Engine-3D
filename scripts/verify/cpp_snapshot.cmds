@@ -1,0 +1,9 @@
+# C++ platform layer (task E3): a headless snapshot of the default frame, then a changed one. Open both PNGs.
+snapshot cpp_snapshot_default
+render.clear_color 0.35 0.1 0.15
+snapshot cpp_snapshot_red
+wait 30
+snapshot cpp_snapshot_turned
+render.test_cube off
+snapshot cpp_snapshot_no_cube
+quit

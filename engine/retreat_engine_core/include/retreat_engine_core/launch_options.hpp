@@ -83,6 +83,10 @@ struct ServerOffer {
     [[nodiscard]] bool operator==(const ServerOffer&) const = default;
 };
 
+// Which graphics API the browser page uses: `?gpu=webgpu|webgl2` (added by task E3 for the browser checks that run
+// both). Auto tries WebGPU and falls back to WebGL2. Native always uses WebGPU (Dawn) and ignores this.
+enum class GpuChoice : std::uint8_t { Auto, WebGpu, WebGl2 };
+
 struct LaunchError {
     std::string message;
 
@@ -108,6 +112,8 @@ struct LaunchOptions {
     bool lean_scene = false;
     // `--sound` / `?sound=1`: play real sound even when a script is loaded or `--headless` is set.
     bool sound = false;
+    // `?gpu=` (browser only).
+    GpuChoice gpu = GpuChoice::Auto;
     // `--server`, `--connect`, `--cert-hash`.
     NetLaunch net;
     // `--serve-web`, `--web-port`, `--lan-address` (a server only).

@@ -21,6 +21,11 @@
 // passes the certificate warning the way a player does (Advanced, Proceed). The script must be in the
 // served directory.
 //
+//   node scripts/web/run_in_browser.mjs <script.cmds> --web-dir target/web_cpp --snapshot-dir target/snapshots/web_cpp [--query gpu=webgl2]
+//
+// `--web-dir` / `--snapshot-dir` are for the C++ build (`build_web.mjs --cpp web-dev`, task E3); `--query gpu=webgl2` makes
+// its page use WebGL2 instead of WebGPU.
+//
 // Before: scripts/web/build.sh (fills target/web). Needs Node 22+ (built-in fetch and WebSocket)
 // and Chrome, Chromium or Edge (found automatically, or set RETREAT_BROWSER=<path to binary>).
 // No npm packages.
@@ -54,8 +59,9 @@ import { currentBrowserProfile, endBrowser, findBrowser, startBrowserWithRendere
 import { DownloadTally, browserMemory, groupLine, measureLine } from "./load_measure.mjs";
 
 
-const WEB_DIR = resolve("target/web");
-const SNAPSHOT_DIR = resolve("target/snapshots/web");
+// `--web-dir` and `--snapshot-dir` replace these (the C++ build serves target/web_cpp, pictures in target/snapshots/web_cpp).
+let WEB_DIR = resolve("target/web");
+let SNAPSHOT_DIR = resolve("target/snapshots/web");
 const POLL_INTERVAL_MS = 500;
 const DEFAULT_TIMEOUT_SECONDS = 300;
 // Long enough for the page to load between two clicks on the certificate warning.
@@ -72,7 +78,7 @@ const MIME_TYPES = {
 
 function usage(message) {
   console.error(`run_in_browser: ${message}`);
-  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>] [--measure] [--renderer auto|gpu|swiftshader]");
+  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>] [--measure] [--renderer auto|gpu|swiftshader] [--web-dir <folder>] [--snapshot-dir <folder>]");
   process.exit(2);
 }
 
@@ -93,14 +99,16 @@ function parseArguments(argv) {
     else if (argument === "--type-into-field") options.typeIntoField = argv[++index] ?? usage("--type-into-field needs a value");
     else if (argument === "--measure") options.measure = true;
     else if (argument === "--renderer") options.renderer = argv[++index] ?? usage("--renderer needs auto, gpu or swiftshader");
+    else if (argument === "--web-dir") WEB_DIR = resolve(argv[++index] ?? usage("--web-dir needs a folder"));
+    else if (argument === "--snapshot-dir") SNAPSHOT_DIR = resolve(argv[++index] ?? usage("--snapshot-dir needs a folder"));
     else if (argument === "--url") options.url = argv[++index] ?? usage("--url needs a value");
     else if (argument.startsWith("--")) usage(`unknown option ${argument}`);
     else options.script = argument.replaceAll("\\", "/");
   }
   if (!options.script) usage("missing the script path");
   if (!options.url) {
-    if (!existsSync(join(WEB_DIR, "index.html"))) usage("target/web is empty; run scripts/web/build.sh first");
-    if (!existsSync(join(WEB_DIR, options.script))) usage(`${options.script} is not in target/web (build.sh copies scripts/verify)`);
+    if (!existsSync(join(WEB_DIR, "index.html"))) usage(`${WEB_DIR} is empty; run scripts/web/build.sh (Rust) or build_web.mjs --cpp web-dev (C++) first`);
+    if (!existsSync(join(WEB_DIR, options.script))) usage(`${options.script} is not in ${WEB_DIR} (the build copies scripts/verify)`);
   }
   return options;
 }

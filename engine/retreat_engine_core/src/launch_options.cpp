@@ -14,7 +14,8 @@ namespace {
 
 // Shown after every URL launch-option error (browser builds).
 constexpr std::string_view url_usage =
-    "usage: page URL `?commands=<path to .cmds>&seed=<whole number>&real_time=1&lean_scene=1&sound=1&"
+    "usage: page URL `?commands=<path to .cmds>&seed=<whole "
+    "number>&real_time=1&lean_scene=1&sound=1&gpu=<webgpu|webgl2>&"
     "connect=<https://host:port>&cert_hash=<64 hex digits>` (all optional)";
 
 // headless apps that run on real time: twice the 64 Hz tick, so a tick waits at most half a tick for its frame.
@@ -382,6 +383,14 @@ std::expected<LaunchOptions, LaunchError> LaunchOptions::from_url_query_pairs(
             options.lean_scene = is_one_or_true(value);
         } else if (key == "sound") {
             options.sound = is_one_or_true(value);
+        } else if (key == "gpu") {
+            if (value == "webgpu") {
+                options.gpu = GpuChoice::WebGpu;
+            } else if (value == "webgl2") {
+                options.gpu = GpuChoice::WebGl2;
+            } else if (value != "auto") {
+                return std::unexpected(url_error("gpu `" + value + "` is not `webgpu`, `webgl2` or `auto`"));
+            }
         } else if (key == "connect") {
             options.net = NetLaunch{.mode = NetLaunch::Mode::Client, .port = 0, .url = value, .cert_hash = {}};
         } else if (key == "cert_hash") {

@@ -274,5 +274,15 @@ TEST(LaunchOptions, from_main_args_skips_the_program_path) {
     EXPECT_TRUE(options->headless);
 }
 
+TEST(LaunchOptions, the_gpu_choice_comes_from_the_url) {
+    EXPECT_EQ(LaunchOptions{}.gpu, GpuChoice::Auto);
+    EXPECT_EQ(url({{"gpu", "webgl2"}})->gpu, GpuChoice::WebGl2);
+    EXPECT_EQ(url({{"gpu", "webgpu"}})->gpu, GpuChoice::WebGpu);
+    EXPECT_EQ(url({{"gpu", "auto"}})->gpu, GpuChoice::Auto);
+    const auto bad = url({{"gpu", "vulkan"}});
+    ASSERT_FALSE(bad.has_value());
+    EXPECT_NE(bad.error().message.find("vulkan"), std::string::npos);
+}
+
 }  // namespace
 }  // namespace retreat::engine_core

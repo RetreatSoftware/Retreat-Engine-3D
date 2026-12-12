@@ -23,8 +23,23 @@ const SANDBOX = resolve(ROOT, "target", "debug", process.platform === "win32" ? 
 /** The sandbox run directly finds its assets through this (what `cargo run` gives it via CARGO_MANIFEST_DIR). */
 const SANDBOX_ENV = { BEVY_ASSET_ROOT: resolve(ROOT, "sandbox") };
 const RUNNER = "scripts/web/run_in_browser.mjs";
-/** C++ verify scripts: the `.cmds` the C++ sandbox passes (migration tasks E2/E3 add the first, with its app). */
-const CPP_VERIFY_SCRIPTS = [];
+/** The C++ sandbox (native-debug build) that runs the C++ verify scripts; the Rust scripts never use it. */
+const CPP_SANDBOX = resolve(ROOT, "engine", "build", "native-debug", "sandbox", process.platform === "win32" ? "retreat_sandbox.exe" : "retreat_sandbox");
+/** C++ verify scripts: `scripts/verify/<stem>.cmds` that the C++ sandbox passes, natively and in the browser. They are named `cpp_*` so the Rust `each` gate below leaves them out. */
+const CPP_VERIFY_SCRIPTS = ["cpp_snapshot"];
+/** The page the browser runs them in: web/index_cpp.html and the web-dev build (`build_web.mjs --cpp`), served from here. */
+const CPP_WEB_DIR = "target/web_cpp";
+/** A C++ script in the browser, on one backend: `webgpu` is the page default, `webgl2` is `?gpu=webgl2`. */
+function cppBrowserCheck(stem, backend) {
+  const query = backend === "webgl2" ? ["--query", "gpu=webgl2"] : [];
+  const pictures = backend === "webgl2" ? "target/snapshots/web_cpp_webgl2" : "target/snapshots/web_cpp";
+  return {
+    name: `cpp_browser:${stem}:${backend}`,
+    pool: "browser",
+    needs: ["cpp_web_page"],
+    run: ["node", RUNNER, `scripts/verify/${stem}.cmds`, "--web-dir", CPP_WEB_DIR, "--snapshot-dir", pictures, "--timeout", "600", ...query],
+  };
+}
 
 /** C++ paths where a change can alter simulation bits: the release tests then run at low risk (`cppGates`). */
 const CPP_SIMULATION_MATH = ["engine/spikes/physics/**", "engine/retreat_engine_physics*/**", "engine/retreat_engine_math*/**", "engine/coresdk.pin", "engine/CMakePresets.json", "engine/retreat_deps.cmake"];
@@ -96,7 +111,24 @@ function networkCheck(name, scenario, { browser = false, servedPage = false } = 
 }
 
 export const ENGINE_GATES = [
-  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, simulationMath: CPP_SIMULATION_MATH }),
+  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationMath: CPP_SIMULATION_MATH }),
+  // A failing script fails the run (exit code 1 with the line and the reason), natively.
+  {
+    name: "cpp_verify_fails:cpp_fail_probe",
+    pool: "native",
+    needs: ["cpp_native"],
+    run: ["node", "scripts/verify/expect_failure.mjs", "cpp_fail_probe.cmds:2:", CPP_SANDBOX, "--headless", "--commands", "scripts/verify/cpp_fail_probe.cmds"],
+  },
+  // The C++ page: the web-dev build (made by `cpp_web`) and index_cpp.html in one folder for the runner.
+  { name: "cpp_web_page", pool: "tool", minRisk: "high", needs: ["cpp_web"], run: ["node", "scripts/web/build_web.mjs", "--cpp", "web-dev", "--no-build", "--out", CPP_WEB_DIR] },
+  ...CPP_VERIFY_SCRIPTS.flatMap((stem) => [cppBrowserCheck(stem, "webgpu"), cppBrowserCheck(stem, "webgl2")]),
+  // The browser check of a failing script: the page reports `failed` and the runner exits 1.
+  {
+    name: "cpp_browser_fails:cpp_fail_probe",
+    pool: "browser",
+    needs: ["cpp_web_page"],
+    run: ["node", "scripts/verify/expect_failure.mjs", "cpp_fail_probe.cmds:2:", "node", RUNNER, "scripts/verify/cpp_fail_probe.cmds", "--web-dir", CPP_WEB_DIR, "--snapshot-dir", "target/snapshots/web_cpp_fail", "--timeout", "600"],
+  },
   { name: "fmt", pool: "tool", mode: "both", run: ["cargo", "fmt", "--all", "--check"] },
   { name: "node_tests", pool: "tool", run: ["node", "--test", "scripts/web/*.test.mjs", "scripts/checks/*.test.mjs", "scripts/dev/*.test.mjs"] },
   { name: "build", pool: "cargo", uses: ["target-debug"], run: ["cargo", "build", "-p", "retreat_sandbox"] },
@@ -106,7 +138,7 @@ export const ENGINE_GATES = [
   { name: "wasm32", pool: "cargo", mode: "both", coveredBy: "web_build", uses: ["target-wasm32-debug"], run: ["cargo", "check", "--workspace", "--target", "wasm32-unknown-unknown"] },
   { name: "web_build", pool: "cargo", uses: ["target-wasm32-web-dev"], run: ["bash", "scripts/web/build.sh"] },
   {
-    each: { dir: "scripts/verify", suffix: ".cmds" },
+    each: { dir: "scripts/verify", suffix: ".cmds", exclude: ["cpp_*.cmds"] },
     name: "verify:{stem}",
     pool: "native",
     mode: "full",

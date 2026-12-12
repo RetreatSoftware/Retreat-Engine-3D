@@ -38,7 +38,7 @@
         "VCPKG_INSTALLED_DIR": "${sourceDir}/build/vcpkg_installed/web"
       }
     },
-    { "name": "native-debug", "inherits": "native", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+    { "name": "native-debug", "inherits": "native", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CMAKE_CXX_FLAGS_DEBUG": "/O1" } },
     { "name": "native-release", "inherits": "native", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
     {
       "name": "native-asan",

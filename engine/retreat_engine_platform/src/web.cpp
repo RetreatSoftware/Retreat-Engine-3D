@@ -1,0 +1,248 @@
+// The browser platform: the page URL, the script fetched over HTTP, the page's canvas, the browser's frame loop and
+// the bridge to the page's JavaScript (`window.__retreat`, web/index_cpp.html). One of the two files with
+// target-specific code (the other is native.cpp); CMake compiles this one for web presets.
+//
+// Startup is asynchronous and runs in this order, because the browser gives no blocking calls:
+//   1. read the URL query -> LaunchOptions (a bad query fails at once),
+//   2. fetch the script (if `?commands=`) and create the GPU device at the same time,
+//   3. when both are there: build the App (Host::create) and arm the frame loop.
+// Until step 3 the page's status reads `loading`; any failure publishes `failed` with the reason, because a runner
+// polls the status and stops only at passed, failed or none.
+#include <emscripten.h>
+#include <emscripten/html5.h>
+
+#include <cstdlib>
+#include <exception>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "bridge.hpp"
+#include "host.hpp"
+#include "retreat_engine_core/command_script.hpp"
+#include "retreat_engine_core/launch_options.hpp"
+#include "retreat_engine_core/script_status.hpp"
+#include "retreat_engine_platform/platform.hpp"
+#include "retreat_engine_platform/render_host.hpp"
+
+// NOLINTBEGIN: JavaScript bodies, not C++ (clang-format would split `!==` and `...` here)
+// clang-format off
+EM_JS(int, js_gpu_api_present, (), { return typeof navigator !== "undefined" && navigator.gpu ? 1 : 0; });
+EM_JS(int, js_query_count, (), { return new URLSearchParams(window.location.search).size; });
+EM_JS(char*, js_query_key, (int index),
+      { return stringToNewUTF8([...new URLSearchParams(window.location.search).keys()][index]); });
+EM_JS(char*, js_query_value, (int index),
+      { return stringToNewUTF8([...new URLSearchParams(window.location.search).values()][index]); });
+EM_JS(char*, js_fragment, (), { return stringToNewUTF8(window.location.hash.replace(/^#/, "")); });
+// The bridge exists only on the game's page (web/index_cpp.html). Under node (the unit tests run there) there is
+// none: nothing is queued and replies, status and pictures go nowhere.
+EM_JS(int, js_bridge_pop, (), {
+    if (typeof window === "undefined" || !window.__retreatBridge) return 0;
+    const request = window.__retreatBridge.queue.shift();
+    window.__retreatBridge.current = request;
+    return request ? request.id : 0;
+});
+EM_JS(char*, js_bridge_current_line, (), { return stringToNewUTF8(window.__retreatBridge.current.line); });
+EM_JS(void, js_bridge_reply, (int id, int ok, const char* text), {
+    if (typeof window !== "undefined" && window.__retreatBridge)
+        window.__retreatBridge.reply(id, ok !== 0, UTF8ToString(text));
+});
+EM_JS(void, js_bridge_status, (const char* json), {
+    if (typeof window !== "undefined" && window.__retreatBridge) window.__retreatBridge.setStatus(UTF8ToString(json));
+});
+EM_JS(void, js_bridge_store, (const char* name, const unsigned char* bytes, int length), {
+    // Copied now: a memory growth replaces the heap views.
+    if (typeof window !== "undefined" && window.__retreatBridge) {
+        window.__retreatBridge.store(UTF8ToString(name), HEAPU8.slice(bytes, bytes + length));
+    }
+});
+// clang-format on
+// NOLINTEND
+
+namespace retreat::engine_platform {
+
+std::optional<BridgeRequest> bridge_take_request() {
+    const int id = js_bridge_pop();
+    if (id == 0) {
+        return std::nullopt;
+    }
+    char* line = js_bridge_current_line();
+    BridgeRequest request{.id = static_cast<std::uint32_t>(id), .line = line};
+    std::free(line);  // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): from stringToNewUTF8
+    return request;
+}
+
+void bridge_reply(std::uint32_t id, bool ok, std::string_view text) {
+    js_bridge_reply(static_cast<int>(id), ok ? 1 : 0, std::string(text).c_str());
+}
+
+void bridge_publish_status(std::string_view json) {
+    js_bridge_status(std::string(json).c_str());
+}
+
+std::expected<void, std::string> store_snapshot(std::string_view name, std::span<const std::uint8_t> png) {
+    js_bridge_store(std::string(name).c_str(), png.data(), static_cast<int>(png.size()));
+    return {};
+}
+
+namespace {
+
+// The one startup in progress and then the one running host (a page has exactly one app). Heap-held for the life of
+// the page: nothing is destroyed on the web.
+struct WebApp {
+    engine_core::LaunchOptions options;
+    AddGamePlugins add_game_plugins = nullptr;
+    std::optional<ScriptSource> script;
+    bool script_ready = true;
+    std::unique_ptr<engine_gpu::GpuDevice> device;
+    bool device_ready = false;
+    bool failed = false;
+    std::unique_ptr<Host> host;
+    double previous_ms = -1.0;
+};
+
+WebApp& web_app() {
+    static WebApp instance;
+    return instance;
+}
+
+std::string take_string(char* text) {
+    std::string out = text;
+    std::free(text);  // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): from stringToNewUTF8
+    return out;
+}
+
+void fail_startup(const std::string& message) {
+    web_app().failed = true;
+    bridge_publish_status(engine_core::script_status_json(engine_core::ScriptProgress{
+        .kind = engine_core::ScriptProgress::Kind::Failed, .last_line = 0, .failure = message}));
+}
+
+void frame(void* /*unused*/) {
+    WebApp& app = web_app();
+    const double now = emscripten_get_now();
+    const double delta_ms = app.previous_ms < 0.0 ? 0.0 : now - app.previous_ms;
+    app.previous_ms = now;
+    try {
+        app.host->frame(static_cast<engine_api::DurationNs>(delta_ms * 1'000'000.0));
+    } catch (const std::exception& error) {
+        // A fatal error ends the page's app, but the page keeps answering `status()` with the reason.
+        emscripten_cancel_main_loop();
+        fail_startup(std::string("the app stopped on an internal error: ") + error.what());
+    }
+}
+
+// Step 3: runs when the script and the device are both there.
+void start_if_ready() {
+    WebApp& app = web_app();
+    if (app.failed || !app.script_ready || !app.device_ready) {
+        return;
+    }
+    const bool has_device = app.device != nullptr;
+    auto host =
+        Host::create(app.options, std::move(app.script), std::move(app.device), has_device, app.add_game_plugins);
+    if (!host) {
+        fail_startup(host.error());
+        return;
+    }
+    app.host = std::move(*host);
+    emscripten_set_main_loop_arg(&frame, nullptr, 0, false);
+}
+
+void device_created(std::unique_ptr<engine_gpu::GpuDevice> device, const std::string& why) {
+    WebApp& app = web_app();
+    if (device == nullptr) {
+        fail_startup("no GPU device: " + why);
+        return;
+    }
+    app.device = std::move(device);
+    app.device_ready = true;
+    start_if_ready();
+}
+
+void create_device() {
+    using engine_core::GpuChoice;
+    engine_gpu::DeviceRequest request;
+    request.surface.canvas_selector = "#retreat-canvas";
+    request.surface.width = default_render_width;
+    request.surface.height = default_render_height;
+    const GpuChoice choice = web_app().options.gpu;
+    const auto webgl2 = [request](const std::string& why_not_webgpu) {
+        engine_gpu::create_webgl2_device(
+            request, [why_not_webgpu](std::unique_ptr<engine_gpu::GpuDevice> device, std::string why) {
+                device_created(std::move(device), why_not_webgpu.empty() ? why : why_not_webgpu + "; " + why);
+            });
+    };
+    if (choice == GpuChoice::WebGl2) {
+        webgl2("");
+        return;
+    }
+    // WebGPU functions are called only when the browser has the API (a missing `navigator.gpu`, as in an insecure page,
+    // may abort inside the library instead of answering "unavailable").
+    if (js_gpu_api_present() == 0) {
+        if (choice == GpuChoice::WebGpu) {
+            fail_startup("?gpu=webgpu was asked for but this browser page has no WebGPU (navigator.gpu is missing)");
+        } else {
+            webgl2("WebGPU is not available in this page");
+        }
+        return;
+    }
+    engine_gpu::create_webgpu_device(request,
+                                     [choice, webgl2](std::unique_ptr<engine_gpu::GpuDevice> device, std::string why) {
+                                         if (device != nullptr) {
+                                             device_created(std::move(device), "");
+                                         } else if (choice == GpuChoice::WebGpu) {
+                                             device_created(nullptr, why);
+                                         } else {
+                                             webgl2(why);
+                                         }
+                                     });
+}
+
+void script_fetched(void* /*argument*/, void* data, int size) {
+    WebApp& app = web_app();
+    app.script = ScriptSource{.name = *app.options.commands_file,
+                              .text = std::string(static_cast<const char*>(data), static_cast<std::size_t>(size))};
+    app.script_ready = true;
+    start_if_ready();
+}
+
+void script_fetch_failed(void* /*argument*/) {
+    fail_startup(
+        "cannot fetch the command script `" + *web_app().options.commands_file +
+        "`; it must be a path the page's server serves (scripts/verify/<name>.cmds is copied by build_web.mjs)");
+}
+
+}  // namespace
+
+int launch(int /*argc*/, char** /*argv*/, std::string_view /*window_title*/, AddGamePlugins add_game_plugins) {
+    WebApp& app = web_app();
+    app.add_game_plugins = add_game_plugins;
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (int index = 0; index < js_query_count(); ++index) {
+        pairs.emplace_back(take_string(js_query_key(index)), take_string(js_query_value(index)));
+    }
+    auto options = engine_core::LaunchOptions::from_url_query_pairs(pairs);
+    if (!options) {
+        fail_startup("launch: " + options.error().message);
+        return 0;
+    }
+    app.options = *options;
+    if (const auto token = engine_core::play_token_of_fragment(take_string(js_fragment()))) {
+        app.options.identity_token = *token;
+    }
+    if (const auto unsupported = app.options.net.mode != engine_core::NetLaunch::Mode::Off; unsupported) {
+        fail_startup("launch: ?connect is not in the C++ engine yet (migration task N1)");
+        return 0;
+    }
+    if (app.options.commands_file) {
+        app.script_ready = false;
+        emscripten_async_wget_data(app.options.commands_file->c_str(), nullptr, &script_fetched, &script_fetch_failed);
+    }
+    create_device();
+    return 0;
+}
+
+}  // namespace retreat::engine_platform

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Builds a Retreat game for the browser. Run from the game's repository root:
 //
+// The C++ engine: `node scripts/web/build_web.mjs --cpp web-dev` (scripts/web/build_web_cpp.mjs says what it writes).
+//
 //   node <engine checkout>/scripts/web/build_web.mjs --bin <binary name> --title "<page title>"
 //        [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--out <dir>] [--release]
 //
@@ -35,6 +37,13 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants as zlibConstants, brotliCompressSync } from "node:zlib";
 import { COMPRESSED_SUFFIX, measureWebFolder, megabytes } from "./web_sizes.mjs";
+
+// The C++ build (migration task E3) is its own small module: `--cpp <web-dev|web-release>` hands every argument to it.
+if (process.argv.includes("--cpp")) {
+  const { buildWebCpp } = await import("./build_web_cpp.mjs");
+  buildWebCpp(process.argv.slice(2));
+  process.exit(0);
+}
 
 const TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "index.html");
 /** The page's art cache, copied beside index.html (which imports it). */

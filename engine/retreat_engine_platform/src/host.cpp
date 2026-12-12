@@ -1,0 +1,108 @@
+#include "host.hpp"
+
+#include <utility>
+
+#include "bridge.hpp"
+#include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_core/app_exit.hpp"
+#include "retreat_engine_core/command_script.hpp"
+#include "retreat_engine_core/engine_install.hpp"
+#include "retreat_engine_core/pending_work.hpp"
+#include "retreat_engine_core/script_status.hpp"
+#include "retreat_engine_platform/render_host.hpp"
+
+namespace retreat::engine_platform {
+
+std::expected<std::unique_ptr<Host>, std::string> Host::create(const engine_core::LaunchOptions& options,
+                                                               std::optional<ScriptSource> script,
+                                                               std::unique_ptr<engine_gpu::GpuDevice> device,
+                                                               bool presents, AddGamePlugins add_game_plugins) {
+    std::unique_ptr<Host> host(new Host());  // NOLINT(cppcoreguidelines-owning-memory): private constructor
+    engine_api::App& app = host->app_;
+    engine_core::install_engine_commands(app, options.seed);
+    app.insert_resource(options);
+    install_render_host(app, std::move(device), presents);
+    const bool has_script = script.has_value();
+    if (has_script) {
+        engine_core::install_command_script(app, engine_core::CommandScript::from_text(script->name, script->text));
+    }
+    if (add_game_plugins != nullptr) {
+        add_game_plugins(app);
+    }
+    // A script without --real-time runs exactly one tick per frame (deterministic); everything else follows the clock.
+    const bool deterministic = has_script && !options.real_time;
+    host->runner_.set_mode(deterministic ? engine_core::TimeMode::OneTickPerUpdate : engine_core::TimeMode::RealTime);
+    // The Rust build's first scripted update starts the clock and runs no tick, on every target (same state, same
+    // state.hash natively and in the browser).
+    host->runner_.set_first_update_runs_no_tick(has_script);
+    if (const auto started = host->runner_.start(); !started) {
+        return std::unexpected("the app could not start: " + started.error().message);
+    }
+    return host;
+}
+
+void Host::serve_bridge_request() {
+    if (waiting_request_.has_value()) {
+        return;
+    }
+    const std::optional<BridgeRequest> request = bridge_take_request();
+    if (!request) {
+        return;
+    }
+    engine_api::World& world = app_.world();
+    // A launch script owns the app; a command from the page would change what the script sees.
+    if (const auto progress = engine_core::script_progress(world);
+        progress && progress->kind == engine_core::ScriptProgress::Kind::Running) {
+        bridge_reply(request->id, false,
+                     "__retreat.command is refused while the launch script runs (wait for status().script to be "
+                     "passed or failed)");
+        return;
+    }
+    const auto result = engine_api::run_command_line(world, request->line);
+    if (!result) {
+        bridge_reply(request->id, false, result.error().message);
+        return;
+    }
+    if (result->wait_frames > 0) {
+        bridge_reply(request->id, false, "`wait` is a script command and has no meaning in __retreat.command");
+        return;
+    }
+    waiting_request_ = request->id;
+}
+
+void Host::settle_bridge_request() {
+    if (!waiting_request_.has_value()) {
+        return;
+    }
+    auto& pending = app_.world().resource<engine_core::PendingCommandWork>();
+    if (const auto failure = pending.take_failure()) {
+        bridge_reply(*waiting_request_, false, *failure);
+        waiting_request_.reset();
+    } else if (!pending.is_busy()) {
+        bridge_reply(*waiting_request_, true, "ok");
+        waiting_request_.reset();
+    }
+}
+
+void Host::frame(engine_api::DurationNs real_delta_ns) {
+    serve_bridge_request();
+    runner_.update(real_delta_ns);
+    settle_bridge_request();
+    if (engine_core::platform_is_web) {
+        const std::string status = engine_core::script_status_json(engine_core::script_progress(app_.world()));
+        if (status != published_status_) {
+            bridge_publish_status(status);
+            published_status_ = status;
+        }
+    }
+}
+
+std::optional<int> Host::exit_code() {
+    const auto* exit = app_.world().try_resource<engine_core::AppExitRequest>();
+    if (exit != nullptr && exit->requested) {
+        return exit->code;
+    }
+    return std::nullopt;
+}
+
+}  // namespace retreat::engine_platform

@@ -5,6 +5,12 @@ retreat_add_library(retreat_engine_core
     src/engine_install.cpp src/engine_log.cpp src/launch_options.cpp src/pending_work.cpp src/script_constructs.cpp
     src/script_driver.cpp src/script_status.cpp)
 target_link_libraries(retreat_engine_core PUBLIC retreat_engine_api)
+# See platform_traits.hpp: the one target fact, as a definition instead of an #ifdef in a header.
+if(EMSCRIPTEN)
+    target_compile_definitions(retreat_engine_core PUBLIC RETREAT_PLATFORM_IS_WEB=1)
+else()
+    target_compile_definitions(retreat_engine_core PUBLIC RETREAT_PLATFORM_IS_WEB=0)
+endif()
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_core
         tests/runner_test.cpp tests/command_script_test.cpp tests/script_constructs_test.cpp
