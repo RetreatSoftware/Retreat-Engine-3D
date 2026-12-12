@@ -1,0 +1,198 @@
+// A real server and real clients over WebRTC on 127.0.0.1, in one process (native only; the browser client is
+// covered by scripts/verify/cpp_net.mjs).
+#include <gtest/gtest.h>
+#include <httplib.h>
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "peer.hpp"
+#include "retreat_engine_net/signaling_http.hpp"
+#include "retreat_engine_net/webrtc_client.hpp"
+#include "retreat_engine_net/webrtc_server.hpp"
+
+namespace {
+
+using namespace retreat::engine_net;
+
+using Bytes = std::vector<std::uint8_t>;
+
+struct Game {
+    std::unique_ptr<WebRtcServer> server;
+    std::unique_ptr<SignalingHttpServer> http;
+    std::vector<ServerEvent> events;
+    std::string url;
+
+    explicit Game(std::int64_t idle_timeout_ms = default_idle_timeout_ms) {
+        WebRtcServerConfig config;
+        config.bind_address = "127.0.0.1";
+        config.idle_timeout_ms = idle_timeout_ms;
+        server = std::move(WebRtcServer::start(config).value());
+        SignalingHttpConfig http_config;
+        http_config.bind_address = "127.0.0.1";
+        http = std::move(SignalingHttpServer::start(http_config, *server).value());
+        url = "http://127.0.0.1:" + std::to_string(http->port());
+    }
+
+    [[nodiscard]] std::unique_ptr<ClientTransport> connect() const {
+        WebRtcClientConfig config;
+        config.signaling_url = url;
+        return connect_webrtc(config);
+    }
+};
+
+// Polls until `done` or 10 s passed. A client left out of `clients` neither reads nor sends heartbeats.
+template <typename Done>
+bool wait_for(Game& game, const std::vector<ClientTransport*>& clients, std::vector<ClientEvent>& seen, Done done) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline) {
+        for (auto& event : game.server->poll()) {
+            game.events.push_back(std::move(event));
+        }
+        for (ClientTransport* client : clients) {
+            for (auto& event : client->poll()) {
+                seen.push_back(std::move(event));
+            }
+        }
+        if (done()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
+template <typename Event, typename Events>
+std::vector<Event> only(const Events& events) {
+    std::vector<Event> out;
+    for (const auto& event : events) {
+        if (const auto* wanted = std::get_if<Event>(&event)) {
+            out.push_back(*wanted);
+        }
+    }
+    return out;
+}
+
+TEST(WebRtc, BothChannelsCarryMessagesBothWaysAndACloseIsHeardAtOnce) {
+    Game game;
+    const auto client = game.connect();
+    std::vector<ClientEvent> seen;
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] {
+        return !only<ClientConnected>(seen).empty() && !only<ServerConnected>(game.events).empty();
+    }));
+    const ConnectionId id = only<ServerConnected>(game.events).front().connection;
+    EXPECT_EQ(client->send(Channel::Unreliable, Bytes(max_unreliable_message_bytes, 3)), SendOutcome::Sent);
+    EXPECT_EQ(client->send(Channel::Reliable, Bytes(20'000, 4)), SendOutcome::Sent);
+    EXPECT_EQ(client->send(Channel::Unreliable, Bytes(max_unreliable_message_bytes + 1, 3)), SendOutcome::TooLarge);
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return only<ServerPacket>(game.events).size() == 2; }));
+    EXPECT_EQ(game.server->send(id, Channel::Unreliable, Bytes{5, 6}), SendOutcome::Sent);
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ClientPacket>(seen).empty(); }));
+    EXPECT_EQ(only<ClientPacket>(seen).front().bytes, (Bytes{5, 6}));
+
+    const auto before = std::chrono::steady_clock::now();
+    client->close();
+    ASSERT_TRUE(wait_for(game, {}, seen, [&] { return !only<ServerDisconnected>(game.events).empty(); }));
+    EXPECT_LT(std::chrono::steady_clock::now() - before, std::chrono::seconds(3));
+    EXPECT_EQ(only<ServerDisconnected>(game.events).front().why.reason, CloseReason::Closed);
+}
+
+TEST(WebRtc, TheServerCanDisconnectAClientAndSaysNothingMoreAboutIt) {
+    Game game;
+    const auto client = game.connect();
+    std::vector<ClientEvent> seen;
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ServerConnected>(game.events).empty(); }));
+    game.events.clear();
+    game.server->disconnect(0);
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ClientDisconnected>(seen).empty(); }));
+    EXPECT_TRUE(game.events.empty());
+}
+
+TEST(WebRtc, HeartbeatsKeepAQuietConnectionAlive) {
+    Game game(2'000);
+    const auto client = game.connect();
+    std::vector<ClientEvent> seen;
+    const auto start = std::chrono::steady_clock::now();
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen,
+                         [&] { return std::chrono::steady_clock::now() - start > std::chrono::seconds(4); }));
+    EXPECT_TRUE(only<ServerDisconnected>(game.events).empty());
+    EXPECT_TRUE(only<ClientDisconnected>(seen).empty());
+    EXPECT_TRUE(only<ServerPacket>(game.events).empty()) << "heartbeats never reach the game";
+}
+
+TEST(WebRtc, AClientThatStopsPollingTimesOut) {
+    Game game(2'000);
+    const auto client = game.connect();
+    std::vector<ClientEvent> seen;
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ServerConnected>(game.events).empty(); }));
+    ASSERT_TRUE(wait_for(game, {}, seen, [&] { return !only<ServerDisconnected>(game.events).empty(); }));
+    EXPECT_EQ(only<ServerDisconnected>(game.events).front().why.reason, CloseReason::TimedOut);
+}
+
+TEST(WebRtc, AnUnreachableServerAndABadOfferAreErrors) {
+    WebRtcClientConfig config;
+    config.signaling_url = "http://127.0.0.1:1";
+    config.handshake_timeout_ms = 2'000;
+    const auto client = connect_webrtc(config);
+    Game game;
+    std::vector<ClientEvent> seen;
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ClientDisconnected>(seen).empty(); }));
+    EXPECT_EQ(only<ClientDisconnected>(seen).front().why.reason, CloseReason::Failed);
+    const auto answer = game.server->accept_offer("not an offer");
+    ASSERT_FALSE(answer.has_value());
+    EXPECT_EQ(answer.error().code, NetErrorCode::BadOffer);
+}
+
+TEST(MessageQueue, APeerThatIsNotOpenYetGetsASmallBudget) {
+    TransportStats stats;
+    MessageQueue early;
+    const Bytes one(1, 1);
+    for (std::size_t index = 0; index < max_early_messages; ++index) {
+        ASSERT_TRUE(early.push(Channel::Reliable, one, false, stats));
+    }
+    EXPECT_FALSE(early.push(Channel::Reliable, one, false, stats));
+    MessageQueue large;
+    const Bytes biggest(max_reliable_message_bytes, 1);
+    ASSERT_TRUE(large.push(Channel::Reliable, biggest, false, stats));
+    EXPECT_FALSE(large.push(Channel::Reliable, one, false, stats));
+}
+
+TEST(MessageQueue, ReliableMessagesAreBoundedInBytesAndUnreliableOnesDropTheOldest) {
+    TransportStats stats;
+    MessageQueue queue;
+    const Bytes biggest(max_reliable_message_bytes, 1);
+    for (std::size_t held = 0; held < max_queued_reliable_bytes; held += biggest.size()) {
+        ASSERT_TRUE(queue.push(Channel::Reliable, biggest, true, stats));
+    }
+    EXPECT_FALSE(queue.push(Channel::Reliable, biggest, true, stats));
+    (void)queue.take_all();
+    EXPECT_TRUE(queue.push(Channel::Reliable, biggest, true, stats));
+    for (std::size_t index = 0; index <= max_queued_unreliable; ++index) {
+        ASSERT_TRUE(queue.push(Channel::Unreliable, Bytes{2, 2}, true, stats));
+    }
+    EXPECT_EQ(stats.receive_dropped, 1U);
+}
+
+TEST(WebRtc, AnHttpsAddressIsAFailedConnectionNotACrash) {
+    WebRtcClientConfig config;
+    config.signaling_url = "https://127.0.0.1:1";
+    const auto client = connect_webrtc(config);
+    const auto events = client->poll();
+    ASSERT_EQ(only<ClientDisconnected>(events).size(), 1U);
+    EXPECT_EQ(only<ClientDisconnected>(events).front().why.reason, CloseReason::Failed);
+}
+
+TEST(WebRtc, SignalingRefusesARequestAnotherPageCouldSendWithoutAsking) {
+    const Game game;
+    httplib::Client http(game.url);
+    const auto response = http.Post("/rtc", "v=0", "text/plain");
+    ASSERT_TRUE(response);
+    EXPECT_EQ(response->status, 415);
+}
+
+}  // namespace

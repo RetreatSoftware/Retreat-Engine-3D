@@ -132,6 +132,16 @@ export const ENGINE_GATES = [
     needs: ["cpp_web_page"],
     run: ["node", "scripts/verify/expect_failure.mjs", "cpp_fail_probe.cmds:2:", "node", RUNNER, "scripts/verify/cpp_fail_probe.cmds", "--web-dir", CPP_WEB_DIR, "--snapshot-dir", "target/snapshots/web_cpp_fail", "--timeout", "600"],
   },
+  // The C++ network transport between real processes and a browser, with loss, an outage and 32 clients (timed).
+  {
+    name: "cpp_net",
+    pool: "timing",
+    needs: ["cpp_native", "cpp_web"],
+    run: ["node", "scripts/verify/cpp_net.mjs"],
+    whenChanged: {
+      paths: ["engine/retreat_engine_net/**", "engine/CMakeLists.txt", "engine/CMakePresets.json", "engine/vcpkg.json", "engine/coresdk.pin", "scripts/verify/cpp_net.mjs", "scripts/verify/net_proxy.mjs", "scripts/web/browser_launch.mjs"],
+    },
+  },
   { name: "fmt", pool: "tool", mode: "both", run: ["cargo", "fmt", "--all", "--check"] },
   { name: "node_tests", pool: "tool", run: ["node", "--test", "scripts/web/*.test.mjs", "scripts/checks/*.test.mjs", "scripts/dev/*.test.mjs"] },
   { name: "build", pool: "cargo", uses: ["target-debug"], run: ["cargo", "build", "-p", "retreat_sandbox"] },

@@ -76,7 +76,7 @@ std::optional<std::string> unsupported_option(const engine_core::LaunchOptions& 
     if (options.net.mode != engine_core::NetLaunch::Mode::Off || options.bots || options.web ||
         options.server_offer_file) {
         return "networking options (--server, --connect, --bots, --serve-web, --server-offer-file) are not in the "
-               "C++ engine yet (migration task N1); run without them";
+               "C++ engine yet (migration task N2); run without them";
     }
     return std::nullopt;
 }

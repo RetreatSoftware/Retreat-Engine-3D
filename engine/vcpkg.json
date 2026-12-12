@@ -33,6 +33,8 @@
     { "name": "glslang", "platform": "!emscripten" },
     "rmlui",
     "entt",
-    "nlohmann-json"
+    "nlohmann-json",
+    { "name": "libdatachannel", "default-features": false, "platform": "!emscripten" },
+    { "name": "cpp-httplib", "default-features": false, "platform": "!emscripten" }
   ]
 }

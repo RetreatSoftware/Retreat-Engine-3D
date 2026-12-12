@@ -239,7 +239,7 @@ int launch(int /*argc*/, char** /*argv*/, std::string_view /*window_title*/, Add
         app.options.identity_token = *token;
     }
     if (const auto unsupported = app.options.net.mode != engine_core::NetLaunch::Mode::Off; unsupported) {
-        fail_startup("launch: ?connect is not in the C++ engine yet (migration task N1)");
+        fail_startup("launch: ?connect is not in the C++ engine yet (migration task N2)");
         return 0;
     }
     if (app.options.commands_file) {
