@@ -37,7 +37,9 @@ export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = nu
     ...libmGates,
     { name: "cpp_format", pool: "tool", mode: "both", run: ["node", script, "format-check"] },
     gate("cpp_native", "cpp-native", ["test", "native-debug"]),
-    gate("cpp_tidy", "cpp-native", ["tidy"]),
+    // Tidy reads the compile database but does not regenerate it: the build before it does. Without that, a commit
+    // that adds a library fails in a warm clone (the queue's) with "file not found".
+    gate("cpp_tidy", "cpp-native", ["tidy"], { needs: ["cpp_native"] }),
     gate("cpp_web", "cpp-web", ["test", "web-dev"]),
     gate("cpp_asan", "cpp-native", ["test", "native-asan"], { minRisk: "medium" }),
     // `--fast`: only the tests the change can reach (`changed_tests.mjs`); nothing when no C++ changed.

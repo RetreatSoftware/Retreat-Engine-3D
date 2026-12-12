@@ -46,3 +46,7 @@ test("simulation folders add the libm gate at every risk and in --fast", () => {
   assert.equal(selectGates(scanned, { fast: true })[0].name, "cpp_libm");
   assert.equal(names({ risk: "low" }).includes("cpp_libm"), false);
 });
+
+test("tidy runs after the native build that regenerates its compile database", () => {
+  assert.deepEqual(all.find((gate) => gate.name === "cpp_tidy").needs, ["cpp_native"]);
+});
