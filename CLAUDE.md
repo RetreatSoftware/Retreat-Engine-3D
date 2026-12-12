@@ -410,6 +410,17 @@ Task E2, 2026-12-11. The port of the Rust command layer and script runner, in th
 
 **Tests are the spec.** Ported from Rust: command_registry, command_args and command_line tests, the `command_errors` and `derived_streams` goldens, `command_script.rs` (blank/comment lines, `assert_entity_exists_rejects_duplicate_names`, `pending_work_holds_the_next_line_and_costs_no_tick`, `simulation_time_is_paused_while_work_is_pending`, failure exits, `wait_until`, `repeat_until` and their pure step), `bridge_status.rs`, `launch_options.rs`, `entity_names.rs`. **Gap, stated on purpose:** `migration/reference/` logs hold no per-line tick numbers, so the tick test (`script_timing_test.cpp`, `scripts/ticks.cmds`) derives them from the Rust contract above, not from a recorded run. Differences kept: `CommandScript::read_file` error texts are ours (not the OS's), and invalid UTF-8 is not rejected.
 
+## C++ navigation
+
+Task P6, 2026-12-11. Library `retreat_engine_nav` (`engine/retreat_engine_nav/`, namespace `retreat::engine_nav`, header `"retreat_engine_nav/nav_grid.hpp"`): the port of `navigation.rs` ("Navigation grids" above). Contract-side: no engine internals, links nothing (a module links it alone), no unordered containers.
+
+- **API.** `NavGridSettings`, `validate_nav_settings`, `NavGrid::from_boxes(settings, vector<NavBox>)`, `cell_of`, `center`, `is_walkable`, `is_walkable_at`, `line_is_clear`, `find_path`, `path_length`. Rust's panic on invalid settings is a `std::expected<NavGrid, NavError>` (message text identical: golden `settings_errors`).
+- **Same answers as Rust, bit for bit.** A* over eight neighbours in the Rust neighbour order, integer costs 10/14, open list ordered by the total order (estimate, cell index) (`std::priority_queue` with `greater`), no corner cutting, then the same line-of-sight shortening. Float rules: `f32 as u32` is `saturating_to_u32`; `line_is_clear` samples with `from + (to - from) * t`; lengths use `sqrt` of a sum of squares (no FMA: `-ffp-contract=off`). The blocked-cell loop visits only the cells near each box (Rust visited every cell per box) with the exact Rust test, so results are equal and a mines-sized grid builds in under 1 ms.
+- **Golden test:** `tests/nav_grid_test.cpp` reads `migration/reference/values/nav_grid.json` (13 grids, 520 paths, 7 settings errors; embedded in the wasm test) and compares columns, rows, every walkable row, every path point and length by float bits, `line_is_clear`, and error texts. Passes on all five presets. The five Rust unit tests are ported by name.
+- **Not here:** `nav_boxes_from_world` (reads physics bodies; comes with the physics port, P-tasks). **Vector types:** `nav_math.hpp` holds plain local `Vec2`, `Vec3`, `UVec2`; replace them with CoreSDK's `retreat_coresdk_math` types (same field names) when P1 lands, and delete the file.
+- **Benchmark** (`retreat_engine_nav_bench`, native only, not in CTest): 500 x 500 cells (250 m at 0.5 m), 1500 boxes: build 0.4 ms (native-release); 100 random queries, 18 reachable, 1.6 ms average and 25 ms worst (a search that exhausts an unreachable region). Monsters ask for paths rarely and per monster; a module that asks many times per tick should cache or cap its searches.
+- Display of an f32 in messages (`display_float`) matches Rust's `{}` for the values the golden covers (`0`, `-1`, `-0.5`, `NaN`, `2000000`).
+
 ## Open decisions (do not assume an answer)
 
 *Rust build only; the C++ transport is decided in "C++ network transport".*

@@ -15,6 +15,7 @@ endif()
 add_subdirectory(retreat_engine_probe)
 add_subdirectory(retreat_engine_api)
 add_subdirectory(retreat_engine_core)
+add_subdirectory(retreat_engine_nav)
 add_subdirectory(spikes/physics)
 # Spikes are for this repository only, never for a game that fetches the engine.
 if(PROJECT_IS_TOP_LEVEL)
