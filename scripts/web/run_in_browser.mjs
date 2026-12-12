@@ -76,14 +76,35 @@ const MIME_TYPES = {
   ".gltf": "model/gltf+json",
 };
 
+/** The center of the game's canvas, in page coordinates. */
+async function canvasCenter(evaluate) {
+  return evaluate(
+    "(() => { const r = document.getElementById('retreat-canvas').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()",
+  );
+}
+
+/** A trusted Space press on the focused canvas, then a trusted left click on its center. */
+async function pressSpaceAndClick(evaluate, devtools, sessionId) {
+  await evaluate("document.getElementById('retreat-canvas').focus()");
+  for (const type of ["keyDown", "keyUp"]) {
+    await devtools.call("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 }, sessionId);
+  }
+  const { x, y } = await canvasCenter(evaluate);
+  await devtools.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sessionId);
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await devtools.call("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, sessionId);
+  }
+  console.log("run_in_browser: pressed Space and clicked the canvas (trusted input)");
+}
+
 function usage(message) {
   console.error(`run_in_browser: ${message}`);
-  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--type-into-field <text>] [--url <https page of a game server>] [--measure] [--renderer auto|gpu|swiftshader] [--web-dir <folder>] [--snapshot-dir <folder>]");
+  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--real-input] [--type-into-field <text>] [--url <https page of a game server>] [--measure] [--renderer auto|gpu|swiftshader] [--web-dir <folder>] [--snapshot-dir <folder>]");
   process.exit(2);
 }
 
 function parseArguments(argv) {
-  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, typeIntoField: null, url: null, measure: false, renderer: process.env.RETREAT_BROWSER_RENDERER };
+  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, realInput: false, typeIntoField: null, url: null, measure: false, renderer: process.env.RETREAT_BROWSER_RENDERER };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--seed") options.seed = argv[++index] ?? usage("--seed needs a value");
@@ -96,6 +117,7 @@ function parseArguments(argv) {
       options.size = `${match[1]},${match[2]}`;
     }
     else if (argument === "--click-for-pointer-lock") options.clickForPointerLock = true;
+    else if (argument === "--real-input") options.realInput = true;
     else if (argument === "--type-into-field") options.typeIntoField = argv[++index] ?? usage("--type-into-field needs a value");
     else if (argument === "--measure") options.measure = true;
     else if (argument === "--renderer") options.renderer = argv[++index] ?? usage("--renderer needs auto, gpu or swiftshader");
@@ -229,9 +251,16 @@ async function main() {
   const deadline = Date.now() + options.timeoutSeconds * 1000;
   let status = { script: "loading" };
   let typed = false;
+  let pressed = false;
   while (Date.now() < deadline) {
     status = await evaluate("window.__retreat ? window.__retreat.status() : { script: 'loading' }").catch(() => status);
     if (status.script === "passed" || status.script === "failed" || status.script === "none") break;
+    // `--real-input`: once the script runs, one trusted key press (Space) and one trusted click on the
+    // canvas, as a player's keyboard and mouse give them. The script waits for what they cause.
+    if (options.realInput && !pressed && status.script === "running") {
+      await pressSpaceAndClick(evaluate, devtools, sessionId);
+      pressed = true;
+    }
     // `--type-into-field`: once the game has given a text field the focus (the page's own <input>
     // over it, see web/index.html), type into it the way a keyboard or IME does (trusted input).
     if (options.typeIntoField !== null && !typed) {

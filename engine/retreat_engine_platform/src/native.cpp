@@ -20,9 +20,11 @@
 #include "bridge.hpp"
 #include "host.hpp"
 #include "retreat_engine_core/launch_options.hpp"
+#include "retreat_engine_input/input.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "retreat_engine_platform/render_host.hpp"
 #include "retreat_engine_platform/snapshot.hpp"
+#include "sdl_input.hpp"
 
 namespace retreat::engine_platform {
 
@@ -178,17 +180,12 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
                 }
                 auto previous = Clock::now();
                 bool first = true;
+                engine_api::World& world = (*host)->world();
+                // Natively the window system grants every cursor lock: `locked` stays unknown.
+                world.resource<engine_input::PointerFacts>().has_window = window != nullptr;
                 try {
                     while (!(*host)->exit_code()) {
-                        bool window_closed = false;
-                        for (SDL_Event event{}; SDL_PollEvent(&event);) {
-                            window_closed = window_closed || event.type == SDL_EVENT_QUIT;
-                            if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
-                                resize_render((*host)->app().world(), static_cast<std::uint32_t>(event.window.data1),
-                                              static_cast<std::uint32_t>(event.window.data2));
-                            }
-                        }
-                        if (window_closed) {
+                        if (window != nullptr && poll_sdl_input(world)) {
                             break;
                         }
                         const auto now = Clock::now();
@@ -197,6 +194,9 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
                         first = false;
                         previous = now;
                         (*host)->frame(delta);
+                        if (window != nullptr) {
+                            apply_cursor_request(world, window);
+                        }
                         if (options->headless && wait.count() > 0) {
                             std::this_thread::sleep_for(wait);
                         }

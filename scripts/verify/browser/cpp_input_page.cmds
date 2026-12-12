@@ -1,0 +1,5 @@
+# Real input in the browser (gate cpp_browser_input): run_in_browser.mjs --real-input presses Space and clicks the
+# canvas as trusted events, which must reach the sandbox action through SDL.
+input.bind sandbox_hit MouseLeft
+wait_until 3000 assert.sandbox_input_hits 2
+quit

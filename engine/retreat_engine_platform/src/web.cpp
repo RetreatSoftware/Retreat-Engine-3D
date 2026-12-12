@@ -8,6 +8,9 @@
 //   3. when both are there: build the App (Host::create) and arm the frame loop.
 // Until step 3 the page's status reads `loading`; any failure publishes `failed` with the reason, because a runner
 // polls the status and stops only at passed, failed or none.
+#define SDL_MAIN_HANDLED  // the app's own `main` runs
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
@@ -24,8 +27,10 @@
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/launch_options.hpp"
 #include "retreat_engine_core/script_status.hpp"
+#include "retreat_engine_input/input.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "retreat_engine_platform/render_host.hpp"
+#include "sdl_input.hpp"
 
 // NOLINTBEGIN: JavaScript bodies, not C++ (clang-format would split `!==` and `...` here)
 // clang-format off
@@ -40,6 +45,22 @@ EM_JS(char*, js_fragment, (), {
     // The play token must not stay in the address bar or the history (as in the Rust page).
     if (fragment.includes("play_token=")) history.replaceState(null, "", window.location.pathname + window.location.search);
     return stringToNewUTF8(fragment);
+});
+// Whether the browser holds the pointer for the game's canvas now; the focus, so keys reach SDL.
+EM_JS(int, js_pointer_locked, (), {
+    return typeof document !== "undefined" && document.pointerLockElement === document.getElementById("retreat-canvas") ? 1 : 0;
+});
+EM_JS(void, js_focus_canvas, (), {
+    const canvas = document.getElementById("retreat-canvas");
+    canvas.addEventListener("pointerdown", () => canvas.focus());
+    // SDL reports a window blur, not the canvas's: without this, a key released outside the canvas stays down.
+    canvas.addEventListener("blur", () => { Module.retreatCanvasBlurred = true; });
+    canvas.focus();
+});
+EM_JS(int, js_take_canvas_blur, (), {
+    const blurred = Module.retreatCanvasBlurred ? 1 : 0;
+    Module.retreatCanvasBlurred = false;
+    return blurred;
 });
 // The bridge exists only on the game's page (web/index_cpp.html). Under node (the unit tests run there) there is
 // none: nothing is queued and replies, status and pictures go nowhere.
@@ -105,6 +126,8 @@ struct WebApp {
     bool device_ready = false;
     bool failed = false;
     std::unique_ptr<Host> host;
+    // SDL takes the canvas's input; it makes no GL or WebGPU context, so the device can claim the canvas.
+    SDL_Window* window = nullptr;
     double previous_ms = -1.0;
 };
 
@@ -131,7 +154,15 @@ void frame(void* /*unused*/) {
     const double delta_ms = app.previous_ms < 0.0 ? 0.0 : now - app.previous_ms;
     app.previous_ms = now;
     try {
+        engine_api::World& world = app.host->world();
+        world.resource<engine_input::PointerFacts>() =
+            engine_input::PointerFacts{.has_window = true, .locked = js_pointer_locked() != 0};
+        static_cast<void>(poll_sdl_input(world));  // a page is closed by the browser, not by an event
+        if (js_take_canvas_blur() != 0) {
+            world.resource<engine_input::PendingInputEvents>().events.emplace_back(engine_input::FocusLostEvent{});
+        }
         app.host->frame(static_cast<engine_api::DurationNs>(delta_ms * 1'000'000.0));
+        apply_cursor_request(world, app.window);
     } catch (const std::exception& error) {
         // A fatal error ends the page's app, but the page keeps answering `status()` with the reason.
         emscripten_cancel_main_loop();
@@ -206,6 +237,24 @@ void create_device() {
                                      });
 }
 
+// Before the device: SDL takes the canvas's input and size (no context of its own).
+std::optional<std::string> create_input_window(std::string_view title) {
+    SDL_SetMainReady();
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_CANVAS_SELECTOR, "#retreat-canvas");
+    // The canvas's keys only, not the whole page's.
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#retreat-canvas");
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        return std::string("SDL_Init failed: ") + SDL_GetError();
+    }
+    web_app().window = SDL_CreateWindow(std::string(title).c_str(), static_cast<int>(default_render_width),
+                                        static_cast<int>(default_render_height), 0);
+    if (web_app().window == nullptr) {
+        return std::string("SDL_CreateWindow failed: ") + SDL_GetError();
+    }
+    js_focus_canvas();
+    return std::nullopt;
+}
+
 void script_fetched(void* /*argument*/, void* data, int size) {
     WebApp& app = web_app();
     app.script = ScriptSource{.name = *app.options.commands_file,
@@ -222,7 +271,7 @@ void script_fetch_failed(void* /*argument*/) {
 
 }  // namespace
 
-int launch(int /*argc*/, char** /*argv*/, std::string_view /*window_title*/, AddGamePlugins add_game_plugins) {
+int launch(int /*argc*/, char** /*argv*/, std::string_view window_title, AddGamePlugins add_game_plugins) {
     WebApp& app = web_app();
     app.add_game_plugins = add_game_plugins;
     std::vector<std::pair<std::string, std::string>> pairs;
@@ -241,6 +290,10 @@ int launch(int /*argc*/, char** /*argv*/, std::string_view /*window_title*/, Add
     if (app.options.commands_file) {
         app.script_ready = false;
         emscripten_async_wget_data(app.options.commands_file->c_str(), nullptr, &script_fetched, &script_fetch_failed);
+    }
+    if (const auto failure = create_input_window(window_title)) {
+        fail_startup("launch: " + *failure);
+        return 0;
     }
     create_device();
     return 0;

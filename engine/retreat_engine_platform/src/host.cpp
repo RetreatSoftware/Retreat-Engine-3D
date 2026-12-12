@@ -12,6 +12,7 @@
 #include "retreat_engine_core/pending_work.hpp"
 #include "retreat_engine_core/script_status.hpp"
 #include "retreat_engine_core/store_install.hpp"
+#include "retreat_engine_input/input.hpp"
 #include "retreat_engine_netcore/commands.hpp"
 #include "retreat_engine_platform/render_host.hpp"
 
@@ -40,6 +41,7 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(const e
     engine_core::install_engine_commands(app, options.seed);
     app.insert_resource(options);
     install_render_host(app, std::move(device), presents);
+    engine_input::install_input(app);
     const bool has_script = script.has_value();
     if (has_script) {
         engine_core::install_command_script(app, engine_core::CommandScript::from_text(script->name, script->text));

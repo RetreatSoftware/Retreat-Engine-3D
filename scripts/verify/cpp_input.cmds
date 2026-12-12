@@ -1,0 +1,21 @@
+# C++ input (task U3): scripted presses run the sandbox action once, held state follows the key, bindings are data.
+input.tap Space
+wait 1
+assert.sandbox_input_hits 1
+input.key_down Space
+wait 3
+assert.input_held sandbox_hit
+assert.sandbox_input_hits 2
+input.key_up Space
+wait 1
+assert.input_not_held sandbox_hit
+input.unbind sandbox_hit Space
+input.bind sandbox_hit Q
+input.tap Space
+wait 1
+assert.sandbox_input_hits 2
+input.tap Q
+wait 1
+assert.sandbox_input_hits 3
+input.list
+quit

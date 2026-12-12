@@ -640,6 +640,26 @@ Task E4, 2026-12-11. Library `retreat_engine_store` (`engine/retreat_engine_stor
 
 **Tests (ported from Rust):** `save_store.rs` (all nine), `record_store.rs` (all five), `native_records.rs` (restart and deleted owner, crash journal, two servers on one folder as two threads, stale write across two backends, damaged journal), `native.rs` (file saves), plus the goldens `save_documents`, `save_errors`, `record_documents`, `record_errors`, `record_journal`, the engine and Dungeon-Crawler reference files (copied into `retreat_engine_store/tests/data/dungeon_crawler`, `.gitattributes` keeps their bytes) and the commands (`store_commands_test.cpp`).
 
+## C++ input
+
+Task U3, 2026-12-12. Opus advisor reviewed the design.
+
+**Where.** Contract, in `retreat_engine_api`: `input_key.hpp` (`InputKey`; `input_key_names` is the one name table), `input_actions.hpp` (`InputAction`, `register_action`, `InputActions`, `KeyCapture`, `{key:<action>}` labels, the set `input.actions`), `analog_input.hpp` (`AnalogInput`, `register_axis`, `CursorCapture`). Engine: `retreat_engine_input` (no platform code: events, `InputState`, the frame systems, the cursor rule, the `input.*` commands and asserts; `input.hpp` draws the frame order). Devices: `retreat_engine_platform/src/sdl_input.cpp`, SDL3 on both targets.
+
+**Rules.**
+- Two ways in, as in Rust: `input.key_down|key_up|tap` change key state at once (held in the same tick); device events and `input.pointer_*|type_keys|press_key` are queued and applied at the start of the next frame.
+- `just_pressed` is cleared in `Last`, so a bridge command served before the frame is not lost. A repeat or a second press of a key that is down presses nothing. Losing the focus releases every key and mouse button (Rust kept mouse buttons); in the browser the canvas's `blur` counts. Scripted pointer moves are never mouse look.
+- Errors of `bind`, `unbind`, `set_keys`, `force_axis` and `parse_input_key` are message strings (they only become command errors). `float_text.hpp` repeats nav's f32 formatting because nav links nothing.
+- `InputGate { typing, pointer_over_ui, hold_all }` is the ONE place where the UI (U1/U2) and art streaming take input from the game: write it from a `PreUpdate` system in the set `input.ui_gate`. A mouse press over the UI is never held, also in the frame of the press (the Rust build held it for that frame's ticks).
+- Keys are physical positions (SDL scancodes).
+- A mistake that Rust panicked on at `finish` (an action with an unregistered command, an axis over an unregistered action) is a `FatalError` from the `input.check_actions` Startup system.
+- Cursor: SDL relative mouse mode on both targets; in the browser `PointerFacts::locked` comes from `document.pointerLockElement`, and a click asks for the lock again.
+- The page's SDL window takes `#retreat-canvas` (keys only while the canvas has the focus) and creates no GL or WebGPU context, so the device and the WebGL2 fallback still claim the canvas.
+
+**Real input.** Natively `tests/sdl_input_test.cpp` puts events into SDL's queue (`SDL_PushEvent`), which needs no window or foreground; window messages (the spike's `PostMessageW`) were unreliable. End to end is the browser, with trusted DevTools input: gates `cpp_browser_input:devices:webgpu|webgl2` (`run_in_browser.mjs --real-input`) and `cpp_browser_input:pointer_lock:webgpu` (`--click-for-pointer-lock`). Native pointer lock in a window has no automated check.
+
+**Left for later tasks.** U2: `input.pointer_move_to <element>`, key capture UI, saving bindings (`keys` / `set_keys`). U1: read `InputState::events` (keys, `EditKey`, text, wheel), write `InputGate`, call `SDL_StartTextInput` while a field has the focus. No gamepad, no `state.hash` check for input until physics (`input_actions.cmds` needs the sandbox boxes).
+
 ## Open decisions (do not assume an answer)
 
 *Rust build only; the C++ transport is decided in "C++ network transport".*

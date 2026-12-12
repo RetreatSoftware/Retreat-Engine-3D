@@ -29,7 +29,7 @@ struct ScriptSource {
 
 class Host {
 public:
-    // Installs, in this order: the engine commands, the render host (taking `device`, null for none), the launch
+    // Installs, in this order: the engine commands, the render host (taking `device`, null for none), input, the launch
     // script, the game's plugins. Starts the app (finish + Startup). The error says what failed.
     [[nodiscard]] static std::expected<std::unique_ptr<Host>, std::string> create(
         const engine_core::LaunchOptions& options, std::optional<ScriptSource> script,
@@ -38,6 +38,11 @@ public:
     // One display frame: serves one bridge request, runs the app's frame with the real time since the last frame
     // (0 for the first), settles the bridge request and publishes the script status when it changed.
     void frame(engine_api::DurationNs real_delta_ns);
+
+    // For the platform: input events, pointer facts and the cursor request live in the World.
+    [[nodiscard]] engine_api::World& world() {
+        return app_.world();
+    }
 
     // Set once the app asked to exit (`quit`, a failed script natively) with the process exit code.
     [[nodiscard]] std::optional<int> exit_code();

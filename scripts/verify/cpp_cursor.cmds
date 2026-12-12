@@ -1,0 +1,11 @@
+# C++ cursor capture and mouse look (task U3): the wish to capture, and movement reported for one tick. Runs without
+# a window natively and on the page in a browser.
+assert.cursor_not_wanted
+input.capture_cursor
+assert.cursor_wanted
+input.look 3 1
+assert.input_look 3 1
+assert.input_look 0 0
+input.release_cursor
+assert.cursor_not_wanted
+quit

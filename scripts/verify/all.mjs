@@ -40,6 +40,16 @@ function cppBrowserCheck(stem, backend) {
   };
 }
 
+/** A C++ page check that needs trusted input from the runner (`option`), with its script in scripts/verify/browser/. */
+function cppPageInputCheck(name, script, option, backend) {
+  return {
+    name: `cpp_browser_input:${name}:${backend}`,
+    pool: "browser",
+    needs: ["cpp_web_page"],
+    run: ["node", RUNNER, `scripts/verify/browser/${script}.cmds`, "--web-dir", CPP_WEB_DIR, "--snapshot-dir", `target/snapshots/web_cpp_${name}`, "--timeout", "600", "--query", `gpu=${backend}`, option],
+  };
+}
+
 /** A browser check: the runner on one script of the web build. */
 function browserCheck(name, script, options = []) {
   return { name: `browser:${name}`, pool: "browser", needs: ["web_build"], run: ["node", RUNNER, script, "--timeout", "1800", ...options] };
@@ -121,6 +131,9 @@ export const ENGINE_GATES = [
   // The C++ page: the web-dev build (made by `cpp_web`) and index_cpp.html in one folder for the runner.
   { name: "cpp_web_page", pool: "tool", minRisk: "high", needs: ["cpp_web"], run: ["node", "scripts/web/build_web.mjs", "--cpp", "web-dev", "--no-build", "--out", CPP_WEB_DIR] },
   ...CPP_VERIFY_SCRIPTS.flatMap((stem) => [cppBrowserCheck(stem, "webgpu"), cppBrowserCheck(stem, "webgl2")]),
+  cppPageInputCheck("devices", "cpp_input_page", "--real-input", "webgpu"),
+  cppPageInputCheck("devices", "cpp_input_page", "--real-input", "webgl2"),
+  cppPageInputCheck("pointer_lock", "cpp_pointer_lock", "--click-for-pointer-lock", "webgpu"),
   // The browser check of a failing script: the page reports `failed` and the runner exits 1.
   {
     name: "cpp_browser_fails:cpp_fail_probe",
