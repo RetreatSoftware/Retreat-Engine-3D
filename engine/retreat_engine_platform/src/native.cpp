@@ -73,10 +73,9 @@ int fail(int code, const std::string& message) {
 // What the native build does not have yet: tasks of the migration plan bring them, and until then a launch that asks
 // for one stops with the reason instead of running something else.
 std::optional<std::string> unsupported_option(const engine_core::LaunchOptions& options) {
-    if (options.net.mode != engine_core::NetLaunch::Mode::Off || options.bots || options.web ||
-        options.server_offer_file) {
-        return "networking options (--server, --connect, --bots, --serve-web, --server-offer-file) are not in the "
-               "C++ engine yet (migration task N2); run without them";
+    if (options.bots || options.server_offer_file) {
+        return "--bots and --server-offer-file are not in the C++ engine yet (migration tasks N6 and X1); run without "
+               "them";
     }
     return std::nullopt;
 }

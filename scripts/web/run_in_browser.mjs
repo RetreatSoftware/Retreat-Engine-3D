@@ -18,7 +18,7 @@
 //   node scripts/web/run_in_browser.mjs <script.cmds> --url https://192.168.1.20:8443/ [--query real_time=1]
 //
 // `--url` opens a page that a game server serves (--serve-web) instead of serving target/web here, and
-// passes the certificate warning the way a player does (Advanced, Proceed). The script must be in the
+// passes an https certificate warning the way a player does (Advanced, Proceed). The script must be in the
 // served directory.
 //
 //   node scripts/web/run_in_browser.mjs <script.cmds> --web-dir target/web_cpp --snapshot-dir target/snapshots/web_cpp [--query gpu=webgl2]
@@ -224,7 +224,7 @@ async function main() {
     return result.value;
   };
 
-  if (options.url) await passCertificateWarning(evaluate);
+  if (options.url?.startsWith("https:")) await passCertificateWarning(evaluate);
 
   const deadline = Date.now() + options.timeoutSeconds * 1000;
   let status = { script: "loading" };

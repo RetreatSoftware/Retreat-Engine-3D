@@ -1,0 +1,10 @@
+# The server of cpp_net_game.mjs: a native client and a browser client join, both add to one counter, both quit.
+wait_until 6000 assert.net_clients 2
+wait_until 1500 assert.tally shared 7
+net.status
+assert.net_player 0 guest-0
+wait_until 3000 assert.net_clients 0
+assert.net_late_inputs_at_most 20
+assert.net_refusals_at_most 0
+net.stats
+quit

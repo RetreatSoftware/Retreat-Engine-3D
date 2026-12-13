@@ -479,6 +479,52 @@ Namespace `retreat::engine_net`. It replaces the spike; where it differs from th
 - Credit libdatachannel and libjuice (MPL-2.0 in the installed versions), usrsctp (BSD), OpenSSL (Apache-2.0).
 - Toolchain fix for the pooled-string crash: already done by T (`/GF-`, "Compile rules and why"); nothing to add in N1.
 
+## C++ network core
+
+Task N2, 2026-12-13: the Rust server and client core on N1's transport. Library `retreat_engine_netcore`
+(`engine/retreat_engine_netcore/`, `retreat::engine_netcore`); the contract names are in `retreat_engine_api`
+(`net.hpp`, `tick_messages.hpp`). Opus advisor reviewed the design. Not here yet: state replication, prediction and
+correction (N3), pacing and tick time (N5), the website relay and platform identity (N6), bots.
+
+- **Systems.** Server: `net.server_before_tick` (FixedFirst, in set `net.receive_systems`) and
+  `net.server_after_tick` (FixedLast). Client: `net.client_receive` (**PreUpdate**, outside the ticks, so N3 can
+  replay from there; `run_fixed_tick` refuses nesting), `net.client_before_tick`, `net.client_after_tick`.
+  `net.publish_messages` (FixedFirst) publishes `TickMessages<NetClientJoined|Left|Rejoined>`: readable for exactly
+  one tick.
+- **All protocol messages travel on the unreliable channel** except `Goodbye`; a client packet on the reliable one
+  is a violation. Wire types: `messages.hpp`. `ServerLimits::max_connections` also sets the WebRTC server's.
+- **Goodbye replaces Rust's "no Deny message".** The server says why before it closes a connection (replaced,
+  kicked, denied, server full, join timeout); that client goes `NetLink::Lost` and never retries.
+- **Outage (decided).** A joined connection that ends without a Goodbye is reconnected with the same token for 3840
+  ticks, an attempt every 128 while it cannot connect; an attempt that connects and is closed before its Welcome
+  ends it. `Hello::resume_of` names the old client id, so a late reconnect never takes over a newer login. The
+  server announces `NetClientRejoined`; the client's tick jumps again; unacknowledged inputs are dropped (the Rust
+  build lost the player outright). `NetConnectionState.joins` rises at each join: **N3 resets its history on it**.
+  A client that never joined does not retry. **With the default `AcceptEveryone` check a reconnect is a new
+  player** (`guest-<connection id>`): no `NetClientRejoined`, and the dead connection stays until it times out; a
+  game that needs rejoins sets a token-based check.
+- **Quit** closes the client's connection (`engine_core` `QuitHooks`, run by `quit`).
+- **Identity.** `NetIdentityCheck::check` returns allow, deny or pending; `forget(connection)` tells a check a
+  connection is gone. **N6's platform check must remember accepted token to player** (platform tokens are
+  single-use, and a reconnect sends the same one).
+- **Records:** `install_client` calls `remove_record_store`.
+- **Harness** (`harness.hpp`, part of the library so modules can test with it): each step advances the network, the
+  server's PreUpdate and tick, then each client's.
+- **Commands** (every app): `net.send`, `net.identify`, `net.status`, `net.stats`, `assert.net_joined|net_clients|
+  net_player|net_bytes_below|net_late_inputs_at_most|net_refusals_at_most`. `net.states`, `net.bodies`,
+  `net.remove`, `assert.net_corrections_at_most` come with N3; `net.tick_time`, `assert.net_input_wait_at_most` with
+  N5.
+- **Launch.** `--server <port>`: WebRTC on that UDP port and `POST /rtc` on the same TCP port, **plain HTTP**;
+  `--serve-web <dir>` serves page and signaling on the web port instead (N6's decision: such a LAN page is not a
+  secure context, so WebGL2). `--connect http://host:port` natively; the page takes `?connect=` (empty: its own
+  origin, the only one the server answers). `--cert-hash` is refused. A `--connect` client's margin is 6 ticks, as
+  Rust (2 gave 24 late inputs in one localhost run). The LAN address is not detected: `--lan-address` or the
+  printed placeholder (N6). `--bots` and `--server-offer-file` are refused.
+- **Proof.** `retreat_engine_netcore_test` (ports of the join, input, identity, limits and rejoin cases of
+  `tests/engine/net_*.rs`, 20 s outage, quit) and the gate `cpp_net_game` (`scripts/verify/cpp_net_game.mjs`):
+  server, native client and browser client on 127.0.0.1. Measured 2026-12-13 (RX 7600, debug builds, three runs):
+  round trip 1 tick, 0 late inputs, 0 refusals; per client about 0.4 KB/s up and 0.23 KB/s down with no state.
+
 ## C++ UI
 
 Decided by task U, 2026-12-11: **RmlUi 6.2** (vcpkg port at the pinned baseline, FreeType fonts), drawn through a render interface on the renderer's `GpuDevice`, **SDL3 for input on both targets**. Spike: `engine/spikes/ui/` (throwaway; lift the parts). Panels with corner stacking and `{key:...}` labels, a themed frame, a text field, item grids with drag, `R` rotate, drop and tooltip, a HUD and a command path work on native Dawn, browser WebGPU and WebGL2, with real mouse and keyboard on all three.

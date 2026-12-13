@@ -81,6 +81,7 @@ private:
     std::set<std::string, std::less<>> plugin_ids_;
     std::vector<AppError> registration_errors_;
     bool finished_ = false;
+    bool in_tick_ = false;
 };
 
 }  // namespace retreat::engine_api
