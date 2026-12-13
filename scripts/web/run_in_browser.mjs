@@ -99,12 +99,12 @@ async function pressSpaceAndClick(evaluate, devtools, sessionId) {
 
 function usage(message) {
   console.error(`run_in_browser: ${message}`);
-  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--real-input] [--type-into-field <text>] [--url <https page of a game server>] [--measure] [--renderer auto|gpu|swiftshader] [--web-dir <folder>] [--snapshot-dir <folder>]");
+  console.error("usage: node scripts/web/run_in_browser.mjs <script.cmds> [--seed <n>] [--timeout <seconds>] [--query <extra URL query>] [--size <width>x<height>] [--click-for-pointer-lock] [--real-input] [--type-into-field <text>] [--url <https page of a game server>] [--measure] [--renderer auto|gpu|swiftshader] [--web-dir <folder>] [--snapshot-dir <folder>] [--resize-view-to <width>x<height>]");
   process.exit(2);
 }
 
 function parseArguments(argv) {
-  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, realInput: false, typeIntoField: null, url: null, measure: false, renderer: process.env.RETREAT_BROWSER_RENDERER };
+  const options = { script: null, seed: "0", timeoutSeconds: DEFAULT_TIMEOUT_SECONDS, query: "", size: "1280,720", clickForPointerLock: false, realInput: false, typeIntoField: null, url: null, resizeViewTo: null, exactView: false, measure: false, renderer: process.env.RETREAT_BROWSER_RENDERER };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--seed") options.seed = argv[++index] ?? usage("--seed needs a value");
@@ -121,7 +121,18 @@ function parseArguments(argv) {
     else if (argument === "--type-into-field") options.typeIntoField = argv[++index] ?? usage("--type-into-field needs a value");
     else if (argument === "--measure") options.measure = true;
     else if (argument === "--renderer") options.renderer = argv[++index] ?? usage("--renderer needs auto, gpu or swiftshader");
-    else if (argument === "--web-dir") WEB_DIR = resolve(argv[++index] ?? usage("--web-dir needs a folder"));
+    else if (argument === "--web-dir") {
+      WEB_DIR = resolve(argv[++index] ?? usage("--web-dir needs a folder"));
+      // A C++ page fills the browser window with its canvas, so the viewport is pinned to `--size`: the window size
+      // alone includes the browser's own frame and would make pictures depend on it.
+      options.exactView = true;
+    }
+    else if (argument === "--resize-view-to") {
+      // Once the script runs, the viewport changes to this, as a player resizing the window.
+      const match = /^(\d{3,4})x(\d{3,4})$/.exec(argv[++index] ?? "");
+      if (!match) usage("--resize-view-to needs <width>x<height>, e.g. 900x600");
+      options.resizeViewTo = `${match[1]},${match[2]}`;
+    }
     else if (argument === "--snapshot-dir") SNAPSHOT_DIR = resolve(argv[++index] ?? usage("--snapshot-dir needs a folder"));
     else if (argument === "--url") options.url = argv[++index] ?? usage("--url needs a value");
     else if (argument.startsWith("--")) usage(`unknown option ${argument}`);
@@ -233,6 +244,11 @@ async function main() {
   await devtools.call("Runtime.enable", {}, sessionId);
   if (options.measure) await devtools.call("Network.enable", {}, sessionId);
   openedAt = Date.now();
+  const setView = async (size) => {
+    const [width, height] = size.split(",").map(Number);
+    await devtools.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+  };
+  if (options.exactView) await setView(options.size);
   await devtools.call("Page.navigate", { url: pageUrl }, sessionId);
   console.log(`run_in_browser: ${pageUrl}`);
 
@@ -252,9 +268,15 @@ async function main() {
   let status = { script: "loading" };
   let typed = false;
   let pressed = false;
+  let resized = false;
   while (Date.now() < deadline) {
     status = await evaluate("window.__retreat ? window.__retreat.status() : { script: 'loading' }").catch(() => status);
     if (status.script === "passed" || status.script === "failed" || status.script === "none") break;
+    if (options.resizeViewTo !== null && !resized && status.script === "running") {
+      await setView(options.resizeViewTo);
+      resized = true;
+      console.log(`run_in_browser: the view is now ${options.resizeViewTo.replace(",", "x")}`);
+    }
     // `--real-input`: once the script runs, one trusted key press (Space) and one trusted click on the
     // canvas, as a player's keyboard and mouse give them. The script waits for what they cause.
     if (options.realInput && !pressed && status.script === "running") {

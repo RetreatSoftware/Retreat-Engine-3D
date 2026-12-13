@@ -19,14 +19,11 @@ namespace {
 // How long the signaling request may take to reach the server. `close` cannot interrupt a pending connect, so this
 // is also how long quitting can take while the server is unreachable.
 constexpr int connect_timeout_seconds = 2;
-// A busy server (429, 502, 503, 504) is asked again after this long, until the handshake times out.
-constexpr auto busy_retry_wait = std::chrono::milliseconds(200);
+// A server that is busy with other joins (503), or did not accept the connection in time (a loaded machine), is
+// asked again after this long, while another attempt still fits before the handshake times out.
+constexpr auto retry_wait = std::chrono::milliseconds(200);
 // How long `close` waits for the close to reach the network (the Rust CLIENT_CLOSE_WAIT).
 constexpr std::int64_t close_wait_ms = 1'000;
-
-bool is_busy(int status) {
-    return status == 429 || status == 502 || status == 503 || status == 504;
-}
 
 rtc::Configuration client_configuration() {
     rtc::Configuration config;
@@ -50,6 +47,7 @@ public:
             http_ = std::make_shared<httplib::Client>(config.signaling_url);
             http_->set_connection_timeout(connect_timeout_seconds);
             http_->set_read_timeout(static_cast<int>(config.handshake_timeout_ms / 1000));
+            http_->set_write_timeout(static_cast<int>(config.handshake_timeout_ms / 1000));
             peer_.create_channels();
             peer_.connection().setLocalDescription(rtc::Description::Type::Offer);
             const auto offer = peer_.connection().localDescription();
@@ -106,11 +104,21 @@ public:
     }
 
 private:
+    // Only answers that mean the server never took the offer: it must not be given one twice.
+    [[nodiscard]] bool ask_again(const httplib::Result& response) const {
+        const bool not_taken = response ? response->status == 503
+                                        : response.error() == httplib::Error::Connection ||
+                                              response.error() == httplib::Error::ConnectionTimeout;
+        const auto next_attempt = retry_wait + std::chrono::seconds(connect_timeout_seconds);
+        return not_taken && !stopping_ &&
+               steady_now_ms() + std::chrono::milliseconds(next_attempt).count() < deadline_ms_;
+    }
+
     void signal(const std::string& offer, const std::string& url) {
         try {
             auto response = http_->Post("/rtc", offer, "application/sdp");
-            while (response && is_busy(response->status) && !stopping_ && steady_now_ms() < deadline_ms_) {
-                std::this_thread::sleep_for(busy_retry_wait);
+            while (ask_again(response)) {
+                std::this_thread::sleep_for(retry_wait);
                 response = http_->Post("/rtc", offer, "application/sdp");
             }
             if (!response) {

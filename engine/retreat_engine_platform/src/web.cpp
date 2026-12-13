@@ -217,6 +217,18 @@ WebApp& web_app() {
     return instance;
 }
 
+// The window in CSS pixels, which is what the canvas is drawn at (no high pixel density on the web) and what the UI
+// lays out in. The page's CSS fills the browser window with the canvas; SDL follows it.
+std::pair<std::uint32_t, std::uint32_t> window_size() {
+    int width = 0;
+    int height = 0;
+    if (web_app().window == nullptr || !SDL_GetWindowSize(web_app().window, &width, &height) || width <= 0 ||
+        height <= 0) {
+        return {default_render_width, default_render_height};
+    }
+    return {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
+}
+
 std::string take_string(char* text) {
     std::string out = text;
     std::free(text);  // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): from stringToNewUTF8
@@ -268,6 +280,10 @@ void start_if_ready() {
         return;
     }
     app.host = std::move(*host);
+    // The canvas's size now; later changes arrive as SDL window events (poll_sdl_input).
+    const auto [width, height] = window_size();
+    resize_render(app.host->app().world(), width, height);
+    lay_out_to_window(app.host->app().world(), app.window);
     emscripten_set_main_loop_arg(&frame, nullptr, 0, false);
 }
 
@@ -286,8 +302,9 @@ void create_device() {
     using engine_core::GpuChoice;
     engine_gpu::DeviceRequest request;
     request.surface.canvas_selector = "#retreat-canvas";
-    request.surface.width = default_render_width;
-    request.surface.height = default_render_height;
+    const auto [width, height] = window_size();
+    request.surface.width = width;
+    request.surface.height = height;
     const GpuChoice choice = web_app().options.gpu;
     const auto webgl2 = [request](const std::string& why_not_webgpu) {
         engine_gpu::create_webgl2_device(
@@ -331,7 +348,7 @@ std::optional<std::string> create_input_window(std::string_view title) {
         return std::string("SDL_Init failed: ") + SDL_GetError();
     }
     web_app().window = SDL_CreateWindow(std::string(title).c_str(), static_cast<int>(default_render_width),
-                                        static_cast<int>(default_render_height), 0);
+                                        static_cast<int>(default_render_height), SDL_WINDOW_RESIZABLE);
     if (web_app().window == nullptr) {
         return std::string("SDL_CreateWindow failed: ") + SDL_GetError();
     }

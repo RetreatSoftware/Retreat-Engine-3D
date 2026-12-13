@@ -17,6 +17,7 @@
 #include "retreat_engine_input/input.hpp"
 #include "retreat_engine_netcore/commands.hpp"
 #include "retreat_engine_platform/render_host.hpp"
+#include "retreat_engine_ui/ui.hpp"
 
 namespace retreat::engine_platform {
 
@@ -48,6 +49,11 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     // A run nobody watches opens no sound device unless --sound asks for it.
     engine_audio::install_audio(app, options.sound_muted() || options.no_render || (!presents && !options.sound));
     app.world().resource<engine_core::Assets>().source = std::move(assets);
+    engine_ui::install_ui(app, {.device = app.world().resource<RenderHost>().device.get(),
+                                .assets = {},
+                                .width = default_render_width,
+                                .height = default_render_height,
+                                .draw_systems = {"render.draw_frame"}});
     const bool has_script = script.has_value();
     if (has_script) {
         engine_core::install_command_script(app, engine_core::CommandScript::from_text(script->name, script->text));

@@ -228,6 +228,7 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
                 if (window != nullptr) {
                     const auto [width, height] = pixel_size(window);
                     resize_render((*host)->app().world(), width, height);
+                    lay_out_to_window((*host)->app().world(), window);
                 }
                 auto previous = Clock::now();
                 bool first = true;

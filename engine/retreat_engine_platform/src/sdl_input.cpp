@@ -5,6 +5,7 @@
 
 #include "retreat_engine_input/input.hpp"
 #include "retreat_engine_platform/render_host.hpp"
+#include "retreat_engine_ui/ui.hpp"
 
 namespace retreat::engine_platform {
 
@@ -126,6 +127,14 @@ void append_input_events(const SDL_Event& event, std::vector<engine_input::Input
 }
 // NOLINTEND(cppcoreguidelines-pro-type-union-access)
 
+void lay_out_to_window(engine_api::World& world, SDL_Window* window) {
+    int width = 0;
+    int height = 0;
+    if (window != nullptr && SDL_GetWindowSize(window, &width, &height) && width > 0 && height > 0) {
+        engine_ui::set_ui_viewport(world, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+    }
+}
+
 bool poll_sdl_input(engine_api::World& world) {
     auto& pending = world.resource<engine_input::PendingInputEvents>().events;
     bool window_closed = false;
@@ -137,6 +146,11 @@ bool poll_sdl_input(engine_api::World& world) {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
             resize_render(world, static_cast<std::uint32_t>(event.window.data1),
                           static_cast<std::uint32_t>(event.window.data2));
+        }
+        if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESIZED ||
+            event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
+            lay_out_to_window(world, SDL_GetWindowFromID(event.window.windowID));
         }
     }
     return window_closed;

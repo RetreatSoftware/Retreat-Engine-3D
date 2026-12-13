@@ -14,6 +14,7 @@
 #include "retreat_engine_gpu/png.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "retreat_engine_platform/snapshot.hpp"
+#include "retreat_engine_ui/ui.hpp"
 
 namespace retreat::engine_platform {
 
@@ -108,6 +109,10 @@ CommandResult resize_command(World& world, const CommandArgs& args) {
         }
     }
     resize_render(world, *width, *height);
+    // Without a window the render size is the view's size; with one the UI follows the window (lay_out_to_window).
+    if (!world.resource<const RenderHost>().presents) {
+        engine_ui::set_ui_viewport(world, *width, *height);
+    }
     return CommandOutcome::proceed();
 }
 
@@ -119,6 +124,7 @@ void add_scene(World& world, RenderHost& host) {
                                         .field = settings.field_shown,
                                         .instances = settings.instances,
                                         .angle = static_cast<float>(tick) * cube_turn_per_tick});
+    engine_ui::draw_ui(world, *host.renderer);
 }
 
 // `render.benchmark <frames>`: draws the current picture `frames` times in a row and logs the wall time per frame.

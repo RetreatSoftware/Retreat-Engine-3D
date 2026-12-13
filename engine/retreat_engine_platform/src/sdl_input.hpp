@@ -19,6 +19,10 @@ void append_input_events(const SDL_Event& event, std::vector<engine_input::Input
 // the window was asked to close.
 [[nodiscard]] bool poll_sdl_input(engine_api::World& world);
 
+// Makes the UI lay out in the window's logical size (what pointer positions are measured in), which on a scaled
+// display is smaller than the pixels the renderer draws.
+void lay_out_to_window(engine_api::World& world, SDL_Window* window);
+
 // Applies the World's CursorRequest to the window: the cursor hidden and locked, or free.
 void apply_cursor_request(engine_api::World& world, SDL_Window* window);
 

@@ -1,0 +1,11 @@
+// The sandbox's UI demo (task U1): the toolbar, pause menu, HUD widgets and themes the Rust sandbox and its menu
+// module declare, so the Rust UI scripts run as `scripts/verify/cpp_ui_*.cmds`, and one debug panel for F1.
+#pragma once
+
+#include "retreat_engine_api/app.hpp"
+
+namespace sandbox {
+
+void install_ui_demo(retreat::engine_api::App& app);
+
+}  // namespace sandbox

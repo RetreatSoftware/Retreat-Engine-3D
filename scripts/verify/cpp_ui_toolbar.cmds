@@ -1,0 +1,26 @@
+# Drives the toolbar through its buttons (ui.press toolbar fires the same Activate event a click
+# does) and checks that hiding a button re-flows the others.
+# Run: retreat_sandbox --headless --commands scripts/verify/cpp_ui_toolbar.cmds
+# Expected pictures:
+#   cpp_toolbar_all.png:            four buttons in a row at the top left: Drop box, Reset boxes,
+#                               Stripes, Checker floor; the usual scene below.
+#   cpp_toolbar_pressed.png:        the same: C++ has no boxes or shaders yet, so the buttons count presses.
+#   cpp_toolbar_without_reset.png:  three buttons, Drop box then Stripes then Checker floor, with no
+#                               gap where Reset boxes was.
+#   cpp_toolbar_reset.png:          four buttons again; nothing else changed.
+
+snapshot cpp_toolbar_all
+ui.press toolbar stripes
+ui.press toolbar checker
+ui.press toolbar drop_box
+ui.press toolbar drop_box
+ui.press toolbar drop_box
+wait 2
+snapshot cpp_toolbar_pressed
+assert.sandbox_demo_presses 5
+ui.hide_entry toolbar reset
+snapshot cpp_toolbar_without_reset
+ui.show_entry toolbar reset
+ui.press toolbar reset
+snapshot cpp_toolbar_reset
+quit
