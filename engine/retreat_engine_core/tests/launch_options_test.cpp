@@ -220,19 +220,37 @@ TEST(LaunchOptions, ip_addresses_are_checked_like_rusts_ip_parser) {
 }
 
 TEST(LaunchOptions, a_served_page_joins_its_server_unless_the_url_chose_one) {
-    const ServerOffer offer{.web_transport_port = 5000, .certificate_hash = "ab"};
-    auto options = url({});
-    if (!options.has_value()) {
+    const std::string id(32, 'a');
+    auto relayed = url({});
+    if (!relayed.has_value()) {
         FAIL() << "expected a value";
     }
-    options->join_offered_server("192.168.1.9", offer);
-    EXPECT_EQ(options->net.mode, NetLaunch::Mode::Client);
-    EXPECT_EQ(options->net.url, "https://192.168.1.9:5000");
-    EXPECT_EQ(options->net.cert_hash, std::optional<std::string>("ab"));
+    relayed->join_offered_server(ServerOffer{.server_id = id});
+    EXPECT_EQ(relayed->net.mode, NetLaunch::Mode::Client);
+    EXPECT_EQ(relayed->net.url, "/api/v1/relay/" + id);
+    auto own = url({});
+    own->join_offered_server(ServerOffer{.server_id = std::nullopt});
+    EXPECT_EQ(own->net.mode, NetLaunch::Mode::Client);
+    EXPECT_EQ(own->net.url, "");
     auto chosen = url({{"connect", "https://other:1"}});
     const LaunchOptions before = *chosen;
-    chosen->join_offered_server("192.168.1.9", offer);
+    chosen->join_offered_server(ServerOffer{.server_id = id});
     EXPECT_EQ(*chosen, before);
+}
+
+TEST(LaunchOptions, a_server_offer_names_a_relay_id_or_the_own_origin) {
+    const std::string id(32, '0');
+    const auto relayed = parse_server_offer(R"({"server_id":")" + id + R"("})");
+    ASSERT_TRUE(relayed.has_value() && relayed->has_value());
+    EXPECT_EQ(relayed.value_or(std::nullopt).value_or(ServerOffer{}).server_id, id);
+    const auto own = parse_server_offer(R"({"server_id":null})");
+    ASSERT_TRUE(own.has_value() && own->has_value());
+    EXPECT_FALSE(own.value_or(std::nullopt).value_or(ServerOffer{}).server_id.has_value());
+    const auto none = parse_server_offer("null\n");
+    ASSERT_TRUE(none.has_value());
+    EXPECT_FALSE(none->has_value());
+    EXPECT_FALSE(parse_server_offer(R"({"server_id":"../x"})").has_value());
+    EXPECT_FALSE(parse_server_offer("{").has_value());
 }
 
 TEST(LaunchOptions, only_a_deterministic_script_runs_headless_frames_back_to_back) {

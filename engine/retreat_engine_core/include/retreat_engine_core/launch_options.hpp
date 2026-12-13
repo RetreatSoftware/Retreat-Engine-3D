@@ -77,8 +77,8 @@ struct WebServeLaunch {
 
 // What the page's server says about itself (`retreat-server.json`).
 struct ServerOffer {
-    std::uint16_t web_transport_port = 0;
-    std::string certificate_hash;
+    // The id the website's relay knows the game server by; none when the page's own origin is the game server.
+    std::optional<std::string> server_id;
 
     [[nodiscard]] bool operator==(const ServerOffer&) const = default;
 };
@@ -150,10 +150,14 @@ struct LaunchOptions {
         return !sound && (commands_file.has_value() || headless);
     }
 
-    // A page served by a game server joins that server by itself: unless the URL already said `connect`, connect to
-    // the offered port on the host the page came from (as the browser writes it, so an IPv6 address has brackets).
-    void join_offered_server(std::string_view page_host, const ServerOffer& offer);
+    // A page with a server offer joins that server by itself, unless the URL already said `connect`: through the
+    // website's relay, or the page's own origin.
+    void join_offered_server(const ServerOffer& offer);
 };
+
+// Reads `retreat-server.json`: `{"server_id": "<32 hex>" or null}`. A file that says `null` alone (the build's
+// placeholder) is no offer. The error says what is wrong.
+[[nodiscard]] std::expected<std::optional<ServerOffer>, std::string> parse_server_offer(std::string_view text);
 
 // The play token in a page URL's fragment (`#play_token=<token>`, possibly among other `&` parts), percent-decoded;
 // nullopt without one or when it is empty. Pure.

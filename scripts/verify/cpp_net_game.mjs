@@ -48,7 +48,11 @@ if (url === null) {
   console.error(`cpp_net_game: the server did not say where it listens:\n${server.output}`);
   process.exit(1);
 }
-const browser = start("browser client", process.execPath, ["scripts/web/run_in_browser.mjs", `${SCRIPTS}/client_browser.cmds`, "--url", url, "--query", "connect=&real_time=1"]);
+// The browser opens the page over the LAN address when one is named (Windows Firewall blocks an exe nobody allowed).
+const lan = process.env.RETREAT_LAN_ADDRESS;
+const page = lan ? url.replace("127.0.0.1", lan) : url;
+console.log(`cpp_net_game: browser page ${page}`);
+const browser = start("browser client", process.execPath, ["scripts/web/run_in_browser.mjs", `${SCRIPTS}/client_browser.cmds`, "--url", page, "--query", "real_time=1"]);
 const native = start("native client", SANDBOX, ["--connect", url, ...headless, `${SCRIPTS}/client_native.cmds`]);
 
 let failed = false;

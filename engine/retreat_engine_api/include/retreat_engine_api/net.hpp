@@ -102,6 +102,10 @@ struct NetIdentityRequest {
     std::uint32_t connection_id = 0;
     // What the client put in its hello. A claim until the check has verified it.
     std::optional<std::string> token;
+    // The client id a reconnecting client says it had (Hello::resume_of). Also a claim.
+    std::optional<std::uint32_t> resume_of = std::nullopt;
+    // Hello::nonce: random per client process and kept across its reconnects, so it proves who resumes.
+    std::uint64_t nonce = 0;
 };
 
 enum class NetIdentityVerdict : std::uint8_t {

@@ -320,8 +320,8 @@ void NetServer::handle_hello(World& world, std::uint64_t next, ConnectionId from
         return;
     }
     if (!connections_.at(from).joined) {
-        const NetIdentityDecision decision =
-            world.resource<NetIdentity>().check->check({.connection_id = from, .token = hello.token});
+        const NetIdentityDecision decision = world.resource<NetIdentity>().check->check(
+            {.connection_id = from, .token = hello.token, .resume_of = hello.resume_of, .nonce = hello.nonce});
         if (decision.verdict == NetIdentityVerdict::Pending) {
             // Asked again at the next hello; no welcome until it is decided.
             ++stats_.identity_pending;
@@ -355,6 +355,8 @@ void NetServer::handle_hello(World& world, std::uint64_t next, ConnectionId from
         }
         player_clients_.insert_or_assign(decision.player_id, from);
         connections_.at(from).joined = true;
+        engine_core::log_info(world,
+                              std::format("net server: client {} joined as player `{}`", from, decision.player_id));
         world.resource<NetPlayerIds>().by_client.insert_or_assign(from, decision.player_id);
         world.resource<engine_api::TickMessages<engine_api::NetClientJoined>>().write({.client_id = from});
         if (previous.has_value()) {

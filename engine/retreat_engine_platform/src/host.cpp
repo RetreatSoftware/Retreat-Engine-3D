@@ -11,6 +11,7 @@
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_install.hpp"
 #include "retreat_engine_core/pending_work.hpp"
+#include "retreat_engine_core/platform_install.hpp"
 #include "retreat_engine_core/script_status.hpp"
 #include "retreat_engine_core/store_install.hpp"
 #include "retreat_engine_input/input.hpp"
@@ -56,6 +57,7 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     engine_core::install_engine_records(app, engine_core::record_location(options, has_file_system));
     // The net commands exist in every app; the network itself comes after the game, whose client commands it allows.
     engine_netcore::install_net_commands(app);
+    engine_core::install_engine_platform(app);
     if (add_game_plugins != nullptr) {
         add_game_plugins(app);
     }

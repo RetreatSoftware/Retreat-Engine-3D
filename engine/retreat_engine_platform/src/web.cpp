@@ -4,8 +4,8 @@
 //
 // Startup is asynchronous and runs in this order, because the browser gives no blocking calls:
 //   1. read the URL query -> LaunchOptions (a bad query fails at once),
-//   2. fetch the script (if `?commands=`) and create the GPU device at the same time,
-//   3. when both are there: build the App (Host::create) and arm the frame loop.
+//   2. fetch the script (if `?commands=`) and `retreat-server.json` (unless `?connect=`) and create the GPU device,
+//   3. when all are there: build the App (Host::create) and arm the frame loop.
 // Until step 3 the page's status reads `loading`; any failure publishes `failed` with the reason, because a runner
 // polls the status and stops only at passed, failed or none.
 #define SDL_MAIN_HANDLED  // the app's own `main` runs
@@ -200,6 +200,7 @@ struct WebApp {
     AddGamePlugins add_game_plugins = nullptr;
     std::optional<ScriptSource> script;
     bool script_ready = true;
+    bool offer_ready = true;
     std::unique_ptr<engine_gpu::GpuDevice> device;
     bool device_ready = false;
     bool failed = false;
@@ -251,10 +252,10 @@ void frame(void* /*unused*/) {
     }
 }
 
-// Step 3: runs when the script and the device are both there.
+// Step 3: runs when the script, the server offer and the device are all there.
 void start_if_ready() {
     WebApp& app = web_app();
-    if (app.failed || !app.script_ready || !app.device_ready) {
+    if (app.failed || !app.script_ready || !app.offer_ready || !app.device_ready) {
         return;
     }
     const bool has_device = app.device != nullptr;
@@ -338,6 +339,32 @@ std::optional<std::string> create_input_window(std::string_view title) {
     return std::nullopt;
 }
 
+// The page's `retreat-server.json`: which game server to join. No file is no server.
+void offer_fetched(unsigned /*handle*/, void* /*argument*/, void* data, unsigned size) {
+    WebApp& app = web_app();
+    const auto offer = engine_core::parse_server_offer(
+        std::string_view(static_cast<const char*>(data), static_cast<std::size_t>(size)));
+    if (!offer) {
+        fail_startup("launch: " + offer.error());
+        return;
+    }
+    if (*offer) {
+        app.options.join_offered_server(**offer);
+    }
+    app.offer_ready = true;
+    start_if_ready();
+}
+
+void offer_failed(unsigned /*handle*/, void* /*argument*/, int status, const char* why) {
+    if (status != 404) {
+        fail_startup("launch: cannot fetch retreat-server.json (HTTP " + std::to_string(status) + " " + why +
+                     "); reload the page");
+        return;
+    }
+    web_app().offer_ready = true;
+    start_if_ready();
+}
+
 void script_fetched(void* /*argument*/, void* data, int size) {
     WebApp& app = web_app();
     app.script = ScriptSource{.name = *app.options.commands_file,
@@ -373,6 +400,11 @@ int launch(int /*argc*/, char** /*argv*/, std::string_view window_title, AddGame
     if (app.options.commands_file) {
         app.script_ready = false;
         emscripten_async_wget_data(app.options.commands_file->c_str(), nullptr, &script_fetched, &script_fetch_failed);
+    }
+    if (app.options.net.mode == engine_core::NetLaunch::Mode::Off) {
+        app.offer_ready = false;
+        emscripten_async_wget2_data("retreat-server.json", "GET", "", nullptr, 1, &offer_fetched, &offer_failed,
+                                    nullptr);
     }
     if (const auto failure = create_input_window(window_title)) {
         fail_startup("launch: " + *failure);

@@ -158,7 +158,17 @@ export const ENGINE_GATES = [
     needs: ["cpp_native", "cpp_web_page"],
     run: ["node", "scripts/verify/cpp_net_game.mjs"],
     whenChanged: {
-      paths: ["engine/retreat_engine_netcore/**", "engine/retreat_engine_net/**", "engine/retreat_engine_api/**", "engine/retreat_engine_core/**", "engine/retreat_engine_platform/**", "engine/sandbox/**", "engine/CMakeLists.txt", "engine/CMakePresets.json", "engine/vcpkg.json", "engine/coresdk.pin", "web/index_cpp.html", "scripts/web/**", "scripts/verify/cpp_net_game.mjs", "scripts/verify/cpp_net_game/**"],
+      paths: ["engine/retreat_engine_netcore/**", "engine/retreat_engine_net/**", "engine/retreat_engine_api/**", "engine/retreat_engine_core/**", "engine/retreat_engine_platform/**", "engine/sandbox/**", "engine/CMakeLists.txt", "engine/CMakePresets.json", "engine/vcpkg.json", "engine/coresdk.pin", "web/index_cpp.html", "scripts/web/**", "engine/retreat_engine_site/**", "scripts/verify/cpp_net_game.mjs", "scripts/verify/cpp_net_game/**"],
+    },
+  },
+  // A browser joining a C++ server through a locally run website, with a website outage (timed: real time).
+  {
+    name: "cpp_platform",
+    pool: "timing",
+    needs: ["cpp_native", "cpp_web_page"],
+    run: ["node", "scripts/verify/cpp_platform.mjs"],
+    whenChanged: {
+      paths: ["engine/retreat_engine_site/**", "engine/retreat_engine_netcore/**", "engine/retreat_engine_net/**", "engine/retreat_engine_api/**", "engine/retreat_engine_core/**", "engine/retreat_engine_platform/**", "engine/CMakeLists.txt", "engine/CMakePresets.json", "engine/vcpkg.json", "engine/coresdk.pin", "web/index_cpp.html", "scripts/web/**", "scripts/verify/cpp_platform.mjs", "scripts/verify/cpp_platform/**"],
     },
   },
   { name: "fmt", pool: "tool", mode: "both", run: ["cargo", "fmt", "--all", "--check"] },

@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "retreat_engine_api/command_parse.hpp"
+#include "retreat_engine_store/json_text.hpp"
 
 namespace retreat::engine_core {
 
@@ -416,14 +417,35 @@ std::expected<LaunchOptions, LaunchError> LaunchOptions::from_url_query_pairs(
     return options;
 }
 
-void LaunchOptions::join_offered_server(std::string_view page_host, const ServerOffer& offer) {
+void LaunchOptions::join_offered_server(const ServerOffer& offer) {
     if (net.mode != NetLaunch::Mode::Off) {
         return;
     }
     net = NetLaunch{.mode = NetLaunch::Mode::Client,
                     .port = 0,
-                    .url = "https://" + std::string(page_host) + ":" + std::to_string(offer.web_transport_port),
-                    .cert_hash = offer.certificate_hash};
+                    .url = offer.server_id ? "/api/v1/relay/" + *offer.server_id : std::string(),
+                    .cert_hash = std::nullopt};
+}
+
+std::expected<std::optional<ServerOffer>, std::string> parse_server_offer(std::string_view text) {
+    const auto parsed = engine_store::parse_json_text(text);
+    if (parsed && parsed->is_null()) {
+        return std::nullopt;
+    }
+    if (parsed && parsed->is_object() && parsed->contains("server_id")) {
+        const engine_store::Json& id = (*parsed)["server_id"];
+        if (id.is_null()) {
+            return ServerOffer{.server_id = std::nullopt};
+        }
+        if (id.is_string()) {
+            auto value = id.get<std::string>();
+            if (value.size() == 32 && value.find_first_not_of("0123456789abcdef") == std::string::npos) {
+                return ServerOffer{.server_id = std::move(value)};
+            }
+        }
+    }
+    return std::unexpected(R"(retreat-server.json is not `{"server_id": "<32 hex digits>" or null}`: )" +
+                           std::string(text.substr(0, 200)));
 }
 
 }  // namespace retreat::engine_core

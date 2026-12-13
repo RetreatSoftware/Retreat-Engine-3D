@@ -49,6 +49,17 @@ CommandResult send_command(World& world, const CommandArgs& args) {
     return CommandOutcome::proceed();
 }
 
+CommandResult drop_link_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(0); !count) {
+        return std::unexpected(count.error());
+    }
+    auto* client = world.try_resource<NetClient>();
+    if (client == nullptr || !client->drop_link(world)) {
+        return fail(args, "there is no joined server connection to drop");
+    }
+    return CommandOutcome::proceed();
+}
+
 CommandResult identify_command(World& world, const CommandArgs& args) {
     if (const auto count = args.expect_count(1); !count) {
         return std::unexpected(count.error());
@@ -269,6 +280,7 @@ void install_net_commands(engine_api::App& app) {
     engine_api::add_net_contract(app);
     using engine_api::register_command;
     register_command(app, "net.send", "net.send <command line...>", &send_command);
+    register_command(app, "net.drop_link", "net.drop_link", &drop_link_command);
     register_command(app, "net.identify", "net.identify <token>", &identify_command);
     register_command(app, "assert.net_player", "assert.net_player <client id> <player id>", &assert_player_command);
     register_command(app, "net.status", "net.status", &status_command);

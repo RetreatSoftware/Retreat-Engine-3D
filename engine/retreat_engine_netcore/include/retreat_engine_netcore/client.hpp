@@ -90,6 +90,10 @@ public:
     // Closes the connection so the server hears the leave at once (`quit`). No reconnect follows.
     void close(engine_api::World& world);
 
+    // Cuts a joined connection as a network drop would, so the client reconnects (`net.drop_link`). False when it
+    // is not joined.
+    [[nodiscard]] bool drop_link(engine_api::World& world);
+
     // The three systems.
     void receive(engine_api::World& world);
     void before_tick(engine_api::World& world);

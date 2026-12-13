@@ -108,6 +108,15 @@ void NetClient::on_disconnect(World& world, const std::string& why) {
     }
 }
 
+bool NetClient::drop_link(World& world) {
+    if (phase_ != Phase::Running || transport_ == nullptr) {
+        return false;
+    }
+    transport_->close();
+    on_disconnect(world, "net.drop_link");
+    return true;
+}
+
 void NetClient::on_packet(World& world, const std::vector<std::uint8_t>& bytes) {
     stats_.bytes_received += bytes.size();
     const std::expected<ServerMessage, engine_net::WireError> message = decode_server_message(bytes);

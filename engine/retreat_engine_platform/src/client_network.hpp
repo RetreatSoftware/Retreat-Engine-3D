@@ -1,8 +1,8 @@
 // The client half of install_network, the same natively and in the browser.
 #pragma once
 
-#include <chrono>
 #include <cstdint>
+#include <random>
 
 #include "retreat_engine_api/app.hpp"
 #include "retreat_engine_core/launch_options.hpp"
@@ -20,8 +20,10 @@ inline void install_webrtc_client(engine_api::App& app, const engine_core::Launc
         .handshake_timeout_ms = engine_net::WebRtcClientConfig{}.handshake_timeout_ms,
         .idle_timeout_ms = engine_net::default_idle_timeout_ms};
     engine_netcore::ClientConfig config;
-    // Only tells this client's Welcome from another's; not simulation state.
-    config.nonce = static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
+    // Tells this client's Welcome from another's and proves a reconnect is the same client (a secret, so random);
+    // not simulation state.
+    std::random_device random;
+    config.nonce = (std::uint64_t{random()} << 32U) | random();
     config.token = options.identity_token;
     config.margin_ticks = client_margin_ticks;
     // NOLINTNEXTLINE(bugprone-exception-escape): copying the captured URL may allocate

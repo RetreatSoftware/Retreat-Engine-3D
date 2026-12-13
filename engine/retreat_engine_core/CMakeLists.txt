@@ -2,7 +2,8 @@
 # pending work, launch options, built-in commands. Runtime of the engine; modules do not link it.
 retreat_add_library(retreat_engine_core
     src/app_exit.cpp src/app_runner.cpp src/asset_paths.cpp src/builtin_commands.cpp src/command_dispatch.cpp src/command_script.cpp
-    src/engine_install.cpp src/engine_log.cpp src/launch_options.cpp src/pending_work.cpp src/script_constructs.cpp
+    src/engine_install.cpp src/engine_log.cpp src/platform_install.cpp
+    src/launch_options.cpp src/pending_work.cpp src/script_constructs.cpp
     src/script_driver.cpp src/script_status.cpp src/store_install.cpp)
 target_link_libraries(retreat_engine_core PUBLIC retreat_engine_api retreat_engine_store)
 # See platform_traits.hpp: the one target fact, as a definition instead of an #ifdef in a header.

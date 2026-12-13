@@ -19,10 +19,14 @@ namespace {
 // How long the signaling request may take to reach the server. `close` cannot interrupt a pending connect, so this
 // is also how long quitting can take while the server is unreachable.
 constexpr int connect_timeout_seconds = 2;
-// A server busy with other joins (503) is asked again after this long, until the handshake times out.
+// A busy server (429, 502, 503, 504) is asked again after this long, until the handshake times out.
 constexpr auto busy_retry_wait = std::chrono::milliseconds(200);
 // How long `close` waits for the close to reach the network (the Rust CLIENT_CLOSE_WAIT).
 constexpr std::int64_t close_wait_ms = 1'000;
+
+bool is_busy(int status) {
+    return status == 429 || status == 502 || status == 503 || status == 504;
+}
 
 rtc::Configuration client_configuration() {
     rtc::Configuration config;
@@ -105,7 +109,7 @@ private:
     void signal(const std::string& offer, const std::string& url) {
         try {
             auto response = http_->Post("/rtc", offer, "application/sdp");
-            while (response && response->status == 503 && !stopping_ && steady_now_ms() < deadline_ms_) {
+            while (response && is_busy(response->status) && !stopping_ && steady_now_ms() < deadline_ms_) {
                 std::this_thread::sleep_for(busy_retry_wait);
                 response = http_->Post("/rtc", offer, "application/sdp");
             }

@@ -1,7 +1,10 @@
 #include "retreat_engine_net/signaling_http.hpp"
 
 #include <httplib.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 
+#include <array>
 #include <thread>
 #include <utility>
 
@@ -16,6 +19,38 @@ int status_of(NetErrorCode code) {
 }
 
 }  // namespace
+
+std::optional<std::string> detect_lan_address() {
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+        return std::nullopt;
+    }
+    std::optional<std::string> found;
+    const SOCKET probe = socket(AF_INET, SOCK_DGRAM, 0);
+    if (std::cmp_not_equal(probe, INVALID_SOCKET)) {
+        // Connecting a UDP socket only picks a route; 192.0.2.1 is reserved for documentation.
+        sockaddr_in target{};
+        target.sin_family = AF_INET;
+        target.sin_port = htons(9);
+        inet_pton(AF_INET, "192.0.2.1", &target.sin_addr);
+        sockaddr_in local{};
+        int size = sizeof(local);
+        std::array<char, INET_ADDRSTRLEN> text{};
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the sockets API
+        if (connect(probe, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) == 0 &&
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the sockets API
+            getsockname(probe, reinterpret_cast<sockaddr*>(&local), &size) == 0 &&
+            inet_ntop(AF_INET, &local.sin_addr, text.data(), text.size()) != nullptr) {
+            const std::string address = text.data();
+            if (!address.starts_with("127.") && address != "0.0.0.0") {
+                found = address;
+            }
+        }
+        closesocket(probe);
+    }
+    WSACleanup();
+    return found;
+}
 
 struct SignalingHttpServer::Impl {
     httplib::Server http;
@@ -58,6 +93,17 @@ std::expected<std::unique_ptr<SignalingHttpServer>, NetError> SignalingHttpServe
             response.set_content(answer.error().message, "text/plain");
         }
     });
+    if (!config.web_root.empty()) {
+        // The web build may carry a website's offer file; a page served from here joins here.
+        impl->http.set_pre_routing_handler([](const httplib::Request& request, httplib::Response& response) {
+            if (request.method != "GET" || request.path != "/retreat-server.json") {
+                return httplib::Server::HandlerResponse::Unhandled;
+            }
+            response.set_header("Cache-Control", "no-store");
+            response.set_content(R"({"server_id":null})", "application/json");
+            return httplib::Server::HandlerResponse::Handled;
+        });
+    }
     if (!config.web_root.empty() && !impl->http.set_mount_point("/", config.web_root)) {
         return std::unexpected(
             NetError{.code = NetErrorCode::Port, .message = "no such folder to serve: " + config.web_root});

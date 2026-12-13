@@ -10,8 +10,11 @@ retreat_add_library(retreat_engine_platform
     ${target_source} src/host.cpp src/render_host.cpp src/sdl_input.cpp src/snapshot.cpp)
 target_include_directories(retreat_engine_platform PRIVATE src)
 find_package(SDL3 CONFIG REQUIRED)
+if(NOT EMSCRIPTEN)
+    set(site_library retreat_engine_site)
+endif()
 target_link_libraries(retreat_engine_platform
-    PUBLIC retreat_engine_core retreat_engine_gpu retreat_engine_render retreat_engine_netcore retreat_engine_input PRIVATE retreat_engine_audio SDL3::SDL3)
+    PUBLIC retreat_engine_core retreat_engine_gpu retreat_engine_render retreat_engine_netcore retreat_engine_input PRIVATE retreat_engine_audio SDL3::SDL3 ${site_library})
 
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_platform tests/snapshot_name_test.cpp tests/host_test.cpp tests/sdl_input_test.cpp)

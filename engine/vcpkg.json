@@ -34,8 +34,9 @@
     "rmlui",
     "entt",
     "nlohmann-json",
-    { "name": "libdatachannel", "default-features": false, "platform": "!emscripten" },
+    { "name": "libdatachannel", "default-features": false, "features": ["ws"], "platform": "!emscripten" },
     { "name": "cpp-httplib", "default-features": false, "platform": "!emscripten" },
+    { "name": "curl", "default-features": false, "features": ["ssl", "websockets"], "platform": "!emscripten" },
     "miniaudio"
   ]
 }

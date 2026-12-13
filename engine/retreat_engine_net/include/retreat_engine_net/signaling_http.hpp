@@ -1,12 +1,14 @@
 // The game server's own signaling endpoint (native only): `POST /rtc` takes an SDP offer and answers the SDP
 // answer, over plain HTTP, and optionally serves a folder of files (the web build) from the same origin, so a page
-// needs no CORS. Task N6 adds the website relay beside it.
+// needs no CORS. A website page reaches the server through the website's relay instead (retreat_engine_site). With a
+// web root, `GET /retreat-server.json` answers that this server is the page's own origin, whatever file is there.
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "retreat_engine_net/webrtc_server.hpp"
@@ -23,6 +25,10 @@ struct SignalingHttpConfig {
 
 // An offer larger than this is refused.
 inline constexpr std::size_t max_offer_bytes = std::size_t{16} * 1024;
+
+// This computer's address on the local network (the one a route to the outside would use); nothing when it has none.
+// No packet is sent.
+[[nodiscard]] std::optional<std::string> detect_lan_address();
 
 class SignalingHttpServer {
 public:

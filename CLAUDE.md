@@ -686,6 +686,38 @@ Task U4, 2026-12-12. Library `retreat_engine_audio` (`engine/retreat_engine_audi
 
 **Proof:** `tests/` (ports: the five contract tests of `sound_playback.rs` / `sound_events.rs`, the two of `once_queue.rs`, the four of `asset_paths.rs`, the three `sound_has_ended` tests of `audio.rs`, the side-loudness test of the engine `sound_events.rs`; plus mixed frames read back without a device, a replayed tick playing nothing, script holds, golden texts). `scripts/verify/cpp_audio.cmds` and `cpp_sound_events.cmds` are in `CPP_VERIFY_SCRIPTS` (native and browser); `cpp_audio_sound.cmds` needs a real device (`--sound`, browser `--query sound=1`), run by hand. Web-release cost: wasm +306 KB (561 to 867 KB; Brotli 204 to 299 KB), JS +56 KB (Brotli 20 to 33 KB), plus the assets copied.
 
+## C++ website link
+
+Task N6, 2026-12-13. Library `retreat_engine_site` (`engine/retreat_engine_site/`, `retreat::engine_site`, native only);
+contract `retreat_engine_api/platform_link.hpp`; commands `platform.status`, `assert.platform_replies`
+(`retreat_engine_core/platform_install.hpp`). A server started with `RETREAT_PLATFORM_URL` and `RETREAT_PLATFORM_KEY`
+is linked; every other app keeps `NoPlatform`. Opus advisor reviewed the design.
+
+- **Platform calls and identity** (libcurl): the Rust adapter's endpoints, texts and retry rule. Calls and token
+  verifies run on two worker threads, never a tick; the check answers Pending while a verify is out, at most 32 at
+  once. A play token is single use and a reconnect sends the same one: an accepted token is accepted again only from a
+  hello whose `resume_of` is a connection it was accepted on and whose random `nonce` is that client's.
+- **Connection setup.** Game data flows directly browser to server over WebRTC. The server keeps one outbound
+  WebSocket to the website (`relay.hpp`, messages in `relay_messages.hpp`; no inbound TCP, no certificate, so it binds
+  signaling to 127.0.0.1 unless `--serve-web`), reconnects with 1 to 10 s backoff and keeps its server id (a per-run
+  nonce). The page posts its offer to `/api/v1/relay/<id>/rtc`. The website side is Retreat-Website `CLAUDE.md`,
+  "game server relay".
+- **Offer file.** `retreat-server.json` is `{"server_id": "<32 hex>"}` (the website answers it from its registry;
+  `--server-offer-file` also writes it) or `{"server_id": null}`: the page's own origin is the game server
+  (`--serve-web`). The page reads it unless the URL has `?connect=`.
+- **LAN** (`--serve-web`): page and `POST /rtc` over plain HTTP from the game server (not a secure context: WebGL2),
+  LAN address detected from the default route (`--lan-address` overrides).
+- **A website outage stops only new joins and rejoins**; running matches never touch it. A player whose link drops
+  during an outage cannot rejoin until it ends (setup goes through the website).
+- `--serve-web` on a linked server is refused: LAN pages carry no play token.
+- **Proof:** `retreat_engine_site_test` and the gate `cpp_platform` (`scripts/verify/cpp_platform.mjs`: real website
+  at the commit pinned in `cpp_platform/website.mjs`, browser join, outage, rejoin, reused token).
+  `net.drop_link` cuts a client's connection as a network drop would.
+- **Measured** (2026-12-13, one PC): 6.2 s from pressing Play to joined (page load included); 0.8 s from a cut
+  connection to rejoined.
+- **Not done:** players behind NATs that block direct UDP (no STUN/TURN, no announced public address); several website
+  instances; Brotli on the LAN page (the C++ web build writes no `.br`); Firefox, Safari and a second device untested.
+
 ## Open decisions (do not assume an answer)
 
 *Rust build only; the C++ transport is decided in "C++ network transport".*

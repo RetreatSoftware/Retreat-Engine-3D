@@ -14,7 +14,7 @@
 
 // clang-format off
 EM_JS_DEPS(retreat_engine_net_js, "$stringToUTF8,$UTF8ToString");
-EM_JS(int, js_rtc_open, (const char* url, const char* unreliable_label, const char* reliable_label, int heartbeat_ms), {
+EM_JS(int, js_rtc_open, (const char* url, const char* unreliable_label, const char* reliable_label, int heartbeat_ms, int handshake_ms), {
     if (!globalThis.__retreatRtc) globalThis.__retreatRtc = { next: 1, links: new Map() };
     const rtc = globalThis.__retreatRtc;
     const handle = rtc.next++;
@@ -70,11 +70,21 @@ EM_JS(int, js_rtc_open, (const char* url, const char* unreliable_label, const ch
     (async () => {
         await peer.setLocalDescription(await peer.createOffer());
         const offer = { method: "POST", headers: { "Content-Type": "application/sdp" }, body: peer.localDescription.sdp };
-        // A server busy with other joins (503) is asked again until the handshake times out.
-        let response = await fetch(base + "/rtc", offer);
-        while (response.status === 503 && !link.stopped) {
-            await new Promise((done) => setTimeout(done, 200));
-            response = await fetch(base + "/rtc", offer);
+        // A busy or briefly unreachable server or website relay is asked again until the handshake times out.
+        const deadline = performance.now() + handshake_ms;
+        const later = [429, 502, 503, 504];
+        let response;
+        for (;;) {
+            let failure = null;
+            response = await fetch(base + "/rtc", offer).catch((error) => { failure = error; return null; });
+            if (response && !later.includes(response.status)) break;
+            const seconds = response ? Number(response.headers.get("Retry-After")) : 0;
+            const wait = seconds > 0 ? seconds * 1000 : 500;
+            if (link.stopped || performance.now() + wait >= deadline) {
+                if (failure) throw failure;
+                break;
+            }
+            await new Promise((done) => setTimeout(done, wait));
         }
         const answer = await response.text();
         if (!response.ok) throw new Error("the server refused the connection (" + response.status + "): " + answer);
@@ -135,7 +145,8 @@ class WebClient final : public ClientTransport {
 public:
     explicit WebClient(const WebRtcClientConfig& config)
         : handle_(js_rtc_open(config.signaling_url.c_str(), channel_label(Channel::Unreliable),
-                              channel_label(Channel::Reliable), static_cast<int>(heartbeat_interval_ms))),
+                              channel_label(Channel::Reliable), static_cast<int>(heartbeat_interval_ms),
+                              static_cast<int>(config.handshake_timeout_ms))),
           created_ms_(steady_now_ms()),
           handshake_timeout_ms_(config.handshake_timeout_ms),
           liveness_(created_ms_, config.idle_timeout_ms) {}
