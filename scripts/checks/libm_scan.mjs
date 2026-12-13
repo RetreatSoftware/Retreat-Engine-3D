@@ -6,8 +6,10 @@
 //   node scripts/checks/libm_scan.mjs <folder> [<folder> ...]      (paths relative to the working directory)
 //
 // The folders are the gate's `simulationFolders` (`cpp_gates.mjs`, gate `cpp_libm`): a new simulation
-// library is added to its repository's list in `scripts/verify/all.mjs`. Every .cpp and .hpp below a folder is
-// read, tests and benches included. A missing folder is an error: a renamed library must not slip out silently.
+// library is added to its repository's list in `scripts/verify/all.mjs`. A folder is one library: every .cpp and
+// .hpp below its `src/` and `include/` is read, nothing else (`tests/` and `bench/` are not simulation, and a test
+// compares our math with `std::` on purpose). A missing folder, or one with neither, is an error: a renamed or
+// rearranged library must not slip out silently.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -53,9 +55,13 @@ export function findLibmCalls(source) {
   return found;
 }
 
-/** Every .cpp and .hpp below `folder`, sorted. */
-function sourceFiles(folder) {
-  return readdirSync(folder, { recursive: true, withFileTypes: true })
+/** The parts of a library that are simulation code. */
+const SCANNED_PARTS = ["src", "include"];
+
+/** Every .cpp and .hpp below the scanned parts of `folder`, sorted. */
+function sourceFiles(parts) {
+  return parts
+    .flatMap((part) => readdirSync(part, { recursive: true, withFileTypes: true }))
     .filter((entry) => entry.isFile() && /\.(cpp|hpp)$/.test(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
     .sort();
@@ -69,7 +75,12 @@ export function scanFolders(folders) {
       problems.push(`${folder}: no such folder; fix the simulationFolders list in scripts/verify/all.mjs`);
       continue;
     }
-    for (const file of sourceFiles(folder)) {
+    const parts = SCANNED_PARTS.map((part) => join(folder, part)).filter((part) => existsSync(part));
+    if (parts.length === 0) {
+      problems.push(`${folder}: has no src/ or include/; a simulationFolders entry is a library folder (scripts/verify/all.mjs)`);
+      continue;
+    }
+    for (const file of sourceFiles(parts)) {
       for (const { line, call } of findLibmCalls(readFileSync(file, "utf8"))) {
         problems.push(`${file.replaceAll("\\", "/")}:${line}: ${call} is libm: use retreat_coresdk_math (results differ between targets)`);
       }

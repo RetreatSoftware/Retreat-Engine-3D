@@ -45,3 +45,20 @@ test("a planted call fails the scan, and so does a missing folder", () => {
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test("only src/ and include/ of a library are simulation: tests may compare with std::", () => {
+  const folder = mkdtempSync(join(tmpdir(), "libm-scan-"));
+  const planted = "float f(float x) {\n    return std::sin(x);\n}\n";
+  try {
+    for (const part of ["tests", "bench", "include/lib"]) mkdirSync(join(folder, part), { recursive: true });
+    writeFileSync(join(folder, "tests", "trig_test.cpp"), planted);
+    writeFileSync(join(folder, "bench", "bench.cpp"), planted);
+    assert.deepEqual(scanFolders([folder]), []);
+    writeFileSync(join(folder, "include", "lib", "planted.hpp"), planted);
+    assert.equal(scanFolders([folder]).length, 1);
+    rmSync(join(folder, "include"), { recursive: true });
+    assert.match(scanFolders([folder])[0], /no src\/ or include/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
