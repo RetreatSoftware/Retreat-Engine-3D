@@ -225,6 +225,7 @@ Rules for a C++ verify script:
 - Reference output of the frozen Rust build is in `<repo>/migration/reference/` (task G); a port that has a golden file there reproduces it exactly, and a unit test names the file.
 - Native verify scripts run `--headless` with the hardware GPU when the PC has one, `--software-renderer` (WARP; the Rust flag name, kept for ported scripts and CI, the spike's `--software` is spike-only) otherwise; the browser runner prints which renderer it used.
 - Web unit tests cannot show canvas, input or WebGL2 limits: that is what the browser lane is for.
+- **A compile cache must not carry paths between checkouts** (task U3, 2026-12-13). sccache's direct mode replayed the dependency file of whoever compiled first, so the queue clone's build watched headers in the old clone under `%LOCALAPPDATA%` and every `cpp_web` failed with ninja's "Filename longer than 260 characters". `cpp.mjs` sets `SCCACHE_DIRECT=false` and fails a build that depends on another checkout's `build/vcpkg_installed` (CoreSDK `CLAUDE.md` "C++ tooling"); then delete the preset's build folder. Never compile C++ for these trees outside `cpp.mjs`.
 
 ## C++ physics
 
