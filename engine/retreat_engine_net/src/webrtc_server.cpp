@@ -16,7 +16,8 @@ namespace retreat::engine_net {
 
 namespace {
 
-constexpr auto gathering_wait = std::chrono::seconds(5);
+// How many free ports `start` tries before it gives up.
+constexpr int port_attempts = 16;
 
 // A free UDP port for `udp_port = 0`: libdatachannel's shared-port mode needs a number. Winsock only; a server on
 // another system needs its own version here.
@@ -47,9 +48,41 @@ std::expected<std::uint16_t, NetError> free_udp_port() {
     return port;
 }
 
+struct HeldPort {
+    std::unique_ptr<rtc::IceUdpMuxListener> mux;
+    std::uint16_t port = 0;
+};
+
+// Binds the shared UDP socket now and holds it for the server's life. Only picking a free number here, and letting
+// the first connection bind it, left a gap in which another process could take it: that server then answered no one.
+std::expected<HeldPort, NetError> hold_udp_port(const WebRtcServerConfig& config) {
+    const auto bind_address =
+        config.bind_address.empty() ? std::nullopt : std::optional<std::string>(config.bind_address);
+    const int attempts = config.udp_port == 0 ? port_attempts : 1;
+    std::string reason;
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        std::uint16_t port = config.udp_port;
+        if (port == 0) {
+            const auto found = free_udp_port();
+            if (!found) {
+                return std::unexpected(found.error());
+            }
+            port = *found;
+        }
+        try {
+            return HeldPort{.mux = std::make_unique<rtc::IceUdpMuxListener>(port, bind_address), .port = port};
+        } catch (const std::exception& error) {
+            // libdatachannel reports a port it cannot bind by throwing.
+            reason = "cannot open UDP port " + std::to_string(port) + " (" + error.what() + "); is it in use?";
+        }
+    }
+    return std::unexpected(NetError{.code = NetErrorCode::Port, .message = reason});
+}
+
 class Server final : public WebRtcServer {
 public:
-    Server(WebRtcServerConfig config, std::uint16_t port) : config_(std::move(config)), port_(port) {}
+    Server(WebRtcServerConfig config, HeldPort held)
+        : config_(std::move(config)), port_(held.port), mux_(std::move(held.mux)) {}
 
     std::expected<std::string, NetError> accept_offer(std::string_view offer_sdp) override;
 
@@ -147,6 +180,8 @@ private:
     std::size_t joining_ = 0;
     WebRtcServerConfig config_;
     std::uint16_t port_;
+    // Declared before the peers, which use its socket, so it closes after them.
+    std::unique_ptr<rtc::IceUdpMuxListener> mux_;
     mutable std::mutex mutex_;
     // Ordered by id so events come out in a fixed order.
     std::map<ConnectionId, std::unique_ptr<Peer>> peers_;
@@ -192,7 +227,7 @@ std::expected<std::string, NetError> Server::answer_offer(std::string_view offer
         });
         peer->connection().setRemoteDescription(
             rtc::Description(std::string(offer_sdp), rtc::Description::Type::Offer));
-        if (ready.wait_for(gathering_wait) != std::future_status::ready) {
+        if (ready.wait_for(std::chrono::milliseconds(config_.handshake_timeout_ms)) != std::future_status::ready) {
             return std::unexpected(
                 NetError{.code = NetErrorCode::Timeout, .message = "gathering the server's addresses took too long"});
         }
@@ -215,15 +250,12 @@ std::expected<std::string, NetError> Server::answer_offer(std::string_view offer
 }  // namespace
 
 std::expected<std::unique_ptr<WebRtcServer>, NetError> WebRtcServer::start(const WebRtcServerConfig& config) {
-    std::uint16_t port = config.udp_port;
-    if (port == 0) {
-        const auto found = free_udp_port();
-        if (!found) {
-            return std::unexpected(found.error());
-        }
-        port = *found;
+    const auto runtime = acquire_runtime();
+    auto held = hold_udp_port(config);
+    if (!held) {
+        return std::unexpected(held.error());
     }
-    return std::make_unique<Server>(config, port);
+    return std::make_unique<Server>(config, std::move(*held));
 }
 
 }  // namespace retreat::engine_net

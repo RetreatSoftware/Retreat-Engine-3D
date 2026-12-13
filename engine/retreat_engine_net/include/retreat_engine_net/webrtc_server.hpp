@@ -28,7 +28,7 @@ struct NetError {
 };
 
 struct WebRtcServerConfig {
-    // 0 picks a free port (see udp_port()).
+    // 0 picks a free port (see udp_port()). The port is bound by `start` and held until the server is destroyed.
     std::uint16_t udp_port = 0;
     // Empty: every network card. Tests and checks use 127.0.0.1.
     std::string bind_address;

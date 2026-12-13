@@ -2,6 +2,8 @@
 // covered by scripts/verify/cpp_net.mjs).
 #include <gtest/gtest.h>
 #include <httplib.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 
 #include <chrono>
 #include <cstdint>
@@ -23,6 +25,12 @@ using namespace retreat::engine_net;
 
 using Bytes = std::vector<std::uint8_t>;
 
+// Only a hang reaches this: a wait returns as soon as it is done. The check queue runs tests at below-normal
+// priority, so on a busy PC a test can be starved for many seconds. A tight limit then fails a correct transport,
+// all the more because the transport does not count its own stall as the peer's silence (liveness.hpp).
+constexpr std::chrono::seconds patience{60};
+constexpr std::int64_t patience_ms = std::chrono::milliseconds(patience).count();
+
 struct Game {
     std::unique_ptr<WebRtcServer> server;
     std::unique_ptr<SignalingHttpServer> http;
@@ -34,6 +42,7 @@ struct Game {
         config.max_pending = max_pending;
         config.bind_address = "127.0.0.1";
         config.idle_timeout_ms = idle_timeout_ms;
+        config.handshake_timeout_ms = patience_ms;
         server = std::move(WebRtcServer::start(config).value());
         SignalingHttpConfig http_config;
         http_config.bind_address = "127.0.0.1";
@@ -44,14 +53,15 @@ struct Game {
     [[nodiscard]] std::unique_ptr<ClientTransport> connect() const {
         WebRtcClientConfig config;
         config.signaling_url = url;
+        config.handshake_timeout_ms = patience_ms;
         return connect_webrtc(config);
     }
 };
 
-// Polls until `done` or 10 s passed. A client left out of `clients` neither reads nor sends heartbeats.
+// Polls until `done` or `patience` ran out. A client left out of `clients` neither reads nor sends heartbeats.
 template <typename Done>
 bool wait_for(Game& game, const std::vector<ClientTransport*>& clients, std::vector<ClientEvent>& seen, Done done) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const auto deadline = std::chrono::steady_clock::now() + patience;
     while (std::chrono::steady_clock::now() < deadline) {
         for (auto& event : game.server->poll()) {
             game.events.push_back(std::move(event));
@@ -146,6 +156,39 @@ TEST(WebRtc, JoinsBeyondThePendingLimitWaitTheirTurn) {
     std::vector<ClientEvent> seen;
     ASSERT_TRUE(wait_for(game, polled, seen, [&] { return only<ServerConnected>(game.events).size() == 4; }));
     EXPECT_TRUE(only<ClientDisconnected>(seen).empty());
+}
+
+TEST(WebRtc, ATakenUdpPortIsRefusedAtStartAndAServerKeepsItsOwn) {
+    const Game game;
+    WebRtcServerConfig config;
+    config.bind_address = "127.0.0.1";
+    config.udp_port = game.server->udp_port();
+    const auto second = WebRtcServer::start(config);
+    ASSERT_FALSE(second.has_value());
+    EXPECT_EQ(second.error().code, NetErrorCode::Port);
+
+    // Nobody has connected yet, and the port is already bound.
+    const SOCKET other = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(game.server->udp_port());
+    ASSERT_EQ(inet_pton(AF_INET, "127.0.0.1", &address.sin_addr), 1);
+    EXPECT_NE(::bind(other, reinterpret_cast<const sockaddr*>(&address), sizeof(address)), 0);
+    closesocket(other);
+}
+
+TEST(WebRtc, AClientAsksAgainUntilTheServerListens) {
+    Game game;
+    const std::uint16_t port = game.http->port();
+    game.http.reset();
+    const auto client = game.connect();
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    SignalingHttpConfig http_config;
+    http_config.bind_address = "127.0.0.1";
+    http_config.port = port;
+    game.http = std::move(SignalingHttpServer::start(http_config, *game.server).value());
+    std::vector<ClientEvent> seen;
+    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ClientConnected>(seen).empty(); }));
 }
 
 TEST(WebRtc, AnUnreachableServerAndABadOfferAreErrors) {
