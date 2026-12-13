@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { cppGates } from "../checks/cpp_gates.mjs";
 import { runChecks } from "../checks/run_checks.mjs";
+import { CPP_SIMULATION_FOLDERS, CPP_SIMULATION_MATH, CPP_VERIFY_SCRIPTS } from "./cpp_lists.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
 const SANDBOX = resolve(ROOT, "target", "debug", process.platform === "win32" ? "retreat_sandbox.exe" : "retreat_sandbox");
@@ -25,8 +26,6 @@ const SANDBOX_ENV = { BEVY_ASSET_ROOT: resolve(ROOT, "sandbox") };
 const RUNNER = "scripts/web/run_in_browser.mjs";
 /** The C++ sandbox (native-debug build) that runs the C++ verify scripts; the Rust scripts never use it. */
 const CPP_SANDBOX = resolve(ROOT, "engine", "build", "native-debug", "sandbox", process.platform === "win32" ? "retreat_sandbox.exe" : "retreat_sandbox");
-/** C++ verify scripts: `scripts/verify/<stem>.cmds` that the C++ sandbox passes, natively and in the browser. They are named `cpp_*` so the Rust `each` gate below leaves them out. */
-const CPP_VERIFY_SCRIPTS = ["cpp_snapshot", "cpp_render", "cpp_casts"];
 /** The page the browser runs them in: web/index_cpp.html and the web-dev build (`build_web.mjs --cpp`), served from here. */
 const CPP_WEB_DIR = "target/web_cpp";
 /** A C++ script in the browser, on one backend: `webgpu` is the page default, `webgl2` is `?gpu=webgl2`. */
@@ -40,12 +39,6 @@ function cppBrowserCheck(stem, backend) {
     run: ["node", RUNNER, `scripts/verify/${stem}.cmds`, "--web-dir", CPP_WEB_DIR, "--snapshot-dir", pictures, "--timeout", "600", ...query],
   };
 }
-
-/** C++ paths where a change can alter simulation bits: the release tests then run at low risk (`cppGates`). */
-const CPP_SIMULATION_MATH = ["engine/spikes/physics/**", "engine/retreat_engine_physics*/**", "engine/retreat_engine_math*/**", "engine/retreat_engine_nav*/**", "engine/coresdk.pin", "engine/CMakePresets.json", "engine/retreat_deps.cmake"];
-
-/** C++ simulation code: it may not call libm (gate `cpp_libm`). A new simulation library is added here. */
-const CPP_SIMULATION_FOLDERS = ["engine/retreat_engine_physics", "engine/retreat_engine_nav"];
 
 /** A browser check: the runner on one script of the web build. */
 function browserCheck(name, script, options = []) {
@@ -112,6 +105,9 @@ function networkCheck(name, scenario, { browser = false, servedPage = false } = 
     },
   };
 }
+
+/** The gates of the frozen Rust build: skipped when no Rust input changed (`scripts/checks/rust_inputs.mjs`). */
+export const ENGINE_RUST_GATES = ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:", "browser:", "net:"];
 
 export const ENGINE_GATES = [
   ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationMath: CPP_SIMULATION_MATH, simulationFolders: CPP_SIMULATION_FOLDERS }),
@@ -199,6 +195,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const code = await runChecks({
     root: ROOT,
     entries: ENGINE_GATES,
+    frozenRust: ENGINE_RUST_GATES,
     argv: process.argv.slice(2),
     title: "engine checks",
     pictureFolders: ["target/snapshots", "target/snapshots/web"],

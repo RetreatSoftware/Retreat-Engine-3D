@@ -59,12 +59,12 @@ export function timingDecision(gate, changed, mode) {
   return { run: false, reason: `nothing it proves changed (none of ${changed.length} changed files is under its whenChanged paths)` };
 }
 
-/** Files changed against `base`: committed since the merge base, uncommitted, untracked. */
+/** Files changed against `base`: committed since the merge base, uncommitted, untracked. A rename lists both paths. */
 export function changedFiles(root, base) {
   const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   const mergeBase = git("merge-base", "HEAD", base);
   if (mergeBase.status !== 0) return { error: `git merge-base HEAD ${base} failed: ${(mergeBase.stderr || "").trim()}` };
-  const diff = git("diff", "--name-only", mergeBase.stdout.trim());
+  const diff = git("diff", "--name-only", "--no-renames", mergeBase.stdout.trim());
   const untracked = git("ls-files", "--others", "--exclude-standard");
   if (diff.status !== 0 || untracked.status !== 0) return { error: `git diff against ${base} failed: ${(diff.stderr || untracked.stderr || "").trim()}` };
   const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
