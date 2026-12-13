@@ -124,6 +124,17 @@ void App::run_fixed_tick(TickKind kind) {
         }
     };
     auto& context = world_.resource<TickContext>();
+    if (in_tick_) {
+        throw FatalError("run_fixed_tick was called from inside a tick: replays run between ticks (PreUpdate)");
+    }
+    struct RunningGuard {
+        bool& running;
+        ~RunningGuard() {
+            running = false;
+        }
+    };
+    in_tick_ = true;
+    const RunningGuard running{.running = in_tick_};
     const KindGuard guard{.context = context, .previous = context.kind};
     world_.resource<FixedTime>().begin_tick();
     context.kind = kind;

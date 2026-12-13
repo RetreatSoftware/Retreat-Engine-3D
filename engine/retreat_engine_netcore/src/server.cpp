@@ -1,0 +1,455 @@
+#include "retreat_engine_netcore/server.hpp"
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <utility>
+#include <variant>
+
+#include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/net.hpp"
+#include "retreat_engine_core/engine_log.hpp"
+
+namespace retreat::engine_netcore {
+namespace {
+
+using engine_api::NetAllowedCommands;
+using engine_api::NetCommandSender;
+using engine_api::NetIdentity;
+using engine_api::NetIdentityDecision;
+using engine_api::NetIdentityVerdict;
+using engine_api::NetInputTick;
+using engine_api::NetPlayerIds;
+using engine_api::World;
+using engine_net::Channel;
+using engine_net::ConnectionId;
+
+constexpr std::uint64_t max_late_spread_ticks = 32;
+constexpr std::size_t max_rejected_lines = 256;
+
+void count_refusal(ServerStats& stats, Refusal refusal) {
+    switch (refusal) {
+        case Refusal::Muted:
+            ++stats.datagrams_muted;
+            break;
+        case Refusal::DatagramTooLarge:
+            ++stats.datagrams_too_large;
+            break;
+        case Refusal::DatagramRate:
+            ++stats.datagrams_rate_limited;
+            break;
+        case Refusal::InputRate:
+            ++stats.inputs_rate_limited;
+            break;
+        case Refusal::Undecodable:  // counted as undecodable_packets
+            break;
+        case Refusal::InputShape:
+            ++stats.inputs_bad_shape;
+            break;
+        case Refusal::InputTick:
+            ++stats.inputs_bad_tick;
+            break;
+        case Refusal::InputTooOld:
+            ++stats.inputs_too_old;
+            break;
+        case Refusal::TokenTooLong:
+            ++stats.tokens_too_long;
+            break;
+        case Refusal::WrongChannel:
+            ++stats.datagrams_wrong_channel;
+            break;
+    }
+}
+
+struct RefusalCounter {
+    const char* name;
+    std::uint64_t count;
+};
+
+std::array<RefusalCounter, 13> refusal_counters(const ServerStats& stats) {
+    return {{{.name = "datagrams_muted", .count = stats.datagrams_muted},
+        {.name = "datagrams_too_large", .count = stats.datagrams_too_large},
+        {.name = "datagrams_rate_limited", .count = stats.datagrams_rate_limited},
+        {.name = "datagrams_wrong_channel", .count = stats.datagrams_wrong_channel},
+        {.name = "inputs_rate_limited", .count = stats.inputs_rate_limited},
+        {.name = "inputs_bad_shape", .count = stats.inputs_bad_shape},
+        {.name = "inputs_bad_tick", .count = stats.inputs_bad_tick},
+        {.name = "tokens_too_long", .count = stats.tokens_too_long},
+        {.name = "connections_muted", .count = stats.connections_muted},
+        {.name = "connections_kicked", .count = stats.connections_kicked},
+        {.name = "connections_refused_full", .count = stats.connections_refused_full},
+        {.name = "join_timeouts", .count = stats.join_timeouts},
+        {.name = "identity_denied", .count = stats.identity_denied}}};
+}
+
+// Sets NetCommandSender for one command, also when the command throws.
+class SenderScope {
+public:
+    SenderScope(World& world, std::uint32_t client_id) : sender_(world.resource<NetCommandSender>()) {
+        sender_.client_id = client_id;
+    }
+    SenderScope(const SenderScope&) = delete;
+    SenderScope& operator=(const SenderScope&) = delete;
+    SenderScope(SenderScope&&) = delete;
+    SenderScope& operator=(SenderScope&&) = delete;
+    ~SenderScope() {
+        sender_.client_id.reset();
+    }
+
+private:
+    NetCommandSender& sender_;  // a World resource, which outlives this scope
+};
+
+void server_before_tick(World& world) {
+    world.resource<NetServer>().before_tick(world);
+}
+
+void server_after_tick(World& world) {
+    world.resource<NetServer>().after_tick();
+}
+
+}  // namespace
+
+std::string ServerStats::refusal_breakdown() const {
+    std::string named;
+    for (const RefusalCounter& counter : refusal_counters(*this)) {
+        if (counter.count > 0) {
+            named += std::format("{}{}={}", named.empty() ? "" : ", ", counter.name, counter.count);
+        }
+    }
+    return named.empty() ? "none" : named;
+}
+
+std::uint64_t ServerStats::refusals() const {
+    std::uint64_t sum = 0;
+    for (const RefusalCounter& counter : refusal_counters(*this)) {
+        sum += counter.count;
+    }
+    return sum;
+}
+
+std::uint64_t schedule_input(std::uint64_t next, std::uint64_t tick, std::uint64_t& spread_end) {
+    if (tick >= next) {
+        return std::max(tick, spread_end);
+    }
+    const std::uint64_t slot = spread_end >= next ? std::min(spread_end + 1, next + max_late_spread_ticks) : next;
+    spread_end = slot;
+    return slot;
+}
+
+NetServer::NetServer(const ServerConfig& config, std::unique_ptr<engine_net::ServerTransport> transport)
+    : transport_(std::move(transport)),
+      limits_(config.limits),
+      state_interval_(std::max<std::uint64_t>(config.state_interval_ticks, 1)),
+      goodbye_delay_(config.goodbye_delay_ticks) {}
+
+std::size_t NetServer::client_count() const {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(connections_, [](const auto& entry) { return entry.second.joined; }));
+}
+
+void NetServer::send(ConnectionId to, Channel channel, const ServerMessage& message) {
+    const std::vector<std::uint8_t> bytes = encode_server_message(message);
+    if (transport_->send(to, channel, bytes) == engine_net::SendOutcome::Sent) {
+        stats_.bytes_sent += bytes.size();
+    }
+}
+
+void NetServer::forget(World& world, ConnectionId id) {
+    const auto found = connections_.find(id);
+    if (found == connections_.end()) {
+        return;
+    }
+    const bool joined = found->second.joined;
+    connections_.erase(found);
+    world.resource<NetIdentity>().check->forget(id);
+    if (joined) {
+        world.resource<engine_api::TickMessages<engine_api::NetClientLeft>>().write({.client_id = id});
+        world.resource<NetPlayerIds>().by_client.erase(id);
+    }
+}
+
+void NetServer::drop(World& world, ConnectionId id, GoodbyeReason reason) {
+    send(id, Channel::Reliable, Goodbye{.reason = reason});
+    closing_.push_back(Closing{.id = id, .at_tick = tick_ + 1 + goodbye_delay_});
+    forget(world, id);
+}
+
+bool NetServer::apply(World& world, ConnectionId id, Verdict verdict) {
+    if (const auto found = connections_.find(id); found != connections_.end()) {
+        const std::uint32_t mutes = found->second.guard.mutes();
+        stats_.connections_muted += mutes - found->second.mutes_counted;
+        found->second.mutes_counted = mutes;
+    }
+    if (verdict.kind == VerdictKind::Accept) {
+        return true;
+    }
+    count_refusal(stats_, verdict.refusal);
+    if (verdict.kind == VerdictKind::Disconnect) {
+        ++stats_.connections_kicked;
+        engine_core::log_info(world,
+            std::format("net server: connection {} disconnected after repeated violations (limits are ServerLimits)",
+                id));
+        drop(world, id, GoodbyeReason::Kicked);
+    }
+    return false;
+}
+
+void NetServer::refuse_content(World& world, ConnectionId id, std::uint64_t now, Refusal refusal) {
+    const auto found = connections_.find(id);
+    if (found == connections_.end()) {
+        return;
+    }
+    // The verdict says Refuse or Disconnect, never Accept; the result carries no news.
+    static_cast<void>(apply(world, id, found->second.guard.violation(limits_, now, refusal)));
+}
+
+void NetServer::before_tick(World& world) {
+    const std::uint64_t next = tick_ + 1;
+    for (const engine_net::ServerEvent& event : transport_->poll()) {
+        if (const auto* connected = std::get_if<engine_net::ServerConnected>(&event)) {
+            if (connections_.size() >= limits_.max_connections) {
+                ++stats_.connections_refused_full;
+                engine_core::log_info(world,
+                    std::format("net server: connection {} refused: {} connections are open (`max_connections`)",
+                        connected->connection, connections_.size()));
+                drop(world, connected->connection, GoodbyeReason::ServerFull);
+            } else {
+                connections_.insert_or_assign(connected->connection,
+                    Connection{.guard = ConnectionGuard(next), .connected_at = next, .received = {}});
+            }
+        } else if (const auto* gone = std::get_if<engine_net::ServerDisconnected>(&event)) {
+            forget(world, gone->connection);
+            std::erase_if(closing_, [&](const Closing& closing) { return closing.id == gone->connection; });
+        } else {
+            const auto& packet = std::get<engine_net::ServerPacket>(event);
+            stats_.bytes_received += packet.bytes.size();
+            handle_packet(world, next, packet);
+        }
+    }
+
+    std::vector<ConnectionId> late;
+    for (const auto& [id, connection] : connections_) {
+        if (!connection.joined && next >= connection.connected_at + limits_.join_timeout_ticks) {
+            late.push_back(id);
+        }
+    }
+    for (const ConnectionId id : late) {
+        ++stats_.join_timeouts;
+        engine_core::log_info(world,
+            std::format("net server: connection {} dropped: no accepted hello within {} ticks (`join_timeout_ticks`)",
+                id, limits_.join_timeout_ticks));
+        drop(world, id, GoodbyeReason::JoinTimeout);
+    }
+
+    std::vector<BufferedInput> due;
+    if (const auto found = buffered_.find(next); found != buffered_.end()) {
+        due = std::move(found->second);
+        buffered_.erase(found);
+    }
+    std::ranges::stable_sort(due, {}, &BufferedInput::client_id);
+    for (const BufferedInput& input : due) {
+        // A client that was disconnected after sending runs nothing.
+        const auto found = connections_.find(input.client_id);
+        if (found == connections_.end() || !found->second.joined) {
+            continue;
+        }
+        found->second.ran_input = std::max(found->second.ran_input, input.tick);
+        world.resource<NetInputTick>().tick = input.tick;
+        for (const std::string& line : input.lines) {
+            run_line(world, input.client_id, line);
+        }
+        world.resource<NetInputTick>().tick = 0;
+    }
+}
+
+void NetServer::after_tick() {
+    ++tick_;
+    std::erase_if(closing_, [&](const Closing& closing) {
+        if (closing.at_tick > tick_) {
+            return false;
+        }
+        transport_->disconnect(closing.id);
+        return true;
+    });
+    if (tick_ % state_interval_ != 0) {
+        return;
+    }
+    for (const auto& [id, connection] : connections_) {
+        if (connection.joined && !transport_->unreliable_backlogged(id)) {
+            send(id, Channel::Unreliable,
+                State{.tick = tick_,
+                    .input_tick = connection.ran_input,
+                    .inputs_received = connection.received.through()});
+        }
+    }
+}
+
+void NetServer::handle_packet(World& world, std::uint64_t next, const engine_net::ServerPacket& packet) {
+    // A packet from a connection the server does not track (refused or already dropped) is ignored.
+    const auto found = connections_.find(packet.from);
+    if (found == connections_.end()) {
+        return;
+    }
+    if (!apply(world, packet.from, found->second.guard.admit_datagram(limits_, next, packet.bytes.size()))) {
+        return;
+    }
+    if (packet.channel != Channel::Unreliable) {
+        refuse_content(world, packet.from, next, Refusal::WrongChannel);
+        return;
+    }
+    std::expected<ClientMessage, engine_net::WireError> message = decode_client_message(packet.bytes);
+    if (!message.has_value()) {
+        ++undecodable_packets_;
+        refuse_content(world, packet.from, next, Refusal::Undecodable);
+        return;
+    }
+    if (const Hello* hello = std::get_if<Hello>(&*message)) {
+        handle_hello(world, next, packet.from, *hello);
+    } else {
+        handle_input(world, next, packet.from, std::move(std::get<Input>(*message)));
+    }
+}
+
+void NetServer::handle_hello(World& world, std::uint64_t next, ConnectionId from, const Hello& hello) {
+    if (hello.token.has_value() && hello.token->size() > limits_.max_token_bytes) {
+        refuse_content(world, from, next, Refusal::TokenTooLong);
+        return;
+    }
+    if (!connections_.at(from).joined) {
+        const NetIdentityDecision decision =
+            world.resource<NetIdentity>().check->check({.connection_id = from, .token = hello.token});
+        if (decision.verdict == NetIdentityVerdict::Pending) {
+            // Asked again at the next hello; no welcome until it is decided.
+            ++stats_.identity_pending;
+            return;
+        }
+        if (decision.verdict == NetIdentityVerdict::Deny) {
+            ++stats_.identity_denied;
+            engine_core::log_info(world,
+                std::format("net server: connection {} denied by the identity check: {}", from, decision.reason));
+            drop(world, from, GoodbyeReason::Denied);
+            return;
+        }
+        std::optional<std::uint32_t> previous;
+        if (const auto known = player_clients_.find(decision.player_id); known != player_clients_.end()) {
+            previous = known->second;
+        }
+        const auto older = previous.has_value() ? connections_.find(*previous) : connections_.end();
+        if (older != connections_.end() && older->second.joined) {
+            ++stats_.connections_replaced;
+            if (hello.resume_of.has_value() && *hello.resume_of != *previous) {
+                // A reconnect after someone else logged in as this player: the newer login stays.
+                drop(world, from, GoodbyeReason::Replaced);
+                return;
+            }
+            engine_core::log_info(world,
+                std::format("net server: player `{}` joined again as client {}; its older connection {} is closed "
+                            "(one connection per player)",
+                    decision.player_id, from, *previous));
+            drop(world, *previous, GoodbyeReason::Replaced);
+        }
+        player_clients_.insert_or_assign(decision.player_id, from);
+        connections_.at(from).joined = true;
+        world.resource<NetPlayerIds>().by_client.insert_or_assign(from, decision.player_id);
+        world.resource<engine_api::TickMessages<engine_api::NetClientJoined>>().write({.client_id = from});
+        if (previous.has_value()) {
+            world.resource<engine_api::TickMessages<engine_api::NetClientRejoined>>().write(
+                {.client_id = from, .previous_client_id = *previous});
+        }
+    }
+    send(from, Channel::Unreliable, Welcome{.nonce = hello.nonce, .client_id = from, .tick = tick_});
+}
+
+void NetServer::handle_input(World& world, std::uint64_t next, ConnectionId from, Input input) {
+    // Input from a connection that never said hello is ignored.
+    const auto found = connections_.find(from);
+    if (found == connections_.end() || !found->second.joined) {
+        return;
+    }
+    if (!apply(world, from, found->second.guard.admit_input(limits_, next))) {
+        return;
+    }
+    // The message's own tick reports the client's timing (also without lines).
+    std::optional<Refusal> refusal = check_input_content(limits_, next, input.tick, {});
+    for (std::size_t index = 0; !refusal.has_value() && index < input.entries.size(); ++index) {
+        refusal = check_input_shape(limits_, input.entries[index].lines);
+    }
+    if (!refusal.has_value()) {
+        refusal = check_entry_ticks(input.tick, input.newest, input.entries);
+    }
+    if (refusal == Refusal::InputTooOld) {
+        ++stats_.inputs_too_old;
+        return;
+    }
+    if (refusal.has_value()) {
+        refuse_content(world, from, next, *refusal);
+        return;
+    }
+    if (input.tick < next) {
+        ++late_inputs_;
+    }
+    Connection& connection = found->second;
+    // Each input once, in number order, however many messages repeat it.
+    TakenInputs taken = connection.received.take_new(input.tick, std::move(input.entries));
+    stats_.inputs_recovered += taken.recovered;
+    std::vector<BufferedInput> due;
+    bool has_own_tick = false;
+    for (InputEntry& entry : taken.fresh) {
+        has_own_tick = has_own_tick || entry.tick == input.tick;
+        due.push_back(BufferedInput{.client_id = from, .tick = entry.tick, .lines = std::move(entry.lines)});
+    }
+    // A tick without lines still runs (empty), so ran_input follows the client's ticks; only when the server has
+    // every input up to the client's newest, so an input still on its way does not count as run.
+    if (connection.received.has_all(input.newest) && !has_own_tick) {
+        due.push_back(BufferedInput{.client_id = from, .tick = input.tick, .lines = {}});
+    }
+    for (BufferedInput& one : due) {
+        if (check_input_content(limits_, next, one.tick, one.lines) == Refusal::InputTooOld) {
+            ++stats_.inputs_too_old;
+            continue;
+        }
+        const std::uint64_t target = schedule_input(next, one.tick, connection.spread_end);
+        buffered_[target].push_back(std::move(one));
+    }
+}
+
+void NetServer::run_line(World& world, std::uint32_t client_id, const std::string& line) {
+    constexpr std::string_view spaces = " \t\r\n";
+    const std::size_t start = line.find_first_not_of(spaces);
+    std::string_view command;
+    if (start != std::string::npos) {
+        command = std::string_view(line).substr(start);
+        command = command.substr(0, command.find_first_of(spaces));
+    }
+    if (!world.resource<NetAllowedCommands>().ids.contains(command)) {
+        reject_line(std::format("`{}`: command `{}` is not allowed from clients", line, command));
+        return;
+    }
+    const SenderScope sender(world, client_id);
+    if (const engine_api::CommandResult result = engine_api::run_command_line(world, line); !result.has_value()) {
+        reject_line(std::format("`{}`: {}", line, result.error().message));
+    }
+}
+
+void NetServer::reject_line(std::string text) {
+    rejected_lines_.push_back(std::move(text));
+    if (rejected_lines_.size() > max_rejected_lines) {
+        rejected_lines_.pop_front();
+    }
+}
+
+void install_server(engine_api::App& app, const ServerConfig& config,
+    std::unique_ptr<engine_net::ServerTransport> transport) {
+    for (const std::string& id : config.allowed_commands) {
+        engine_api::allow_client_command(app, id);
+    }
+    engine_api::add_net_contract(app);
+    app.insert_resource(NetServer(config, std::move(transport)));
+    app.add_system(engine_api::Schedule::FixedFirst, engine_api::system_desc("net.server_before_tick",
+                                                         &server_before_tick, {}, {}, {engine_api::net_receive_set}));
+    app.add_system(
+        engine_api::Schedule::FixedLast, engine_api::system_desc("net.server_after_tick", &server_after_tick));
+}
+
+}  // namespace retreat::engine_netcore
