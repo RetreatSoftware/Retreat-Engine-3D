@@ -51,6 +51,13 @@ test("only takes names and prefixes plus everything they need; skip removes", ()
   assert.deepEqual(names(selectGates(gates, { only: ["net:browser"] })), ["build", "web_build", "net:browser"]);
   assert.deepEqual(names(selectGates(gates, { skip: ["net:", "browser:a"] })), ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:a", "verify:b", "verify:c"]);
   assert.throws(() => selectGates(gates, { only: ["nope"] }), /--only nope: no gate is called that/);
+  // One wrong name among right ones fails too, and the message lists the valid names.
+  for (const option of ["only", "skip", "verify"]) {
+    assert.throws(
+      () => selectGates(gates, { [option]: [gates[0].name, "nope"], fast: option === "verify" }),
+      (error) => error.message.includes(`--${option} nope`) && gates.every((gate) => error.message.includes(gate.name)),
+    );
+  }
 });
 
 test("at the start: one gate per Cargo lock, the longest path first, the tools at once", () => {

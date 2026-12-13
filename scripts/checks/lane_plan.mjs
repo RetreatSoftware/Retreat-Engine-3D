@@ -97,7 +97,7 @@ export function selectGates(gates, { fast = false, verify = [], only = null, ski
   const requireMatch = (selectors, option) => {
     for (const selector of selectors) {
       if (!gates.some((gate) => matchesSelector(gate.name, [selector]))) {
-        throw new Error(`${option} ${selector}: no gate is called that (list them with --list)`);
+        throw new Error(`${option} ${selector}: no gate is called that; nothing was run. The gates are: ${gates.map((gate) => gate.name).join(", ")}`);
       }
     }
   };
