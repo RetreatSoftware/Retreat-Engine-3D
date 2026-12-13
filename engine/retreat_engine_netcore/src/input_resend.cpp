@@ -26,8 +26,8 @@ std::string quoted_lines(const std::vector<std::string>& lines) {
 
 }  // namespace
 
-std::size_t input_message_bytes(
-    std::uint64_t tick, std::uint64_t newest, std::size_t count, std::size_t entries_bytes) {
+std::size_t input_message_bytes(std::uint64_t tick, std::uint64_t newest, std::size_t count,
+                                std::size_t entries_bytes) {
     const std::size_t empty = encode_client_message(Input{.tick = tick, .newest = newest, .entries = {}}).size();
     return empty - varint_bytes(0) + varint_bytes(count) + entries_bytes;
 }
@@ -69,8 +69,8 @@ Input UnacknowledgedInputs::message(std::uint64_t tick) {
     std::size_t bytes = 0;
     for (std::size_t index = start; index < entries_.size(); ++index) {
         const Kept& kept = entries_[index];
-        if (input_message_bytes(tick, newest_, input.entries.size() + 1, bytes + kept.bytes)
-            > input_message_budget_bytes) {
+        if (input_message_bytes(tick, newest_, input.entries.size() + 1, bytes + kept.bytes) >
+            input_message_budget_bytes) {
             break;
         }
         bytes += kept.bytes;

@@ -36,12 +36,14 @@ CommandResult send_command(World& world, const CommandArgs& args) {
     }
     auto* client = world.try_resource<NetClient>();
     if (client == nullptr) {
-        return fail(args, "this app is not a network client; start it with `--connect <url>` (or the page URL "
-                          "`?connect=<url>`)");
+        return fail(args,
+                    "this app is not a network client; start it with `--connect <url>` (or the page URL "
+                    "`?connect=<url>`)");
     }
     if (!client->joined()) {
-        return fail(args, "the client has not joined the server yet; wait with `wait <ticks>` and check "
-                          "`assert.net_joined`");
+        return fail(args,
+                    "the client has not joined the server yet; wait with `wait <ticks>` and check "
+                    "`assert.net_joined`");
     }
     client->queue_input(std::move(line));
     return CommandOutcome::proceed();
@@ -57,7 +59,7 @@ CommandResult identify_command(World& world, const CommandArgs& args) {
     }
     if (token->size() > engine_api::max_identity_token_bytes) {
         return fail(args, std::format("the token has {} bytes; at most {} fit in a hello", token->size(),
-                              engine_api::max_identity_token_bytes));
+                                      engine_api::max_identity_token_bytes));
     }
     world.resource<engine_api::NetClientIdentity>().token = *token;
     return CommandOutcome::proceed();
@@ -98,16 +100,16 @@ CommandResult status_command(World& world, const CommandArgs& args) {
         return std::unexpected(count.error());
     }
     if (const auto* server = world.try_resource<NetServer>()) {
-        engine_core::log_info(world, std::format("net server: tick {}, {} clients, {} late inputs, {} refused lines",
-                                         server->tick(), server->client_count(), server->late_inputs(),
-                                         server->rejected_lines().size()));
+        engine_core::log_info(
+            world, std::format("net server: tick {}, {} clients, {} late inputs, {} refused lines", server->tick(),
+                               server->client_count(), server->late_inputs(), server->rejected_lines().size()));
     } else if (const auto* client = world.try_resource<NetClient>()) {
         const auto round_trip = client->measured_round_trip();
         engine_core::log_info(world,
-            std::format("net client {}: {}, tick {}, round trip {} ticks, {} states, {} reconnects", client->id(),
-                client->joined() ? "joined" : "not joined", client->tick(),
-                round_trip.has_value() ? std::to_string(*round_trip) : "unknown", client->stats().states_received,
-                client->stats().reconnects));
+                              std::format("net client {}: {}, tick {}, round trip {} ticks, {} states, {} reconnects",
+                                          client->id(), client->joined() ? "joined" : "not joined", client->tick(),
+                                          round_trip.has_value() ? std::to_string(*round_trip) : "unknown",
+                                          client->stats().states_received, client->stats().reconnects));
     } else {
         engine_core::log_info(world, "net: single player (no --server or --connect)");
     }
@@ -159,17 +161,17 @@ struct NetCounters {
 std::optional<NetCounters> read_counters(World& world) {
     if (const auto* server = world.try_resource<NetServer>()) {
         return NetCounters{.role = "server",
-            .bytes_sent = server->stats().bytes_sent,
-            .bytes_received = server->stats().bytes_received,
-            .late_inputs = server->late_inputs(),
-            .refusals = server->stats().refusals()};
+                           .bytes_sent = server->stats().bytes_sent,
+                           .bytes_received = server->stats().bytes_received,
+                           .late_inputs = server->late_inputs(),
+                           .refusals = server->stats().refusals()};
     }
     if (const auto* client = world.try_resource<NetClient>()) {
         return NetCounters{.role = "client",
-            .bytes_sent = client->stats().bytes_sent,
-            .bytes_received = client->stats().bytes_received,
-            .late_inputs = std::nullopt,
-            .refusals = std::nullopt};
+                           .bytes_sent = client->stats().bytes_sent,
+                           .bytes_received = client->stats().bytes_received,
+                           .late_inputs = std::nullopt,
+                           .refusals = std::nullopt};
     }
     return std::nullopt;
 }
@@ -183,16 +185,17 @@ CommandResult stats_command(World& world, const CommandArgs& args) {
         return fail(args, not_networked);
     }
     engine_core::log_info(world,
-        std::format("net-stats role={} bytes_sent={} bytes_received={} late_inputs={} refusals={}", counters->role,
-            counters->bytes_sent, counters->bytes_received, counters->late_inputs.value_or(0),
-            counters->refusals.value_or(0)));
+                          std::format("net-stats role={} bytes_sent={} bytes_received={} late_inputs={} refusals={}",
+                                      counters->role, counters->bytes_sent, counters->bytes_received,
+                                      counters->late_inputs.value_or(0), counters->refusals.value_or(0)));
     if (const auto* server = world.try_resource<NetServer>()) {
         const ServerStats& stats = server->stats();
-        engine_core::log_info(world,
+        engine_core::log_info(
+            world,
             std::format("net-stats-detail refusals: {}; inputs_too_old={} inputs_recovered={} identity_pending={} "
                         "connections_replaced={} undecodable_packets={}",
-                stats.refusal_breakdown(), stats.inputs_too_old, stats.inputs_recovered, stats.identity_pending,
-                stats.connections_replaced, server->undecodable_packets()));
+                        stats.refusal_breakdown(), stats.inputs_too_old, stats.inputs_recovered, stats.identity_pending,
+                        stats.connections_replaced, server->undecodable_packets()));
     }
     return CommandOutcome::proceed();
 }
@@ -225,7 +228,7 @@ CommandResult assert_bytes_below_command(World& world, const CommandArgs& args) 
 
 // The shared shape of the server-only `assert.net_*_at_most` commands.
 CommandResult check_at_most(World& world, const CommandArgs& args, const char* what,
-    std::optional<std::uint64_t> NetCounters::* counter) {
+                            std::optional<std::uint64_t> NetCounters::* counter) {
     if (const auto count = args.expect_count(1); !count) {
         return std::unexpected(count.error());
     }
@@ -239,8 +242,8 @@ CommandResult check_at_most(World& world, const CommandArgs& args, const char* w
     }
     const std::optional<std::uint64_t> actual = (*counters).*counter;
     if (!actual) {
-        return fail(args, std::format("{} only exists on a network server, this app is a network {}", what,
-                              counters->role));
+        return fail(args,
+                    std::format("{} only exists on a network server, this app is a network {}", what, counters->role));
     }
     if (*actual > *limit) {
         std::string message = std::format("{} is {}, at most {} allowed", what, *actual, *limit);
@@ -272,12 +275,12 @@ void install_net_commands(engine_api::App& app) {
     register_command(app, "assert.net_joined", "assert.net_joined", &assert_joined_command);
     register_command(app, "assert.net_clients", "assert.net_clients <count>", &assert_clients_command);
     register_command(app, "net.stats", "net.stats", &stats_command);
-    register_command(
-        app, "assert.net_bytes_below", "assert.net_bytes_below <sent|received> <bytes>", &assert_bytes_below_command);
+    register_command(app, "assert.net_bytes_below", "assert.net_bytes_below <sent|received> <bytes>",
+                     &assert_bytes_below_command);
     register_command(app, "assert.net_late_inputs_at_most", "assert.net_late_inputs_at_most <count>",
-        &assert_late_inputs_command);
-    register_command(
-        app, "assert.net_refusals_at_most", "assert.net_refusals_at_most <count>", &assert_refusals_command);
+                     &assert_late_inputs_command);
+    register_command(app, "assert.net_refusals_at_most", "assert.net_refusals_at_most <count>",
+                     &assert_refusals_command);
 }
 
 }  // namespace retreat::engine_netcore

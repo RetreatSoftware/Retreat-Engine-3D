@@ -1,12 +1,12 @@
 // The tests of net/input_resend.rs, and the message round trips.
+#include "retreat_engine_netcore/input_resend.hpp"
+
+#include <gtest/gtest.h>
+
 #include <algorithm>
 #include <format>
 #include <string>
 #include <vector>
-
-#include <gtest/gtest.h>
-
-#include "retreat_engine_netcore/input_resend.hpp"
 
 namespace retreat::engine_netcore {
 namespace {
@@ -106,7 +106,7 @@ TEST(InputResend, AMessageIsTheLongestRunThatFitsWhateverTheLineLengths) {
             rest.acknowledge(sent);
             const InputEntry next = rest.message(tick).entries.front();
             EXPECT_GT(input_message_bytes(tick, count, sent + 1, bytes + encoded_entry_bytes(next)),
-                input_message_budget_bytes)
+                      input_message_budget_bytes)
                 << "one more input would still have fitted (" << count << " kept)";
         } else {
             EXPECT_EQ(numbers(message.entries), range(1, count));
@@ -176,7 +176,8 @@ TEST(Messages, EveryMessageRoundTrips) {
 }
 
 TEST(Messages, DamagedBytesAreErrorsNeverCrashes) {
-    const std::vector<std::uint8_t> good = encode_client_message(Input{.tick = 9, .newest = 1, .entries = {entry(1, 9)}});
+    const std::vector<std::uint8_t> good =
+        encode_client_message(Input{.tick = 9, .newest = 1, .entries = {entry(1, 9)}});
     for (std::size_t length = 0; length < good.size(); ++length) {
         EXPECT_FALSE(decode_client_message(std::span(good).first(length)).has_value()) << length;
     }

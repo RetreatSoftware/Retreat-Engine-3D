@@ -36,21 +36,21 @@ NetHarness::NetHarness(const HarnessConfig& config, std::uint32_t client_count, 
     : network_(std::make_shared<engine_net::LoopbackNetwork>(config.up, config.down, config.seed)) {
     server_app_ = make_machine(game);
     install_server(*server_app_,
-        ServerConfig{.allowed_commands = config.allowed_commands,
-            .state_interval_ticks = config.state_interval_ticks,
-            .limits = config.limits,
-            .goodbye_delay_ticks = ServerConfig{}.goodbye_delay_ticks},
-        network_->server());
+                   ServerConfig{.allowed_commands = config.allowed_commands,
+                                .state_interval_ticks = config.state_interval_ticks,
+                                .limits = config.limits,
+                                .goodbye_delay_ticks = ServerConfig{}.goodbye_delay_ticks},
+                   network_->server());
     finish_and_start(*server_app_);
     for (std::uint32_t index = 0; index < client_count; ++index) {
         std::unique_ptr<engine_api::App> app = make_machine(game);
         install_client(*app,
-            ClientConfig{.margin_ticks = config.margin_ticks,
-                .nonce = 1000 + index,
-                .token = std::nullopt,
-                .reconnect_window_ticks = ClientConfig{}.reconnect_window_ticks,
-                .reconnect_retry_ticks = ClientConfig{}.reconnect_retry_ticks},
-            [network = network_] { return network->connect(); });
+                       ClientConfig{.margin_ticks = config.margin_ticks,
+                                    .nonce = 1000 + index,
+                                    .token = std::nullopt,
+                                    .reconnect_window_ticks = ClientConfig{}.reconnect_window_ticks,
+                                    .reconnect_retry_ticks = ClientConfig{}.reconnect_retry_ticks},
+                       [network = network_] { return network->connect(); });
         finish_and_start(*app);
         client_apps_.push_back(std::move(app));
     }

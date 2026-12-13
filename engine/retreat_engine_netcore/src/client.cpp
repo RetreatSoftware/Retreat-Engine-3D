@@ -170,9 +170,10 @@ void NetClient::send_hello(World& world) {
         hello_first_sent_at_ = steps_;
     }
     const auto& identity = world.resource<NetClientIdentity>();
-    const std::vector<std::uint8_t> bytes = encode_client_message(Hello{.nonce = config_.nonce,
-        .token = identity.token.has_value() ? identity.token : config_.token,
-        .resume_of = resume_of_});
+    const std::vector<std::uint8_t> bytes =
+        encode_client_message(Hello{.nonce = config_.nonce,
+                                    .token = identity.token.has_value() ? identity.token : config_.token,
+                                    .resume_of = resume_of_});
     if (transport_->send(Channel::Unreliable, bytes) == engine_net::SendOutcome::Sent) {
         stats_.bytes_sent += bytes.size();
     }
@@ -250,10 +251,10 @@ void install_client(engine_api::App& app, const ClientConfig& config, engine_net
     static_cast<void>(world.resource<engine_api::VirtualTime>().set_max_frame_delta_ns(client_max_frame_ns));
     app.insert_resource(NetClient(config, std::move(connect)));
     app.add_system(engine_api::Schedule::PreUpdate, engine_api::system_desc("net.client_receive", &client_receive));
-    app.add_system(
-        engine_api::Schedule::FixedFirst, engine_api::system_desc("net.client_before_tick", &client_before_tick));
-    app.add_system(
-        engine_api::Schedule::FixedLast, engine_api::system_desc("net.client_after_tick", &client_after_tick));
+    app.add_system(engine_api::Schedule::FixedFirst,
+                   engine_api::system_desc("net.client_before_tick", &client_before_tick));
+    app.add_system(engine_api::Schedule::FixedLast,
+                   engine_api::system_desc("net.client_after_tick", &client_after_tick));
     engine_core::add_quit_hook(app, &close_on_quit);
 }
 

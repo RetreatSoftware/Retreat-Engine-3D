@@ -47,8 +47,7 @@ Verdict ConnectionGuard::admit_datagram(const ServerLimits& limits, std::uint64_
     if (length > limits.max_datagram_bytes) {
         return violation(limits, tick, Refusal::DatagramTooLarge);
     }
-    if (!datagrams_.take(
-            tick, limits.rate_window_ticks, limits.max_datagrams_per_window, limits.max_datagram_burst)) {
+    if (!datagrams_.take(tick, limits.rate_window_ticks, limits.max_datagrams_per_window, limits.max_datagram_burst)) {
         return violation(limits, tick, Refusal::DatagramRate);
     }
     return accept();
@@ -75,16 +74,16 @@ Verdict ConnectionGuard::violation(const ServerLimits& limits, std::uint64_t tic
 }
 
 std::optional<Refusal> check_input_shape(const ServerLimits& limits, std::span<const std::string> lines) {
-    const bool long_line = std::ranges::any_of(
-        lines, [&](const std::string& line) { return line.size() > limits.max_line_bytes; });
+    const bool long_line =
+        std::ranges::any_of(lines, [&](const std::string& line) { return line.size() > limits.max_line_bytes; });
     if (lines.size() > limits.max_lines_per_input || long_line) {
         return Refusal::InputShape;
     }
     return std::nullopt;
 }
 
-std::optional<Refusal> check_entry_ticks(
-    std::uint64_t message_tick, std::uint64_t newest, std::span<const InputEntry> entries) {
+std::optional<Refusal> check_entry_ticks(std::uint64_t message_tick, std::uint64_t newest,
+                                         std::span<const InputEntry> entries) {
     if (entries.empty()) {
         return std::nullopt;
     }
@@ -102,7 +101,7 @@ std::optional<Refusal> check_entry_ticks(
 }
 
 std::optional<Refusal> check_input_content(const ServerLimits& limits, std::uint64_t next_tick, std::uint64_t tick,
-    std::span<const std::string> lines) {
+                                           std::span<const std::string> lines) {
     if (const std::optional<Refusal> refusal = check_input_shape(limits, lines)) {
         return refusal;
     }

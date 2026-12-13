@@ -1,11 +1,11 @@
 // Server hardening (tests/engine/net_server_limits.rs): misbehaving clients are raw loopback connections that send
 // hand-made messages. The server counts every refusal and never fails.
+#include <gtest/gtest.h>
+
 #include <format>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include <gtest/gtest.h>
 
 #include "test_game.hpp"
 

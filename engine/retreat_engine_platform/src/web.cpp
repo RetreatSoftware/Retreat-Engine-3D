@@ -238,10 +238,6 @@ int launch(int /*argc*/, char** /*argv*/, std::string_view /*window_title*/, Add
     if (const auto token = engine_core::play_token_of_fragment(take_string(js_fragment()))) {
         app.options.identity_token = *token;
     }
-    if (const auto unsupported = app.options.net.mode != engine_core::NetLaunch::Mode::Off; unsupported) {
-        fail_startup("launch: ?connect is not in the C++ engine yet (migration task N2)");
-        return 0;
-    }
     if (app.options.commands_file) {
         app.script_ready = false;
         emscripten_async_wget_data(app.options.commands_file->c_str(), nullptr, &script_fetched, &script_fetch_failed);

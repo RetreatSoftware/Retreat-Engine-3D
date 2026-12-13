@@ -63,8 +63,8 @@ private:
 };
 
 // Encoded bytes of an Input message of `tick` and `newest` with `count` entries taking `entries_bytes`.
-[[nodiscard]] std::size_t input_message_bytes(
-    std::uint64_t tick, std::uint64_t newest, std::size_t count, std::size_t entries_bytes);
+[[nodiscard]] std::size_t input_message_bytes(std::uint64_t tick, std::uint64_t newest, std::size_t count,
+                                              std::size_t entries_bytes);
 
 struct TakenInputs {
     std::vector<InputEntry> fresh;

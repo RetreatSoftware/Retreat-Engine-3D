@@ -125,8 +125,7 @@ private:
     [[nodiscard]] bool apply(engine_api::World& world, engine_net::ConnectionId id, Verdict verdict);
     void refuse_content(engine_api::World& world, engine_net::ConnectionId id, std::uint64_t now, Refusal refusal);
     void handle_packet(engine_api::World& world, std::uint64_t next, const engine_net::ServerPacket& packet);
-    void handle_hello(engine_api::World& world, std::uint64_t next, engine_net::ConnectionId from,
-        const Hello& hello);
+    void handle_hello(engine_api::World& world, std::uint64_t next, engine_net::ConnectionId from, const Hello& hello);
     void handle_input(engine_api::World& world, std::uint64_t next, engine_net::ConnectionId from, Input input);
     void run_line(engine_api::World& world, std::uint32_t client_id, const std::string& line);
     void reject_line(std::string text);
@@ -154,6 +153,6 @@ private:
 
 // Adds the server to `app`: the net contract, the NetServer resource and its two systems.
 void install_server(engine_api::App& app, const ServerConfig& config,
-    std::unique_ptr<engine_net::ServerTransport> transport);
+                    std::unique_ptr<engine_net::ServerTransport> transport);
 
 }  // namespace retreat::engine_netcore

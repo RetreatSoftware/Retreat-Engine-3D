@@ -1,8 +1,8 @@
 // What a client does when its connection dies without the server ending it (client.hpp): a network outage longer
 // than WebRTC survives.
-#include <string>
-
 #include <gtest/gtest.h>
+
+#include <string>
 
 #include "test_game.hpp"
 
@@ -79,7 +79,7 @@ TEST(Reconnect, AReconnectNeverTakesOverALaterLogin) {
     harness.network().set_down(false);
     const auto other = harness.network().connect();
     other->send(engine_net::Channel::Unreliable,
-        encode_client_message(Hello{.nonce = 5, .token = "dana", .resume_of = std::nullopt}));
+                encode_client_message(Hello{.nonce = 5, .token = "dana", .resume_of = std::nullopt}));
     harness.run(400);
     EXPECT_FALSE(harness.client(0).joined());
     EXPECT_EQ(link(harness).link, NetLink::Lost);

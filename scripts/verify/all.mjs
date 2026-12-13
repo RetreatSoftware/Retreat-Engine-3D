@@ -142,6 +142,16 @@ export const ENGINE_GATES = [
       paths: ["engine/retreat_engine_net/**", "engine/CMakeLists.txt", "engine/CMakePresets.json", "engine/vcpkg.json", "engine/coresdk.pin", "scripts/verify/cpp_net.mjs", "scripts/verify/net_proxy.mjs", "scripts/web/browser_launch.mjs"],
     },
   },
+  // A C++ server, a native client and the browser client playing together on 127.0.0.1 (timed: real time).
+  {
+    name: "cpp_net_game",
+    pool: "timing",
+    needs: ["cpp_native", "cpp_web_page"],
+    run: ["node", "scripts/verify/cpp_net_game.mjs"],
+    whenChanged: {
+      paths: ["engine/retreat_engine_netcore/**", "engine/retreat_engine_net/**", "engine/retreat_engine_api/**", "engine/retreat_engine_core/**", "engine/retreat_engine_platform/**", "engine/sandbox/**", "engine/CMakeLists.txt", "engine/CMakePresets.json", "engine/vcpkg.json", "engine/coresdk.pin", "web/index_cpp.html", "scripts/web/**", "scripts/verify/cpp_net_game.mjs", "scripts/verify/cpp_net_game/**"],
+    },
+  },
   { name: "fmt", pool: "tool", mode: "both", run: ["cargo", "fmt", "--all", "--check"] },
   { name: "node_tests", pool: "tool", run: ["node", "--test", "scripts/web/*.test.mjs", "scripts/checks/*.test.mjs", "scripts/dev/*.test.mjs"] },
   { name: "build", pool: "cargo", uses: ["target-debug"], run: ["cargo", "build", "-p", "retreat_sandbox"] },

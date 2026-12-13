@@ -1,9 +1,9 @@
 // Joining and playing: the handshake and input cases of tests/engine/net_harness.rs that need no physics, and the
 // net commands.
+#include <gtest/gtest.h>
+
 #include <string>
 #include <vector>
-
-#include <gtest/gtest.h>
 
 #include "retreat_engine_core/engine_log.hpp"
 #include "test_game.hpp"

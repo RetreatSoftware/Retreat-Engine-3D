@@ -68,18 +68,18 @@ struct RefusalCounter {
 
 std::array<RefusalCounter, 13> refusal_counters(const ServerStats& stats) {
     return {{{.name = "datagrams_muted", .count = stats.datagrams_muted},
-        {.name = "datagrams_too_large", .count = stats.datagrams_too_large},
-        {.name = "datagrams_rate_limited", .count = stats.datagrams_rate_limited},
-        {.name = "datagrams_wrong_channel", .count = stats.datagrams_wrong_channel},
-        {.name = "inputs_rate_limited", .count = stats.inputs_rate_limited},
-        {.name = "inputs_bad_shape", .count = stats.inputs_bad_shape},
-        {.name = "inputs_bad_tick", .count = stats.inputs_bad_tick},
-        {.name = "tokens_too_long", .count = stats.tokens_too_long},
-        {.name = "connections_muted", .count = stats.connections_muted},
-        {.name = "connections_kicked", .count = stats.connections_kicked},
-        {.name = "connections_refused_full", .count = stats.connections_refused_full},
-        {.name = "join_timeouts", .count = stats.join_timeouts},
-        {.name = "identity_denied", .count = stats.identity_denied}}};
+             {.name = "datagrams_too_large", .count = stats.datagrams_too_large},
+             {.name = "datagrams_rate_limited", .count = stats.datagrams_rate_limited},
+             {.name = "datagrams_wrong_channel", .count = stats.datagrams_wrong_channel},
+             {.name = "inputs_rate_limited", .count = stats.inputs_rate_limited},
+             {.name = "inputs_bad_shape", .count = stats.inputs_bad_shape},
+             {.name = "inputs_bad_tick", .count = stats.inputs_bad_tick},
+             {.name = "tokens_too_long", .count = stats.tokens_too_long},
+             {.name = "connections_muted", .count = stats.connections_muted},
+             {.name = "connections_kicked", .count = stats.connections_kicked},
+             {.name = "connections_refused_full", .count = stats.connections_refused_full},
+             {.name = "join_timeouts", .count = stats.join_timeouts},
+             {.name = "identity_denied", .count = stats.identity_denied}}};
 }
 
 // Sets NetCommandSender for one command, also when the command throws.
@@ -187,9 +187,10 @@ bool NetServer::apply(World& world, ConnectionId id, Verdict verdict) {
     count_refusal(stats_, verdict.refusal);
     if (verdict.kind == VerdictKind::Disconnect) {
         ++stats_.connections_kicked;
-        engine_core::log_info(world,
+        engine_core::log_info(
+            world,
             std::format("net server: connection {} disconnected after repeated violations (limits are ServerLimits)",
-                id));
+                        id));
         drop(world, id, GoodbyeReason::Kicked);
     }
     return false;
@@ -210,12 +211,13 @@ void NetServer::before_tick(World& world) {
         if (const auto* connected = std::get_if<engine_net::ServerConnected>(&event)) {
             if (connections_.size() >= limits_.max_connections) {
                 ++stats_.connections_refused_full;
-                engine_core::log_info(world,
-                    std::format("net server: connection {} refused: {} connections are open (`max_connections`)",
-                        connected->connection, connections_.size()));
+                engine_core::log_info(
+                    world, std::format("net server: connection {} refused: {} connections are open (`max_connections`)",
+                                       connected->connection, connections_.size()));
                 drop(world, connected->connection, GoodbyeReason::ServerFull);
             } else {
-                connections_.insert_or_assign(connected->connection,
+                connections_.insert_or_assign(
+                    connected->connection,
                     Connection{.guard = ConnectionGuard(next), .connected_at = next, .received = {}});
             }
         } else if (const auto* gone = std::get_if<engine_net::ServerDisconnected>(&event)) {
@@ -236,9 +238,10 @@ void NetServer::before_tick(World& world) {
     }
     for (const ConnectionId id : late) {
         ++stats_.join_timeouts;
-        engine_core::log_info(world,
+        engine_core::log_info(
+            world,
             std::format("net server: connection {} dropped: no accepted hello within {} ticks (`join_timeout_ticks`)",
-                id, limits_.join_timeout_ticks));
+                        id, limits_.join_timeout_ticks));
         drop(world, id, GoodbyeReason::JoinTimeout);
     }
 
@@ -278,9 +281,9 @@ void NetServer::after_tick() {
     for (const auto& [id, connection] : connections_) {
         if (connection.joined && !transport_->unreliable_backlogged(id)) {
             send(id, Channel::Unreliable,
-                State{.tick = tick_,
-                    .input_tick = connection.ran_input,
-                    .inputs_received = connection.received.through()});
+                 State{.tick = tick_,
+                       .input_tick = connection.ran_input,
+                       .inputs_received = connection.received.through()});
         }
     }
 }
@@ -326,8 +329,8 @@ void NetServer::handle_hello(World& world, std::uint64_t next, ConnectionId from
         }
         if (decision.verdict == NetIdentityVerdict::Deny) {
             ++stats_.identity_denied;
-            engine_core::log_info(world,
-                std::format("net server: connection {} denied by the identity check: {}", from, decision.reason));
+            engine_core::log_info(world, std::format("net server: connection {} denied by the identity check: {}", from,
+                                                     decision.reason));
             drop(world, from, GoodbyeReason::Denied);
             return;
         }
@@ -343,10 +346,11 @@ void NetServer::handle_hello(World& world, std::uint64_t next, ConnectionId from
                 drop(world, from, GoodbyeReason::Replaced);
                 return;
             }
-            engine_core::log_info(world,
+            engine_core::log_info(
+                world,
                 std::format("net server: player `{}` joined again as client {}; its older connection {} is closed "
                             "(one connection per player)",
-                    decision.player_id, from, *previous));
+                            decision.player_id, from, *previous));
             drop(world, *previous, GoodbyeReason::Replaced);
         }
         player_clients_.insert_or_assign(decision.player_id, from);
@@ -440,16 +444,17 @@ void NetServer::reject_line(std::string text) {
 }
 
 void install_server(engine_api::App& app, const ServerConfig& config,
-    std::unique_ptr<engine_net::ServerTransport> transport) {
+                    std::unique_ptr<engine_net::ServerTransport> transport) {
     for (const std::string& id : config.allowed_commands) {
         engine_api::allow_client_command(app, id);
     }
     engine_api::add_net_contract(app);
     app.insert_resource(NetServer(config, std::move(transport)));
-    app.add_system(engine_api::Schedule::FixedFirst, engine_api::system_desc("net.server_before_tick",
-                                                         &server_before_tick, {}, {}, {engine_api::net_receive_set}));
     app.add_system(
-        engine_api::Schedule::FixedLast, engine_api::system_desc("net.server_after_tick", &server_after_tick));
+        engine_api::Schedule::FixedFirst,
+        engine_api::system_desc("net.server_before_tick", &server_before_tick, {}, {}, {engine_api::net_receive_set}));
+    app.add_system(engine_api::Schedule::FixedLast,
+                   engine_api::system_desc("net.server_after_tick", &server_after_tick));
 }
 
 }  // namespace retreat::engine_netcore

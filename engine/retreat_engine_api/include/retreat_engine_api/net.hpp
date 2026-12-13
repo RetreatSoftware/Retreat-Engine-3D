@@ -8,12 +8,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
-#include <map>
 #include <utility>
 #include <vector>
 
@@ -78,8 +78,8 @@ struct NetInputTick {
 };
 
 enum class NetLink : std::uint8_t {
-    Offline,       // not a network client
-    Connecting,    // not welcomed yet
+    Offline,     // not a network client
+    Connecting,  // not welcomed yet
     Joined,
     Reconnecting,  // the connection dropped; the client is joining again
     Lost,          // the client gave up or the server ended it; `message` says why

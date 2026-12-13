@@ -1,7 +1,7 @@
 // The contract tests of retreat_engine_api/src/net.rs, and the one-tick messages.
-#include <gtest/gtest.h>
-
 #include "retreat_engine_api/net.hpp"
+
+#include <gtest/gtest.h>
 
 namespace retreat::engine_api {
 namespace {

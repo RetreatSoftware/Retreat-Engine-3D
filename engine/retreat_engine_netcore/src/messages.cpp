@@ -165,8 +165,8 @@ std::expected<ServerMessage, engine_net::WireError> decode_server_message(std::s
         message = state;
     } else if (tag == static_cast<std::uint8_t>(ServerTag::Goodbye)) {
         const std::uint8_t reason = reader.read_u8("goodbye.reason");
-        if (reason < static_cast<std::uint8_t>(GoodbyeReason::Replaced)
-            || reason > static_cast<std::uint8_t>(GoodbyeReason::JoinTimeout)) {
+        if (reason < static_cast<std::uint8_t>(GoodbyeReason::Replaced) ||
+            reason > static_cast<std::uint8_t>(GoodbyeReason::JoinTimeout)) {
             reader.fail("goodbye.reason", "is not a known reason");
         }
         message = Goodbye{.reason = static_cast<GoodbyeReason>(reason)};

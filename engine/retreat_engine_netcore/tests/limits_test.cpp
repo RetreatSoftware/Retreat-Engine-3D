@@ -1,10 +1,10 @@
 // The tests of net/limits.rs.
-#include <string>
-#include <vector>
+#include "retreat_engine_netcore/limits.hpp"
 
 #include <gtest/gtest.h>
 
-#include "retreat_engine_netcore/limits.hpp"
+#include <string>
+#include <vector>
 
 namespace retreat::engine_netcore {
 namespace {
@@ -101,7 +101,7 @@ TEST(Limits, RepeatOffendersAreMutedThenDisconnected) {
         EXPECT_EQ(guard.violation(limits, 22, Refusal::InputShape), refused(Refusal::InputShape));
     }
     EXPECT_EQ(guard.violation(limits, 22, Refusal::InputShape),
-        (Verdict{.kind = VerdictKind::Disconnect, .refusal = Refusal::InputShape}));
+              (Verdict{.kind = VerdictKind::Disconnect, .refusal = Refusal::InputShape}));
 }
 
 TEST(Limits, ViolationsSpreadOverManyWindowsNeverMute) {
@@ -125,8 +125,7 @@ TEST(Limits, InputContentIsCheckedForShapeAndTick) {
     const std::vector<std::string> long_line{std::string(limits.max_line_bytes + 1, 'x')};
     EXPECT_EQ(check_input_content(limits, 100, 100, long_line), Refusal::InputShape);
     EXPECT_EQ(check_input_content(limits, 100, 100 + limits.max_ticks_ahead + 1, ok), Refusal::InputTick);
-    EXPECT_EQ(
-        check_input_content(limits, 10'000, 10'000 - limits.max_ticks_behind - 1, ok), Refusal::InputTooOld);
+    EXPECT_EQ(check_input_content(limits, 10'000, 10'000 - limits.max_ticks_behind - 1, ok), Refusal::InputTooOld);
     EXPECT_EQ(check_input_content(limits, 100, UINT64_MAX, ok), Refusal::InputTick);
 }
 

@@ -20,7 +20,7 @@ namespace retreat::engine_netcore {
 
 // The defaults suit the 64 Hz fixed tick.
 struct ServerLimits {
-    std::uint64_t rate_window_ticks = 64;  // 64 = one second
+    std::uint64_t rate_window_ticks = 64;          // 64 = one second
     std::uint32_t max_datagrams_per_window = 384;  // four times steady play
     std::uint32_t max_datagram_burst = 1536;
     std::uint32_t max_inputs_per_window = 256;
@@ -103,14 +103,13 @@ private:
 };
 
 // InputShape when one tick's lines are too many or too long.
-[[nodiscard]] std::optional<Refusal> check_input_shape(
-    const ServerLimits& limits, std::span<const std::string> lines);
+[[nodiscard]] std::optional<Refusal> check_input_shape(const ServerLimits& limits, std::span<const std::string> lines);
 // InputTick when a message's inputs are not consecutive numbers from 1 up in ascending tick order, or one is later
 // than the message's tick or numbered above its newest: an honest client never sends that.
-[[nodiscard]] std::optional<Refusal> check_entry_ticks(
-    std::uint64_t message_tick, std::uint64_t newest, std::span<const InputEntry> entries);
+[[nodiscard]] std::optional<Refusal> check_entry_ticks(std::uint64_t message_tick, std::uint64_t newest,
+                                                       std::span<const InputEntry> entries);
 // Why an input's content is refused: its shape, or a tick too far from `next_tick`.
 [[nodiscard]] std::optional<Refusal> check_input_content(const ServerLimits& limits, std::uint64_t next_tick,
-    std::uint64_t tick, std::span<const std::string> lines);
+                                                         std::uint64_t tick, std::span<const std::string> lines);
 
 }  // namespace retreat::engine_netcore

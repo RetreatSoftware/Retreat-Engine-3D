@@ -1,10 +1,10 @@
 // Identity, one connection per player, rejoins and records (tests/engine/net_identity.rs).
+#include <gtest/gtest.h>
+
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
-
-#include <gtest/gtest.h>
 
 #include "retreat_engine_core/engine_install.hpp"
 #include "retreat_engine_core/store_install.hpp"
@@ -54,8 +54,7 @@ std::unique_ptr<NetHarness> waiting_harness(std::uint32_t clients) {
 }
 
 void identify(NetHarness& harness, std::size_t client, const std::string& name) {
-    ASSERT_TRUE(
-        engine_api::run_command_line(harness.client_app(client).world(), "net.identify " + name).has_value());
+    ASSERT_TRUE(engine_api::run_command_line(harness.client_app(client).world(), "net.identify " + name).has_value());
 }
 
 const Heard& heard(NetHarness& harness) {
@@ -117,7 +116,7 @@ TEST(Identity, APlayerWhoComesBackAfterLeavingIsAnnouncedAsARejoin) {
     // A new connection (a reload of the page) with the same login.
     const auto again = harness->network().connect();
     again->send(engine_net::Channel::Unreliable,
-        encode_client_message(Hello{.nonce = 77, .token = "bob", .resume_of = std::nullopt}));
+                encode_client_message(Hello{.nonce = 77, .token = "bob", .resume_of = std::nullopt}));
     ASSERT_TRUE(run_until(*harness, 100, [&] { return !heard(*harness).rejoined.empty(); }));
     EXPECT_EQ(heard(*harness).left, std::vector<std::uint32_t>{first});
     EXPECT_EQ(heard(*harness).rejoined.front().second, first);
@@ -129,15 +128,16 @@ TEST(Identity, OnlyTheServerKeepsRecords) {
     engine_api::App app;
     engine_core::install_engine_commands(app, 0);
     engine_core::install_engine_records(app, engine_core::RecordLocation{.files = false, .directory = {}});
-    const auto network = std::make_shared<engine_net::LoopbackNetwork>(
-        engine_net::LinkConditions{}, engine_net::LinkConditions{}, 1);
+    const auto network =
+        std::make_shared<engine_net::LoopbackNetwork>(engine_net::LinkConditions{}, engine_net::LinkConditions{}, 1);
     ASSERT_TRUE(app.world().try_resource<engine_store::RecordStore>() != nullptr);
-    install_client(app, ClientConfig{.margin_ticks = 2,
-                            .nonce = 1,
-                            .token = std::nullopt,
-                            .reconnect_window_ticks = 1,
-                            .reconnect_retry_ticks = 1},
-        [network] { return network->connect(); });
+    install_client(app,
+                   ClientConfig{.margin_ticks = 2,
+                                .nonce = 1,
+                                .token = std::nullopt,
+                                .reconnect_window_ticks = 1,
+                                .reconnect_retry_ticks = 1},
+                   [network] { return network->connect(); });
     EXPECT_EQ(app.world().try_resource<engine_store::RecordStore>(), nullptr);
 }
 
