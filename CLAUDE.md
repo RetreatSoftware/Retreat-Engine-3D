@@ -207,7 +207,7 @@ The C++ equivalent of "Verification" below. Same principles (everything is a com
 | Format | `node scripts/cpp/cpp.mjs format-check` (fix: `format`) | exists; gate `cpp_format`, also in `--fast` |
 | Unit tests, native | `node scripts/cpp/cpp.mjs test native-debug` (one preset: `build`, `test`) | exists; gate `cpp_native` |
 | Only the tests a change can reach | `node scripts/cpp/cpp.mjs test-changed` | exists; gate `cpp_changed`, in `--fast` |
-| Static analysis (owning memory, naming, bugprone) | `node scripts/cpp/cpp.mjs tidy` | exists; gate `cpp_tidy` |
+| Static analysis (owning memory, naming, bugprone) | `node scripts/cpp/cpp.mjs tidy` (`--no-cache`: check every file again) | exists; gate `cpp_tidy`; parallel, unchanged files that passed are skipped |
 | Unit tests, wasm (under node) | `node scripts/cpp/cpp.mjs test web-dev` | exists; gate `cpp_web` |
 | Memory and undefined behavior | `node scripts/cpp/cpp.mjs test native-asan` | exists; gate `cpp_asan`, risk medium and up |
 | Release builds (optimizer, `-Os` wasm) | `node scripts/cpp/cpp.mjs test native-release` and `test web-release` | exists; gates `cpp_release_native` and `cpp_release_web`, risk medium and up, and low when a `simulationMath` path changed |
@@ -218,6 +218,13 @@ The C++ equivalent of "Verification" below. Same principles (everything is a com
 | Determinism, native vs wasm | `state.hash` equal for one script on every preset that can run it (spike P proves the method with golden constants in unit tests) | unit-test goldens exist; the `assert.state_hash` script check is **to be added by E2/E3** |
 | Network | in-process loopback harness plus the real-transport scenarios and the loss, burst and outage gate (see "C++ network transport") | **to be added by N1/N6** |
 | Performance | `perf.frame_time` and the other `perf.*` / `assert.*` commands of "Verification" 7, and the physics benchmark `retreat_engine_physics_spike_bench` | commands **to be added by E2/E3**; the benchmark exists in the spike |
+
+**Tidy is checked per file and cached** (task Q2, 2026-12-13; the rule and why it cannot miss an error: CoreSDK `CLAUDE.md`
+"C++ tooling", "Fast tidy"): a file is re-checked when anything clang-tidy reads for it changed (itself, an include, its command, a
+`.clang-tidy`, the tool), on all 12 threads; passes are shared by every checkout on the PC (`C:/retreat-tools/tidy-cache`). So a
+planted error in a header fails every file that includes it, and a session's own run warms the queue's. Measured (engine, 214
+files, other sessions building): nothing changed 14 s, one source 57 s, a library header 95 s, `world.hpp` (66 includers) 93 s, no
+cache 436 s (was 19-30 min). `clang-analyzer-*` on the gtest files is nearly all of the full time.
 
 Rules for a C++ verify script:
 - Same format as the Rust ones (`.cmds`, one command per line, `wait_until`, `repeat_until`), same command ids: a ported script runs unchanged. A command a check needs and does not have yet is part of the task: add it with a test.
