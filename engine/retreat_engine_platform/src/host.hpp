@@ -12,6 +12,7 @@
 #include <string>
 
 #include "retreat_engine_api/app.hpp"
+#include "retreat_engine_assets/asset_server.hpp"
 #include "retreat_engine_core/app_runner.hpp"
 #include "retreat_engine_core/asset_source.hpp"
 #include "retreat_engine_core/command_script.hpp"
@@ -36,7 +37,8 @@ public:
     [[nodiscard]] static std::expected<std::unique_ptr<Host>, std::string> create(
         const engine_core::LaunchOptions& options, std::optional<ScriptSource> script,
         std::unique_ptr<engine_gpu::GpuDevice> device, bool presents, AddGamePlugins add_game_plugins,
-        std::unique_ptr<engine_core::AssetSource> assets = nullptr);
+        std::unique_ptr<engine_core::AssetSource> assets = nullptr,
+        std::unique_ptr<engine_assets::AssetBackend> backend = nullptr);
 
     // One display frame: serves one bridge request, runs the app's frame with the real time since the last frame
     // (0 for the first), settles the bridge request and publishes the script status when it changed.
@@ -58,7 +60,7 @@ private:
     [[nodiscard]] static std::expected<std::unique_ptr<Host>, std::string> create_unchecked(
         const engine_core::LaunchOptions& options, std::optional<ScriptSource> script,
         std::unique_ptr<engine_gpu::GpuDevice> device, bool presents, AddGamePlugins add_game_plugins,
-        std::unique_ptr<engine_core::AssetSource> assets);
+        std::unique_ptr<engine_core::AssetSource> assets, std::unique_ptr<engine_assets::AssetBackend> backend);
 
     Host() : runner_(app_) {}
 

@@ -1,5 +1,6 @@
 #include "retreat_engine_platform/render_host.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <string>
@@ -7,6 +8,7 @@
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/time.hpp"
+#include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/app_exit.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_log.hpp"
@@ -116,14 +118,41 @@ CommandResult resize_command(World& world, const CommandArgs& args) {
     return CommandOutcome::proceed();
 }
 
+// The world's meshes, seen by the default camera.
+void add_world_meshes(World& world, RenderHost& host) {
+    const auto& settings = world.resource<const RenderSettings>();
+    std::vector<engine_render::SceneItem> items;
+    std::vector<std::pair<std::string_view, engine_api::Entity>> drawables;
+    world.for_each_unordered<engine_assets::MeshRenderer>(
+        [&](engine_api::Entity entity, const engine_assets::MeshRenderer&) {
+            drawables.emplace_back(world.name_of(entity).value_or(std::string_view()), entity);
+        });
+    // By name, so a picture does not depend on the order entities were made in (unnamed ones keep storage order).
+    std::ranges::stable_sort(drawables, {}, [](const auto& drawable) { return drawable.first; });
+    for (const auto& [name, entity] : drawables) {
+        const auto& drawn = world.get<const engine_assets::MeshRenderer>(entity);
+        // A skinned mesh is placed by its model's root, its own node plays no part (glTF).
+        const engine_api::Entity placed = world.is_alive(drawn.placed_by) ? drawn.placed_by : entity;
+        if (const auto* transform = world.try_get<engine_api::GlobalTransform>(placed)) {
+            items.push_back({.mesh = drawn.mesh, .material = drawn.material, .transform = *transform});
+        }
+    }
+    host.meshes->add_to(*host.renderer, settings.camera, settings.light, items);
+}
+
 void add_scene(World& world, RenderHost& host) {
     const auto& settings = world.resource<const RenderSettings>();
     const std::uint64_t tick = world.resource<const engine_api::FixedTime>().tick();
     host.renderer->set_clear_color(settings.clear_r, settings.clear_g, settings.clear_b);
-    host.scene->add_to(*host.renderer, {.cube = settings.cube_shown,
-                                        .field = settings.field_shown,
-                                        .instances = settings.instances,
-                                        .angle = static_cast<float>(tick) * cube_turn_per_tick});
+    // A proof scene replaces the world's picture while it is on.
+    if (settings.cube_shown || settings.field_shown || settings.instances != 0) {
+        host.scene->add_to(*host.renderer, {.cube = settings.cube_shown,
+                                            .field = settings.field_shown,
+                                            .instances = settings.instances,
+                                            .angle = static_cast<float>(tick) * cube_turn_per_tick});
+    } else {
+        add_world_meshes(world, host);
+    }
     engine_ui::draw_ui(world, *host.renderer);
 }
 
@@ -174,6 +203,10 @@ void finish_snapshot(World& world, const ReadbackInbox::Entry& entry) {
     const engine_gpu::Pixels& pixels = entry.pixels;
     if (entry.epoch != pending.epoch()) {
         return;  // the wait for it timed out
+    }
+    if (!pixels.error.empty()) {
+        pending.fail("snapshot `" + name + "`: " + pixels.error);
+        return;
     }
     const std::vector<std::uint8_t> png = engine_gpu::encode_png(pixels);
     if (png.empty()) {
@@ -237,6 +270,7 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
     if (device != nullptr) {
         host.renderer = std::make_unique<engine_render::Renderer>(*device, default_render_width, default_render_height);
         host.scene = std::make_unique<engine_render::TestScene>(*device);
+        host.meshes = std::make_unique<engine_render::MeshScene>(*device);
     }
     host.device = std::move(device);
     world.insert_resource(std::move(host));
@@ -249,7 +283,9 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
                                  &test_instances_command);
     engine_api::register_command(app, "render.resize", "render.resize <width> <height>", &resize_command);
     engine_api::register_command(app, "render.benchmark", "render.benchmark <frames>", &benchmark_command);
-    app.declare_set(engine_api::Schedule::PostUpdate, engine_api::set_desc(std::string(render_systems_set)));
+    app.declare_set(
+        engine_api::Schedule::PostUpdate,
+        engine_api::set_desc(std::string(render_systems_set), {std::string(engine_api::transform_propagate_set)}));
     app.add_system(engine_api::Schedule::PostUpdate, engine_api::system_desc("render.draw_frame", &draw_frame, {}, {},
                                                                              {std::string(render_systems_set)}));
     app.add_system(engine_api::Schedule::PreUpdate,

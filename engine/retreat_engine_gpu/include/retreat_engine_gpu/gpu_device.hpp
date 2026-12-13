@@ -104,10 +104,14 @@ struct SurfaceTarget {
 /// How long a native device creation may take before it fails.
 inline constexpr std::uint32_t default_create_timeout_ms = 30000;
 
+/// How long a native read-back waits for the GPU before it reports an error.
+inline constexpr std::uint32_t default_read_timeout_ms = 30000;
+
 struct DeviceRequest {
     SurfaceTarget surface{};
     bool software = false;  // WARP / SwiftShader
     std::uint32_t timeout_ms = default_create_timeout_ms;
+    std::uint32_t read_timeout_ms = default_read_timeout_ms;
 };
 
 /// Called once with the device, or null and the reason. Synchronous natively; the browser calls it later.

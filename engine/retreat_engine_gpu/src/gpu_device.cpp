@@ -456,6 +456,11 @@ TextureId GpuDevice::create_texture(const TextureDesc& desc) {
             desc.width, desc.height, desc.mip_levels, desc.samples, msaa_samples));
         return {};
     }
+    if (desc.sampled && !desc.render_target && (desc.width > max_texture_size || desc.height > max_texture_size)) {
+        state_->fail(std::format("create_texture: {}x{} is over the sampled texture limit of {} (WebGL2)", desc.width,
+                                 desc.height, max_texture_size));
+        return {};
+    }
     const TextureId id = state_->textures.insert(desc);
     backend_->create_texture(id.index, desc);
     return id;

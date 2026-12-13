@@ -46,10 +46,20 @@ public:
     [[nodiscard]] Entity spawn();
     // A named entity; fails (Taken, Empty) and spawns nothing when the name is not free.
     [[nodiscard]] std::expected<Entity, NameError> spawn_named(std::string_view name);
-    // Returns false when `entity` was not alive. Frees its name.
+    // Returns false when `entity` was not alive. Frees its name. Its children are despawned first, depth first in
+    // child order (as Bevy), and it leaves its parent's list.
     bool despawn(Entity entity);
     [[nodiscard]] bool is_alive(Entity entity) const;
     [[nodiscard]] std::size_t entity_count() const;
+
+    // ---- hierarchy ----
+    // `child` becomes the last child of `parent` (leaving an earlier parent). FatalError on a dead entity, or when
+    // `parent` is `child` or one of its descendants.
+    void set_parent(Entity child, Entity parent);
+    // The null entity when there is none.
+    [[nodiscard]] Entity parent_of(Entity entity) const;
+    // In the order they were attached; a copy, so the caller may spawn and despawn while walking it.
+    [[nodiscard]] std::vector<Entity> children_of(Entity entity) const;
 
     // ---- names ----
     // Gives the entity this name (replacing its old one). Does not check uniqueness: commands call
@@ -195,6 +205,12 @@ private:
             return is_alive(entity) && registry().template all_of<std::remove_cv_t<Ts>...>(to_entt(entity));
         }
     }
+
+    // The hierarchy links of one entity; only World edits them, so both directions stay in step.
+    struct Family {
+        Entity parent{};
+        std::vector<Entity> children{};
+    };
 
     static entt::entity to_entt(Entity entity) {
         return entt::entity{entity.bits};

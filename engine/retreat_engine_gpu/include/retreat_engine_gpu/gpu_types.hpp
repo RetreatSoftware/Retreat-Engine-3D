@@ -19,6 +19,9 @@ inline constexpr std::uint32_t max_color_attachments = 4;
 inline constexpr std::uint32_t uniform_offset_alignment = 256;
 /// The largest uniform block a binding may expose (WebGL2's guaranteed MAX_UNIFORM_BLOCK_SIZE).
 inline constexpr std::uint32_t max_uniform_binding_size = 16384;
+/// The largest sampled texture (WebGL2's guaranteed MAX_TEXTURE_SIZE). Render targets are not limited by it: a window
+/// can be wider, and a WebGL2 context that draws one supports it.
+inline constexpr std::uint32_t max_texture_size = 2048;
 /// The only multisample counts (WebGPU's).
 inline constexpr std::uint32_t msaa_samples = 4;
 
@@ -71,6 +74,8 @@ struct SamplerDesc {
     Filter filter = Filter::Linear;
     Filter mip_filter = Filter::Linear;
     AddressMode address = AddressMode::Repeat;
+    /// The v (vertical) direction, when it differs from `address`.
+    std::optional<AddressMode> address_v{};
     /// Above 1 needs both filters linear.
     std::uint16_t max_anisotropy = 1;
     /// Set: a comparison sampler (`sampler_comparison`, for depth textures such as shadow maps).
@@ -237,6 +242,8 @@ struct Pixels {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::vector<std::uint8_t> rgba{};
+    /// Set instead of the pixels when the read-back failed.
+    std::string error{};
 };
 
 /// Live resources, for leak checks in tests.

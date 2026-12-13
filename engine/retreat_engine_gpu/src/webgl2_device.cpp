@@ -233,7 +233,7 @@ public:
         glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, min_filter_of(desc));
         glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, desc.filter == Filter::Linear ? GL_LINEAR : GL_NEAREST);
         glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, wrap_of(desc.address));
-        glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, wrap_of(desc.address));
+        glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, wrap_of(desc.address_v.value_or(desc.address)));
         if (desc.compare) {
             glSamplerParameteri(sampler, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
             glSamplerParameteri(sampler, GL_TEXTURE_COMPARE_FUNC, static_cast<GLint>(compare_of(*desc.compare)));

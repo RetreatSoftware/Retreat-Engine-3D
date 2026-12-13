@@ -10,6 +10,8 @@
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/input_actions.hpp"
+#include "retreat_engine_api/transform.hpp"
+#include "retreat_engine_assets/shapes.hpp"
 #include "retreat_engine_physics_cmd/physics_commands.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "tally.hpp"
@@ -47,7 +49,25 @@ api::CommandResult assert_input_hits_command(api::World& world, const api::Comma
     return api::CommandOutcome::proceed();
 }
 
+void spawn_scene(api::World& world) {
+    namespace assets = retreat::engine_assets;
+    const auto ground = world.spawn_named("sandbox_ground");
+    const auto cube = world.spawn_named("sandbox_cube");
+    if (!ground || !cube) {
+        return;
+    }
+    world.add<api::Transform>(*ground);
+    world.add<assets::MeshRenderer>(*ground,
+                                    assets::MeshRenderer{.mesh = assets::plane_mesh(8.0F),
+                                                         .material = assets::plain_material(0.30F, 0.50F, 0.30F)});
+    world.add<api::Transform>(*cube, api::Transform{.translation = {0.0F, 0.5F, 0.0F}});
+    world.add<assets::MeshRenderer>(
+        *cube,
+        assets::MeshRenderer{.mesh = assets::cube_mesh(1.0F), .material = assets::plain_material(0.49F, 0.56F, 1.0F)});
+}
+
 void add_sandbox_plugins(api::App& app) {
+    app.add_system(api::Schedule::Startup, api::system_desc("sandbox.spawn_scene", &spawn_scene));
     retreat::engine_physics_cmd::install_physics_commands(app);
     retreat::sandbox::install_tally(app);
     sandbox::install_ui_demo(app);

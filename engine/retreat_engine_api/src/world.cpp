@@ -24,9 +24,47 @@ bool World::despawn(Entity entity) {
     if (!is_alive(entity)) {
         return false;
     }
+    for (const Entity child : children_of(entity)) {
+        despawn(child);
+    }
+    if (const Entity parent = parent_of(entity); !parent.is_null()) {
+        std::erase(registry().get<Family>(to_entt(parent)).children, entity);
+    }
     clear_name(entity);
     registry().destroy(to_entt(entity));
     return true;
+}
+
+void World::set_parent(Entity child, Entity parent) {
+    require_alive(child, "set the parent of");
+    require_alive(parent, "give a child to");
+    for (Entity ancestor = parent; !ancestor.is_null(); ancestor = parent_of(ancestor)) {
+        if (ancestor == child) {
+            throw FatalError("cannot make " + describe(parent) + " the parent of " + describe(child) +
+                             ": it is that entity or one of its descendants");
+        }
+    }
+    if (const Entity old = parent_of(child); !old.is_null()) {
+        std::erase(registry().get<Family>(to_entt(old)).children, child);
+    }
+    registry().get_or_emplace<Family>(to_entt(child)).parent = parent;
+    registry().get_or_emplace<Family>(to_entt(parent)).children.push_back(child);
+}
+
+Entity World::parent_of(Entity entity) const {
+    if (!is_alive(entity)) {
+        return Entity{};
+    }
+    const Family* family = registry().try_get<Family>(to_entt(entity));
+    return family == nullptr ? Entity{} : family->parent;
+}
+
+std::vector<Entity> World::children_of(Entity entity) const {
+    if (!is_alive(entity)) {
+        return {};
+    }
+    const Family* family = registry().try_get<Family>(to_entt(entity));
+    return family == nullptr ? std::vector<Entity>{} : family->children;
 }
 
 bool World::is_alive(Entity entity) const {

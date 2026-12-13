@@ -238,7 +238,7 @@ std::expected<LaunchOptions, LaunchError> LaunchOptions::parse(std::span<const s
             options.sound = true;
         } else if (flag == "--commands" || flag == "--records-dir" || flag == "--server-offer-file" ||
                    flag == "--serve-web" || flag == "--connect" || flag == "--cert-hash" ||
-                   flag == "--identity-token") {
+                   flag == "--identity-token" || flag == "--assets") {
             auto value = reader.take_value(flag);
             if (!value) {
                 return std::unexpected(value.error());
@@ -253,6 +253,8 @@ std::expected<LaunchOptions, LaunchError> LaunchOptions::parse(std::span<const s
                 web_directory = *value;
             } else if (flag == "--connect") {
                 options.net = NetLaunch{.mode = NetLaunch::Mode::Client, .port = 0, .url = *value, .cert_hash = {}};
+            } else if (flag == "--assets") {
+                options.assets_folder = *value;
             } else if (flag == "--cert-hash") {
                 cert_hash = *value;
             } else {

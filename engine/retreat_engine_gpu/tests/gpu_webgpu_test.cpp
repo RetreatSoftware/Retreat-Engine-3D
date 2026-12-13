@@ -53,3 +53,28 @@ TEST(GpuDevice, a_render_target_is_sampled_the_way_up_it_was_drawn) {
 
 }  // namespace
 }  // namespace retreat::engine_gpu
+
+namespace retreat::engine_gpu {
+namespace {
+
+// With no time at all the picture may or may not be there; either way the caller hears once.
+TEST(GpuDevice, a_read_back_reports_exactly_once_even_past_its_time_limit) {
+    std::unique_ptr<GpuDevice> device;
+    create_webgpu_device({.software = true, .read_timeout_ms = 0},
+                         [&](std::unique_ptr<GpuDevice> created, const std::string&) { device = std::move(created); });
+    ASSERT_NE(device, nullptr);
+    const TextureId target = device->create_texture({.width = 64, .height = 64, .render_target = true});
+    device->render({.colors = {{.texture = target}}}, {});
+    int calls = 0;
+    Pixels pixels;
+    device->read_pixels(target, [&](Pixels done) {
+        ++calls;
+        pixels = std::move(done);
+    });
+    device.reset();
+    EXPECT_EQ(calls, 1);
+    EXPECT_NE(pixels.rgba.empty(), pixels.error.empty()) << "pixels or an error, not both";
+}
+
+}  // namespace
+}  // namespace retreat::engine_gpu

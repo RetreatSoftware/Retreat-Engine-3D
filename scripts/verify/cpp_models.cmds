@@ -1,0 +1,13 @@
+# The games' own art (task R2): a skinned character in its rest pose with a shared palette texture, and items with
+# embedded textures, seen on the sandbox's ground. Open both PNGs.
+model.spawn human models/character/body/character_skinned.glb -0.6 0 2 1.2
+model.spawn shield models/items/round_shield.glb 0.8 0.8 2 1.5
+model.spawn sword models/items/short_sword.glb 1.8 0.8 2 1.5
+model.spawn shirt models/items/chain_shirt.glb 3 0 1 1.2
+assert.entity_exists human
+snapshot cpp_models
+# Changing one model's material leaves the other users of the same file alone.
+model.spawn human_twin models/character/body/character_skinned.glb -2.2 0 2 1.2
+material.set_color human 1 0.4 0.4
+snapshot cpp_models_tinted
+quit

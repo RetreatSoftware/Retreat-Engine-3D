@@ -5,13 +5,17 @@
 #include <SDL3/SDL_main.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <print>
+#include <stop_token>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -83,13 +87,19 @@ std::unexpected<engine_core::AssetError> read_failed(std::string message) {
         engine_core::AssetError{.code = engine_core::AssetErrorCode::ReadFailed, .message = std::move(message)});
 }
 
+// `--assets`, else `assets` under RETREAT_ASSET_ROOT or the executable's folder.
+std::filesystem::path asset_folder_of(const engine_core::LaunchOptions& options) {
+    if (options.assets_folder) {
+        return utf8_path(*options.assets_folder);
+    }
+    const char* root = SDL_getenv("RETREAT_ASSET_ROOT");
+    const char* base = root != nullptr ? root : SDL_GetBasePath();
+    return utf8_path(base != nullptr ? base : ".") / "assets";
+}
+
 class FileAssetSource final : public engine_core::AssetSource {
 public:
-    FileAssetSource() {
-        const char* root = SDL_getenv("RETREAT_ASSET_ROOT");
-        const char* base = root != nullptr ? root : SDL_GetBasePath();
-        folder_ = utf8_path(base != nullptr ? base : ".") / "assets";
-    }
+    explicit FileAssetSource(std::filesystem::path folder) : folder_(std::move(folder)) {}
 
     std::shared_ptr<engine_core::AssetLoad> load(const engine_core::AssetLocation& location) override {
         auto load = std::make_shared<engine_core::AssetLoad>();
@@ -118,6 +128,53 @@ private:
 };
 
 using Clock = std::chrono::steady_clock;
+
+// Reads and imports on its own thread, so a large model never holds up a frame.
+class WorkerAssetBackend : public engine_assets::AssetBackend {
+public:
+    explicit WorkerAssetBackend(std::string folder)
+        : read_(engine_assets::folder_reader(std::move(folder))),
+          thread_([this](const std::stop_token& stop) { work(stop); }) {}
+
+    void start(engine_assets::AssetRequest request) override {
+        {
+            const std::scoped_lock lock(mutex_);
+            requests_.push_back(std::move(request));
+        }
+        asked_.notify_one();
+    }
+
+    std::vector<engine_assets::AssetResult> poll() override {
+        const std::scoped_lock lock(mutex_);
+        return std::exchange(results_, {});
+    }
+
+private:
+    void work(const std::stop_token& stop) {
+        while (true) {
+            engine_assets::AssetRequest request;
+            {
+                std::unique_lock lock(mutex_);
+                if (!asked_.wait(lock, stop, [this] { return !requests_.empty(); })) {
+                    return;
+                }
+                request = std::move(requests_.front());
+                requests_.pop_front();
+            }
+            engine_assets::AssetResult result = engine_assets::load_asset(request, read_);
+            const std::scoped_lock lock(mutex_);
+            results_.push_back(std::move(result));
+        }
+    }
+
+    engine_assets::FileReader read_;
+    std::mutex mutex_;
+    std::condition_variable_any asked_;
+    std::deque<engine_assets::AssetRequest> requests_;
+    std::vector<engine_assets::AssetResult> results_;
+    // Last: stopped and joined before what it uses goes.
+    std::jthread thread_;
+};
 
 int fail(int code, const std::string& message) {
     std::println(stderr, "{}", message);
@@ -218,8 +275,10 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
             }
         }
         if (code == 0) {
+            const std::filesystem::path folder = asset_folder_of(*options);
             auto host = Host::create(*options, std::move(script), std::move(device), window != nullptr,
-                                     add_game_plugins, std::make_unique<FileAssetSource>());
+                                     add_game_plugins, std::make_unique<FileAssetSource>(folder),
+                                     std::make_unique<WorkerAssetBackend>(utf8_text(folder)));
             if (!host) {
                 code = fail(1, "launch: " + host.error());
             } else {

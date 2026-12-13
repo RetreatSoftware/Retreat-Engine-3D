@@ -168,8 +168,10 @@ struct PresentState {
 
 class WebGpuBackend final : public GpuBackend {
 public:
-    WebGpuBackend(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, std::shared_ptr<ErrorLog> errors)
-        : instance_(instance),
+    WebGpuBackend(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, std::shared_ptr<ErrorLog> errors,
+                  std::uint32_t read_timeout_ms)
+        : read_timeout_ms_(read_timeout_ms),
+          instance_(instance),
           adapter_(adapter),
           device_(device),
           queue_(wgpuDeviceGetQueue(device)),
@@ -313,7 +315,7 @@ public:
         sampler.mipmapFilter =
             desc.mip_filter == Filter::Linear ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest;
         sampler.addressModeU = address_of(desc.address);
-        sampler.addressModeV = address_of(desc.address);
+        sampler.addressModeV = address_of(desc.address_v.value_or(desc.address));
         sampler.maxAnisotropy = desc.max_anisotropy;
         if (desc.compare) {
             sampler.compare = compare_of(*desc.compare);
@@ -632,15 +634,13 @@ public:
         struct Read {
             WGPUBuffer buffer;
             std::uint32_t width, height, row;
-            std::function<void(Pixels)> done;
+            // Emptied by whoever calls it first: the callback, or the time limit. So `done` runs exactly once.
+            std::shared_ptr<std::function<void(Pixels)>> done;
             std::shared_ptr<ErrorLog> errors;
         };
-        auto read = std::make_unique<Read>(Read{.buffer = buffer,
-                                                .width = width,
-                                                .height = height,
-                                                .row = row,
-                                                .done = std::move(done),
-                                                .errors = errors_});
+        const auto pending = std::make_shared<std::function<void(Pixels)>>(std::move(done));
+        auto read = std::make_unique<Read>(
+            Read{.buffer = buffer, .width = width, .height = height, .row = row, .done = pending, .errors = errors_});
         WGPUBufferMapCallbackInfo info = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
 #ifdef __EMSCRIPTEN__
         info.mode = WGPUCallbackMode_AllowSpontaneous;
@@ -662,17 +662,27 @@ public:
                 }
                 wgpuBufferUnmap(read_back->buffer);
             } else {
-                read_back->errors->add("readback failed: " + string_of(message));
+                pixels.error = "readback failed: " + string_of(message);
             }
             wgpuBufferRelease(read_back->buffer);
-            read_back->done(std::move(pixels));
+            if (const auto call = std::exchange(*read_back->done, nullptr)) {
+                if (!pixels.error.empty()) {
+                    read_back->errors->add(pixels.error);
+                }
+                call(std::move(pixels));
+            }
         };
         info.userdata1 = read.release();  // NOLINT: owned by the callback, which always runs once
         const WGPUFuture future = wgpuBufferMapAsync(buffer, WGPUMapMode_Read, 0, desc.size, info);
 #ifdef __EMSCRIPTEN__
         static_cast<void>(future);
 #else
-        wait(future);
+        // A hung GPU never calls back: give up, and tell whoever waits for the picture.
+        if (!wait(future, read_timeout_ms_)) {
+            if (const auto call = std::exchange(*pending, nullptr)) {
+                call(Pixels{.error = std::format("the GPU did not return the picture within {} ms", read_timeout_ms_)});
+            }
+        }
 #endif
     }
 
@@ -784,15 +794,15 @@ private:
     }
 
 #ifndef __EMSCRIPTEN__
-    void wait(WGPUFuture future) {
+    [[nodiscard]] bool wait(WGPUFuture future, std::uint32_t timeout_ms) {
         WGPUFutureWaitInfo info{.future = future, .completed = false};
-        constexpr std::uint64_t timeout_ns = 30'000'000'000ULL;
-        if (wgpuInstanceWaitAny(instance_, 1, &info, timeout_ns) != WGPUWaitStatus_Success) {
-            errors_->add("waiting for the GPU failed or took over 30 s");
-        }
+        const std::uint64_t timeout_ns = std::uint64_t{timeout_ms} * 1'000'000ULL;
+        return wgpuInstanceWaitAny(instance_, 1, &info, timeout_ns) == WGPUWaitStatus_Success;
     }
 #endif
 
+    // Native only: a browser never blocks on the GPU.
+    [[maybe_unused]] std::uint32_t read_timeout_ms_;
     WGPUInstance instance_;
     WGPUAdapter adapter_;
     WGPUDevice device_;
@@ -886,8 +896,8 @@ void on_device(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView
         return;  // timed out
     }
     if (status == WGPURequestDeviceStatus_Success) {
-        creation->backend =
-            std::make_unique<WebGpuBackend>(creation->instance, creation->adapter, device, creation->errors);
+        creation->backend = std::make_unique<WebGpuBackend>(creation->instance, creation->adapter, device,
+                                                            creation->errors, creation->request.read_timeout_ms);
 #ifdef __EMSCRIPTEN__
         // Only now: a surface claims the canvas, and a claimed canvas gives the WebGL2 fallback no context.
         creation->surface = create_surface(creation->instance, creation->request.surface);

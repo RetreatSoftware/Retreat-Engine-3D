@@ -103,6 +103,8 @@ struct LaunchOptions {
     // `--no-render` (needs --headless): no GPU at all, nothing is drawn and `snapshot` fails. For processes that
     // only simulate (a server, a network-check client).
     bool no_render = false;
+    // `--assets <dir>`: where relative asset paths start (natively; default: what the app passes to `launch`).
+    std::optional<std::string> assets_folder;
     // `--software-renderer`: the CPU fallback GPU adapter (WARP on Windows), for machines without a GPU.
     bool software_renderer = false;
     // `--real-time`: a command script runs one line per fixed tick of REAL time instead of as fast as frames come

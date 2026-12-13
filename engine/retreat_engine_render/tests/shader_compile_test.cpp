@@ -10,6 +10,7 @@
 
 #include "gpu_shaders_generated.hpp"
 #include "render_shaders_generated.hpp"
+#include "retreat_engine_render/mesh_scene.hpp"
 #include "retreat_engine_render/renderer.hpp"
 #include "retreat_engine_render/test_scene.hpp"
 
@@ -17,7 +18,8 @@ namespace retreat::engine_render {
 namespace {
 
 std::vector<engine_gpu::ShaderSource> engine_shaders() {
-    return {engine_gpu::present_shader(), mesh_shader(), shadow_depth_shader(), instanced_shader()};
+    return {engine_gpu::present_shader(), mesh_shader(), shadow_depth_shader(), instanced_shader(),
+            scene_mesh_shader()};
 }
 
 std::string compile_glsl(EShLanguage stage, const std::string& source) {
@@ -56,6 +58,58 @@ TEST(EngineShaders, the_whole_scene_draws_on_the_software_adapter_without_an_err
     device->read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
     EXPECT_EQ(device->error(), "");
     EXPECT_EQ(pixels.width, 64U);
+}
+
+// Every alpha mode, a mirrored and a double-sided mesh, a texture that is there and one still loading.
+TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
+    std::unique_ptr<engine_gpu::GpuDevice> device;
+    engine_gpu::create_webgpu_device({.software = true}, [&](std::unique_ptr<engine_gpu::GpuDevice> created,
+                                                             const std::string&) { device = std::move(created); });
+    ASSERT_NE(device, nullptr);
+    Renderer renderer(*device, 64, 48);
+    MeshScene scene(*device);
+
+    auto mesh = std::make_shared<engine_assets::MeshAsset>();
+    mesh->vertices = {{.position = {-5, -5, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}},
+                      {.position = {5, -5, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}},
+                      {.position = {0, 5, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}}};
+    mesh->indices = {0, 1, 2};
+    auto texture = std::make_shared<engine_assets::TextureAsset>();
+    texture->state = engine_assets::AssetState::Ready;
+    texture->levels = engine_gpu::mip_chain(2, 2, std::vector<std::uint8_t>(16, 255));
+    std::vector<SceneItem> items;
+    for (const auto mode :
+         {engine_assets::AlphaMode::Opaque, engine_assets::AlphaMode::Mask, engine_assets::AlphaMode::Blend}) {
+        auto material = std::make_shared<engine_assets::MaterialAsset>();
+        material->alpha_mode = mode;
+        material->double_sided = mode == engine_assets::AlphaMode::Mask;
+        material->base_texture.texture = texture;
+        material->emissive_texture.texture = std::make_shared<engine_assets::TextureAsset>();
+        items.push_back({.mesh = mesh, .material = material});
+    }
+    items[0].transform.linear.row0.x = -1.0F;
+    scene.add_to(renderer, {.eye = {0, 0, 5}}, {}, items);
+    renderer.render_frame();
+    engine_gpu::Pixels pixels;
+    device->read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
+    device->end_frame();
+    ASSERT_EQ(device->error(), "");
+    const std::size_t middle = (std::size_t{24} * 64 + 32) * 4;
+    ASSERT_GT(pixels.rgba.size(), middle);
+    EXPECT_GT(pixels.rgba[middle], 100U) << "the white triangle is lit";
+    EXPECT_EQ(scene.uploaded_meshes(), 1U);
+    EXPECT_EQ(scene.uploaded_textures(), 1U);
+    EXPECT_TRUE(texture->levels.empty()) << "the pixels moved to the GPU";
+
+    items.clear();
+    mesh.reset();
+    texture.reset();
+    scene.add_to(renderer, {}, {}, items);
+    renderer.render_frame();
+    device->end_frame();
+    EXPECT_EQ(scene.uploaded_meshes(), 0U);
+    EXPECT_EQ(scene.uploaded_textures(), 0U);
+    EXPECT_EQ(device->error(), "");
 }
 
 }  // namespace

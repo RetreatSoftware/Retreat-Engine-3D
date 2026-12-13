@@ -1,6 +1,7 @@
 #include "retreat_engine_core/engine_install.hpp"
 
 #include "retreat_engine_api/simulation_rng.hpp"
+#include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/app_exit.hpp"
 #include "retreat_engine_core/builtin_commands.hpp"
 #include "retreat_engine_core/command_script.hpp"
@@ -20,6 +21,11 @@ void install_once(engine_api::App& app, std::uint64_t seed) {
     world.insert_resource(engine_api::SimulationRng::from_seed(seed));
     // Physics and input order against this set in every app, with or without a script, so it always exists.
     app.declare_set(engine_api::Schedule::FixedUpdate, engine_api::set_desc(std::string(command_script_set)));
+    const std::string propagate(engine_api::transform_propagate_set);
+    app.declare_set(engine_api::Schedule::PostUpdate, engine_api::set_desc(propagate));
+    app.add_system(
+        engine_api::Schedule::PostUpdate,
+        engine_api::system_desc("transform.propagate_system", &engine_api::propagate_transforms, {}, {}, {propagate}));
     install_builtin_commands(app);
 }
 

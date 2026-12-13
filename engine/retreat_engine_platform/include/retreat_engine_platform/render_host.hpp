@@ -17,6 +17,7 @@
 
 #include "retreat_engine_api/app.hpp"
 #include "retreat_engine_gpu/gpu_device.hpp"
+#include "retreat_engine_render/mesh_scene.hpp"
 #include "retreat_engine_render/renderer.hpp"
 #include "retreat_engine_render/test_scene.hpp"
 
@@ -27,11 +28,15 @@ inline constexpr std::uint32_t default_render_width = 1280;
 inline constexpr std::uint32_t default_render_height = 720;
 
 struct RenderSettings {
-    // sRGB 0-1.
-    float clear_r = 0.05F;
-    float clear_g = 0.07F;
-    float clear_b = 0.10F;
-    bool cube_shown = true;
+    // sRGB 0-1. The Rust build's background (Bevy's default).
+    float clear_r = 43.0F / 255.0F;
+    float clear_g = 44.0F / 255.0F;
+    float clear_b = 47.0F / 255.0F;
+    // How the world's meshes are seen and lit, until cameras and lights are components (task R3).
+    engine_render::SceneCamera camera{};
+    engine_render::SceneLight light{};
+    // Proof scenes; while one is on it replaces the world's picture.
+    bool cube_shown = false;
     // The proof scene (meshes, textures, shadows) and how many instanced cubes it adds.
     bool field_shown = false;
     std::uint32_t instances = 0;
@@ -62,6 +67,7 @@ struct RenderHost {
     bool presents = false;
     std::unique_ptr<engine_render::Renderer> renderer;
     std::unique_ptr<engine_render::TestScene> scene;
+    std::unique_ptr<engine_render::MeshScene> meshes;
     // The first GPU error was already reported to the script.
     bool error_reported = false;
 };

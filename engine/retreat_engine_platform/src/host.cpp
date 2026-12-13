@@ -6,6 +6,9 @@
 #include "bridge.hpp"
 #include "network.hpp"
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_assets/asset_commands.hpp"
+#include "retreat_engine_assets/fetch_backend.hpp"
+#include "retreat_engine_assets/source_fetcher.hpp"
 #include "retreat_engine_audio/audio.hpp"
 #include "retreat_engine_core/app_exit.hpp"
 #include "retreat_engine_core/command_script.hpp"
@@ -25,10 +28,11 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create(const engine_core
                                                                std::optional<ScriptSource> script,
                                                                std::unique_ptr<engine_gpu::GpuDevice> device,
                                                                bool presents, AddGamePlugins add_game_plugins,
-                                                               std::unique_ptr<engine_core::AssetSource> assets) {
+                                                               std::unique_ptr<engine_core::AssetSource> assets,
+                                                               std::unique_ptr<engine_assets::AssetBackend> backend) {
     try {
         return create_unchecked(options, std::move(script), std::move(device), presents, add_game_plugins,
-                                std::move(assets));
+                                std::move(assets), std::move(backend));
     } catch (const std::exception& error) {
         // A start-up FatalError (duplicate command id, bad registration, a throwing Startup system) ends here with its
         // message instead of std::terminate.
@@ -39,11 +43,21 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create(const engine_core
 std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     const engine_core::LaunchOptions& options, std::optional<ScriptSource> script,
     std::unique_ptr<engine_gpu::GpuDevice> device, bool presents, AddGamePlugins add_game_plugins,
-    std::unique_ptr<engine_core::AssetSource> assets) {
+    std::unique_ptr<engine_core::AssetSource> assets, std::unique_ptr<engine_assets::AssetBackend> backend) {
     std::unique_ptr<Host> host(new Host());  // NOLINT(cppcoreguidelines-owning-memory): private constructor
     engine_api::App& app = host->app_;
     engine_core::install_engine_commands(app, options.seed);
     app.insert_resource(options);
+    // Models and textures: the platform's loader thread; without one (the browser, tests) they are fetched through the
+    // app's asset source, or read from the assets folder.
+    if (backend == nullptr && assets != nullptr) {
+        backend = std::make_unique<engine_assets::FetchingAssetBackend>(
+            std::make_unique<engine_assets::SourceFetcher>(*assets));
+    } else if (backend == nullptr) {
+        backend = std::make_unique<engine_assets::SyncAssetBackend>(
+            engine_assets::folder_reader(options.assets_folder.value_or("assets")));
+    }
+    engine_assets::install_asset_commands(app, std::move(backend), has_file_system);
     install_render_host(app, std::move(device), presents);
     engine_input::install_input(app);
     // A run nobody watches opens no sound device unless --sound asks for it.

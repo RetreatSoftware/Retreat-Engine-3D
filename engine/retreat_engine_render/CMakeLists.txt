@@ -2,10 +2,12 @@
 # Target independent: it sees only the GpuDevice interface. Task R1.
 find_package(glm CONFIG REQUIRED)
 
-retreat_add_library(retreat_engine_render src/render_graph.cpp src/renderer.cpp src/test_scene.cpp)
+retreat_add_library(retreat_engine_render src/render_graph.cpp src/renderer.cpp src/test_scene.cpp
+    src/mesh_scene.cpp)
 retreat_embed_shaders(retreat_engine_render NAMESPACE retreat::engine_render HEADER render_shaders_generated.hpp
-                      SHADERS shaders/mesh.wgsl shaders/shadow_depth.wgsl shaders/instanced.wgsl)
-target_link_libraries(retreat_engine_render PUBLIC retreat_engine_gpu PRIVATE glm::glm)
+                      SHADERS shaders/mesh.wgsl shaders/shadow_depth.wgsl shaders/instanced.wgsl
+                              shaders/scene_mesh.wgsl)
+target_link_libraries(retreat_engine_render PUBLIC retreat_engine_gpu retreat_engine_assets PRIVATE glm::glm)
 
 if(RETREAT_ENGINE_BUILD_TESTS)
     set(render_tests tests/render_graph_test.cpp)

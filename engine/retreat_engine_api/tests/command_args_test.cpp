@@ -8,7 +8,10 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <nlohmann/json.hpp>
+
+#include "retreat_engine_api/float_text.hpp"
 
 namespace retreat::engine_api {
 namespace {
@@ -190,6 +193,19 @@ TEST(CommandParse, the_extreme_values_of_each_signed_width_parse) {
     EXPECT_EQ(*largest, 127);
     EXPECT_FALSE(wait_args({"128"}).parse<std::int8_t>(0, "n").has_value());
     EXPECT_TRUE(wait_args({"-128"}).parse<std::int8_t>(0, "n").has_value());
+}
+
+}  // namespace
+}  // namespace retreat::engine_api
+
+namespace retreat::engine_api {
+namespace {
+
+TEST(CommandArgs, float_text_is_written_as_rust_writes_it) {
+    EXPECT_EQ(float_text(0.0F), "0");
+    EXPECT_EQ(float_text(-2.5F), "-2.5");
+    EXPECT_EQ(float_text(0.001F), "0.001");
+    EXPECT_EQ(float_text(std::numeric_limits<float>::quiet_NaN()), "NaN");
 }
 
 }  // namespace
