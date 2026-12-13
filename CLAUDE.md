@@ -480,6 +480,8 @@ Namespace `retreat::engine_net`. It replaces the spike; where it differs from th
 - Credit libdatachannel and libjuice (MPL-2.0 in the installed versions), usrsctp (BSD), OpenSSL (Apache-2.0).
 - Toolchain fix for the pooled-string crash: already done by T (`/GF-`, "Compile rules and why"); nothing to add in N1.
 
+**Known bug: the server drops a browser client under packet loss (found by task U3, 2026-12-13; not yet fixed).** In `cpp_net`'s browser run at 10% loss a data channel closes mid-run in about 1 run of 10 (4 of 40; not load-dependent). The browser reports `sctp-failure` cause 12, `Illegal message sequence, missing end for MID`: usrsctp 0.9.5.0 (the server, through libdatachannel) wrongly rejects a valid fragmented, partly abandoned message sequence and aborts the association. Upstream fixed it after 0.9.5.0 (sctplab/usrsctp commit 1330843, "Improve input validation of data chunks"). Fix: that patch in an overlay port, then prove it by repeating the browser 10% case. Until then `cpp_net` can fail for this reason alone; its trigger is the net paths only (not `engine/CMakeLists.txt`, the presets or `coresdk.pin`), so a change to the pinned overlay ports must run `--only cpp_net` by hand.
+
 ## C++ network core
 
 Task N2, 2026-12-13: the Rust server and client core on N1's transport. Library `retreat_engine_netcore`

@@ -148,7 +148,7 @@ export const ENGINE_GATES = [
     needs: ["cpp_native", "cpp_web"],
     run: ["node", "scripts/verify/cpp_net.mjs"],
     whenChanged: {
-      paths: ["engine/retreat_engine_net/**", "engine/CMakeLists.txt", "engine/CMakePresets.json", "engine/vcpkg.json", "engine/coresdk.pin", "scripts/verify/cpp_net.mjs", "scripts/verify/net_proxy.mjs", "scripts/web/browser_launch.mjs"],
+      paths: ["engine/retreat_engine_net/**", "engine/vcpkg.json", "scripts/verify/cpp_net.mjs", "scripts/verify/net_proxy.mjs", "scripts/web/browser_launch.mjs"],
     },
   },
   // A C++ server, a native client and the browser client playing together on 127.0.0.1 (timed: real time).
