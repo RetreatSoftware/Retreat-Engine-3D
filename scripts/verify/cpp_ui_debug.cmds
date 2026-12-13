@@ -1,0 +1,24 @@
+# Debug panels (ids ending in `_test`) are hidden until F1 (ui.toggle_debug), and the text and crosshair widgets.
+# Run: retreat_sandbox --headless --commands scripts/verify/cpp_ui_debug.cmds
+# Expected pictures:
+#   cpp_ui_debug_hidden.png: the toolbar only; a crosshair in the middle with a line of text below it.
+#   cpp_ui_debug_shown.png:  also the "Debug" panel with a "Ping" button at the top right.
+ui.set_text demo_text Press F1 for the debug panels
+ui.show_widget demo_text
+ui.set_panel demo_text 0 0 0 0.6
+ui.show_widget demo_cross
+assert.ui_debug hidden
+assert.ui_panel_state demo_test shown
+wait 3
+snapshot cpp_ui_debug_hidden
+input.tap F1
+wait 2
+assert.ui_debug shown
+ui.press demo_test ping
+wait 2
+assert.sandbox_demo_presses 1
+snapshot cpp_ui_debug_shown
+input.tap F1
+wait 2
+assert.ui_debug hidden
+quit

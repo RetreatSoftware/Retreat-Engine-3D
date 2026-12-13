@@ -1,0 +1,11 @@
+# The browser canvas follows the window and the UI lays out again (task U1). Browser only:
+#   node scripts/web/run_in_browser.mjs scripts/verify/cpp_ui_resize.cmds --web-dir target/web_cpp \
+#       --resize-view-to 900x600
+# Expected pictures:
+#   cpp_ui_resize.png: 900x600: the toolbar top left, the pause menu centered, the map in the bottom right corner.
+input.tap Escape
+ui.show_widget demo_map
+wait_until 3000 assert.ui_viewport 900 600
+wait 3
+snapshot cpp_ui_resize
+quit

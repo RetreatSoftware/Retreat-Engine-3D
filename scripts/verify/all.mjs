@@ -134,6 +134,13 @@ export const ENGINE_GATES = [
   cppPageInputCheck("devices", "cpp_input_page", "--real-input", "webgpu"),
   cppPageInputCheck("devices", "cpp_input_page", "--real-input", "webgl2"),
   cppPageInputCheck("pointer_lock", "cpp_pointer_lock", "--click-for-pointer-lock", "webgpu"),
+  // The canvas follows the browser window and the UI lays out again (the script waits for the new size).
+  ...["webgpu", "webgl2"].map((backend) => ({
+    name: `cpp_browser_resize:${backend}`,
+    pool: "browser",
+    needs: ["cpp_web_page"],
+    run: ["node", RUNNER, "scripts/verify/cpp_ui_resize.cmds", "--web-dir", CPP_WEB_DIR, "--snapshot-dir", `target/snapshots/web_cpp_resize_${backend}`, "--timeout", "600", "--query", `gpu=${backend}`, "--resize-view-to", "900x600"],
+  })),
   // The browser check of a failing script: the page reports `failed` and the runner exits 1.
   {
     name: "cpp_browser_fails:cpp_fail_probe",

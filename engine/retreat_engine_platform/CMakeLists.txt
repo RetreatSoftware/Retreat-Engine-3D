@@ -11,7 +11,7 @@ retreat_add_library(retreat_engine_platform
 target_include_directories(retreat_engine_platform PRIVATE src)
 find_package(SDL3 CONFIG REQUIRED)
 target_link_libraries(retreat_engine_platform
-    PUBLIC retreat_engine_core retreat_engine_gpu retreat_engine_render retreat_engine_netcore retreat_engine_input PRIVATE retreat_engine_audio SDL3::SDL3)
+    PUBLIC retreat_engine_core retreat_engine_gpu retreat_engine_render retreat_engine_netcore retreat_engine_input retreat_engine_ui PRIVATE retreat_engine_audio SDL3::SDL3)
 
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_platform tests/snapshot_name_test.cpp tests/host_test.cpp tests/sdl_input_test.cpp)

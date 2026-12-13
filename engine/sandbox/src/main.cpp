@@ -13,6 +13,7 @@
 #include "retreat_engine_physics_cmd/physics_commands.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "tally.hpp"
+#include "ui_demo.hpp"
 
 namespace {
 
@@ -49,6 +50,7 @@ api::CommandResult assert_input_hits_command(api::World& world, const api::Comma
 void add_sandbox_plugins(api::App& app) {
     retreat::engine_physics_cmd::install_physics_commands(app);
     retreat::sandbox::install_tally(app);
+    sandbox::install_ui_demo(app);
     app.insert_resource(InputHits{});
     api::register_command(app, "sandbox.input_hit", "sandbox.input_hit", &input_hit_command);
     api::register_command(app, "assert.sandbox_input_hits", "assert.sandbox_input_hits <n>",
