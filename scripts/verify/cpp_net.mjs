@@ -89,7 +89,8 @@ function parse(report) {
     reliable: channel("reliable"),
     silence: number(/silence_ms=(\d+)/),
     freshAfter: number(/fresh_after_ms=(-?\d+)/),
-    error: /^error:/m.test(report),
+    // The message, so a failure says why the connection ended (null when it did not).
+    error: report.match(/^error: *(.*)$/m)?.[1] ?? null,
   };
 }
 
@@ -98,13 +99,13 @@ function check(label, report, bounds) {
   console.log(`-- ${label}\n${report}`);
   const numbers = parse(report);
   for (const [bound, holds] of Object.entries(bounds)) {
-    if (!holds(numbers)) failures.push(`${label}: ${bound}`);
+    if (!holds(numbers)) failures.push(`${label}: ${bound}${numbers.error === null ? "" : ` (error: ${numbers.error})`}`);
   }
 }
 
 const connectedAll = (count) => ({
   [`${count} client(s) connected`]: (n) => n.connected === count,
-  "no connection error": (n) => !n.error,
+  "no connection error": (n) => n.error === null,
   "every reliable message came back": (n) => n.reliable.sent > 0 && n.reliable.received === n.reliable.sent,
 });
 const clean = (count) => ({
