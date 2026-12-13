@@ -50,7 +50,7 @@ struct ClientStats {
     std::uint64_t reconnects = 0;  // connections opened after a lost one
 };
 
-class NetClient {
+class NetClient {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
 public:
     NetClient(ClientConfig config, engine_net::ConnectClientTransport connect);
 

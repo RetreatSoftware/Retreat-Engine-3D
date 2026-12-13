@@ -27,7 +27,7 @@ inline constexpr std::size_t input_message_budget_bytes = 1100;
 inline constexpr std::uint64_t max_held_inputs = 512;
 
 // The client's inputs the server has not acknowledged yet.
-class UnacknowledgedInputs {
+class UnacknowledgedInputs {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
 public:
     // Keeps the input of `tick` until acknowledged (nothing to keep without lines). An input that cannot fit one
     // message on its own is dropped; the error says so and it gets no number.
@@ -73,7 +73,7 @@ struct TakenInputs {
 };
 
 // What the server has received from one connection.
-class ReceivedInputs {
+class ReceivedInputs {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
 public:
     // The inputs of a message that are next in number order, with the held ones they unblock, each once.
     [[nodiscard]] TakenInputs take_new(std::uint64_t message_tick, std::vector<InputEntry> entries);

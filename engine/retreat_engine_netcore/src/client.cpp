@@ -250,7 +250,9 @@ void install_client(engine_api::App& app, const ClientConfig& config, engine_net
     world.resource<NetConnectionState>().link = NetLink::Connecting;
     engine_core::remove_record_store(world);
     // The limit is far below the maximum, so setting it cannot fail.
-    static_cast<void>(world.resource<engine_api::VirtualTime>().set_max_frame_delta_ns(client_max_frame_ns));
+    if (const auto set = world.resource<engine_api::VirtualTime>().set_max_frame_delta_ns(client_max_frame_ns); !set) {
+        engine_core::log_error(world, "net client: the longest frame could not be raised");
+    }
     app.insert_resource(NetClient(config, std::move(connect)));
     app.add_system(engine_api::Schedule::PreUpdate, engine_api::system_desc("net.client_receive", &client_receive));
     app.add_system(engine_api::Schedule::FixedFirst,

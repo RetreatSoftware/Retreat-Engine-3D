@@ -32,7 +32,7 @@ const engine_api::NetConnectionState& link(NetHarness& harness) {
 // 20 s without a packet, then the connection gives up, as WebRTC's consent check does.
 void outage_of_twenty_seconds(NetHarness& harness) {
     harness.network().set_down(true);
-    harness.run(20 * 64);
+    harness.run(std::uint64_t{20} * 64);
     harness.network().disconnect(harness.client(0).id());
 }
 

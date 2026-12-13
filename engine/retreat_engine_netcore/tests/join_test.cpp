@@ -68,6 +68,7 @@ TEST(Join, ALineSentOnceRunsOnceDespiteHeavyLoss) {
     ASSERT_TRUE(run_until(harness, 2000, [&] { return marks(harness.server_app()).size() >= 20; }));
     harness.run(100);
     std::vector<std::string> expected;
+    expected.reserve(20);
     for (int index = 0; index < 20; ++index) {
         expected.push_back("0:line" + std::to_string(index));
     }

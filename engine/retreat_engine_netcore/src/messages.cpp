@@ -12,7 +12,7 @@ enum class ClientTag : std::uint8_t { Hello = 1, Input = 2 };
 enum class ServerTag : std::uint8_t { Welcome = 1, State = 2, Goodbye = 3 };
 
 // The byte count bounds every list too (ByteReader::read_count).
-constexpr std::size_t max_decoded_count = 64 * 1024;
+constexpr std::size_t max_decoded_count = std::size_t{64} * 1024;
 
 void write_entry(ByteWriter& writer, const InputEntry& entry) {
     writer.write_u64(entry.seq);
@@ -98,7 +98,7 @@ std::vector<std::uint8_t> encode_client_message(const ClientMessage& message) {
             writer.write_u32(*hello->resume_of);
         }
     } else {
-        const Input& input = std::get<Input>(message);
+        const auto& input = std::get<Input>(message);
         writer.write_u8(static_cast<std::uint8_t>(ClientTag::Input));
         writer.write_u64(input.tick);
         writer.write_u64(input.newest);
@@ -122,7 +122,7 @@ std::vector<std::uint8_t> encode_server_message(const ServerMessage& message) {
         writer.write_u8(static_cast<std::uint8_t>(ServerTag::Goodbye));
         writer.write_u8(static_cast<std::uint8_t>(goodbye->reason));
     } else {
-        const State& state = std::get<State>(message);
+        const auto& state = std::get<State>(message);
         writer.write_u8(static_cast<std::uint8_t>(ServerTag::State));
         writer.write_u64(state.tick);
         writer.write_u64(state.input_tick);
@@ -168,12 +168,13 @@ std::expected<ServerMessage, engine_net::WireError> decode_server_message(std::s
         if (reason < static_cast<std::uint8_t>(GoodbyeReason::Replaced) ||
             reason > static_cast<std::uint8_t>(GoodbyeReason::JoinTimeout)) {
             reader.fail("goodbye.reason", "is not a known reason");
+        } else {
+            message = Goodbye{.reason = static_cast<GoodbyeReason>(reason)};
         }
-        message = Goodbye{.reason = static_cast<GoodbyeReason>(reason)};
     } else {
         reader.fail("server.tag", "is not a message of a server");
     }
-    return finished(reader, std::move(message));
+    return finished(reader, message);
 }
 
 std::size_t encoded_entry_bytes(const InputEntry& entry) {

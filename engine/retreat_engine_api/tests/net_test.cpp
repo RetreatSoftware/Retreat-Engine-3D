@@ -18,7 +18,7 @@ TEST(NetContract, AllowedCommandsAreASortedSetAndTheContractRegistersTwiceWithou
 }
 
 TEST(NetContract, TheDefaultIdentityCheckLetsEveryoneInAsAGuest) {
-    NetIdentity identity;
+    const NetIdentity identity;
     const NetIdentityDecision decision = identity.check->check({.connection_id = 4, .token = std::nullopt});
     EXPECT_EQ(decision.verdict, NetIdentityVerdict::Allow);
     EXPECT_EQ(decision.player_id, "guest-4");

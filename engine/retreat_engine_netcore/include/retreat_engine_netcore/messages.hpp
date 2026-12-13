@@ -88,7 +88,7 @@ using ServerMessage = std::variant<Welcome, State, Goodbye>;
 // Bounds a decoder accepts, far above the server's limits (which judge content): they only stop damaged bytes from
 // allocating.
 inline constexpr std::size_t max_decoded_token_bytes = 4096;
-inline constexpr std::size_t max_decoded_line_bytes = 64 * 1024;
+inline constexpr std::size_t max_decoded_line_bytes = std::size_t{64} * 1024;
 
 [[nodiscard]] std::vector<std::uint8_t> encode_client_message(const ClientMessage& message);
 [[nodiscard]] std::vector<std::uint8_t> encode_server_message(const ServerMessage& message);

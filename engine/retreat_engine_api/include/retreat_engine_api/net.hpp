@@ -93,7 +93,7 @@ struct NetConnectionState {
 };
 
 // Command ids a server runs for clients.
-struct NetAllowedCommands {
+struct NetAllowedCommands {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
     std::set<std::string, std::less<>> ids;
 };
 
@@ -148,7 +148,7 @@ struct NetIdentity {
 };
 
 // The player id of every joined client, by client id (server only).
-struct NetPlayerIds {
+struct NetPlayerIds {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
     std::map<std::uint32_t, std::string> by_client;
 
     [[nodiscard]] std::optional<std::string_view> player_of(std::uint32_t client_id) const;

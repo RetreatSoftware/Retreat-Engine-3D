@@ -13,6 +13,7 @@ namespace {
 
 std::vector<std::uint64_t> numbers(const std::vector<InputEntry>& entries) {
     std::vector<std::uint64_t> result;
+    result.reserve(entries.size());
     for (const InputEntry& entry : entries) {
         result.push_back(entry.seq);
     }

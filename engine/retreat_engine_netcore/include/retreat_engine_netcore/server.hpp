@@ -69,7 +69,7 @@ struct ServerStats {
     [[nodiscard]] std::uint64_t refusals() const;
 };
 
-class NetServer {
+class NetServer {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
 public:
     NetServer(const ServerConfig& config, std::unique_ptr<engine_net::ServerTransport> transport);
 
@@ -99,7 +99,7 @@ public:
     void after_tick();
 
 private:
-    struct Connection {
+    struct Connection {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
         ConnectionGuard guard;
         std::uint64_t connected_at = 0;
         std::uint32_t mutes_counted = 0;
