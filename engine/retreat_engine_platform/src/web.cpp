@@ -57,6 +57,22 @@ EM_JS(void, js_focus_canvas, (), {
     // SDL reports a window blur, not the canvas's: without this, a key released outside the canvas stays down.
     canvas.addEventListener("blur", () => { Module.retreatCanvasBlurred = true; });
     canvas.focus();
+    // One pointer lock request at a time. SDL asks on a click while the cursor rule asks again, and Chrome rejects a
+    // second request while one is in flight and then never grants the lock to a later click.
+    const request = canvas.requestPointerLock;
+    let pending = false;
+    const settled = () => { pending = false; };
+    canvas.requestPointerLock = (...args) => {
+        if (pending || document.pointerLockElement === canvas) return;
+        pending = true;
+        const result = request.apply(canvas, args);
+        if (result) {
+            result.then(settled, settled);
+        } else {
+            document.addEventListener("pointerlockchange", settled, { once: true });
+            document.addEventListener("pointerlockerror", settled, { once: true });
+        }
+    };
 });
 EM_JS(int, js_take_canvas_blur, (), {
     const blurred = Module.retreatCanvasBlurred ? 1 : 0;

@@ -225,6 +225,7 @@ Rules for a C++ verify script:
 - Reference output of the frozen Rust build is in `<repo>/migration/reference/` (task G); a port that has a golden file there reproduces it exactly, and a unit test names the file.
 - Native verify scripts run `--headless` with the hardware GPU when the PC has one, `--software-renderer` (WARP; the Rust flag name, kept for ported scripts and CI, the spike's `--software` is spike-only) otherwise; the browser runner prints which renderer it used.
 - Web unit tests cannot show canvas, input or WebGL2 limits: that is what the browser lane is for.
+- **A compile cache must not carry paths between checkouts** (task U3, 2026-12-13). sccache's direct mode replayed the dependency file of whoever compiled first, so the queue clone's build watched headers in the old clone under `%LOCALAPPDATA%` and every `cpp_web` failed with ninja's "Filename longer than 260 characters". `cpp.mjs` sets `SCCACHE_DIRECT=false` and fails a build that depends on another checkout's `build/vcpkg_installed` (CoreSDK `CLAUDE.md` "C++ tooling"); then delete the preset's build folder. Never compile C++ for these trees outside `cpp.mjs`.
 
 ## C++ physics
 
@@ -655,7 +656,7 @@ Task U3, 2026-12-12. Opus advisor reviewed the design.
 - `InputGate { typing, pointer_over_ui, hold_all }` is the ONE place where the UI (U1/U2) and art streaming take input from the game: write it from a `PreUpdate` system in the set `input.ui_gate`. A mouse press over the UI is never held, also in the frame of the press (the Rust build held it for that frame's ticks).
 - Keys are physical positions (SDL scancodes).
 - A mistake that Rust panicked on at `finish` (an action with an unregistered command, an axis over an unregistered action) is a `FatalError` from the `input.check_actions` Startup system.
-- Cursor: SDL relative mouse mode on both targets; in the browser `PointerFacts::locked` comes from `document.pointerLockElement`, and a click asks for the lock again.
+- Cursor: SDL relative mouse mode on both targets; in the browser `PointerFacts::locked` comes from `document.pointerLockElement`, and a click asks for the lock again. The page lets only one lock request be in flight (`web.cpp` wraps the canvas's `requestPointerLock`): SDL asks on a click while the cursor rule asks again, and Chrome rejected the second request and then never granted the lock (about 1 run in 36 of `cpp_browser_input:pointer_lock`).
 - The page's SDL window takes `#retreat-canvas` (keys only while the canvas has the focus) and creates no GL or WebGPU context, so the device and the WebGL2 fallback still claim the canvas.
 
 **Real input.** Natively `tests/sdl_input_test.cpp` puts events into SDL's queue (`SDL_PushEvent`), which needs no window or foreground; window messages (the spike's `PostMessageW`) were unreliable. End to end is the browser, with trusted DevTools input: gates `cpp_browser_input:devices:webgpu|webgl2` (`run_in_browser.mjs --real-input`) and `cpp_browser_input:pointer_lock:webgpu` (`--click-for-pointer-lock`). Native pointer lock in a window has no automated check.
