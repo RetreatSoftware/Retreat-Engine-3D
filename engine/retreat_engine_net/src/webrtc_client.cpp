@@ -2,6 +2,8 @@
 
 #include <httplib.h>
 
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <thread>
@@ -17,6 +19,8 @@ namespace {
 // How long the signaling request may take to reach the server. `close` cannot interrupt a pending connect, so this
 // is also how long quitting can take while the server is unreachable.
 constexpr int connect_timeout_seconds = 2;
+// A server busy with other joins (503) is asked again after this long, until the handshake times out.
+constexpr auto busy_retry_wait = std::chrono::milliseconds(200);
 // How long `close` waits for the close to reach the network (the Rust CLIENT_CLOSE_WAIT).
 constexpr std::int64_t close_wait_ms = 1'000;
 
@@ -37,6 +41,7 @@ public:
                                 "the native client signals over http:// only, got `" + config.signaling_url + "`");
             return;
         }
+        deadline_ms_ = steady_now_ms() + config.handshake_timeout_ms;
         try {
             http_ = std::make_shared<httplib::Client>(config.signaling_url);
             http_->set_connection_timeout(connect_timeout_seconds);
@@ -99,7 +104,11 @@ public:
 private:
     void signal(const std::string& offer, const std::string& url) {
         try {
-            const auto response = http_->Post("/rtc", offer, "application/sdp");
+            auto response = http_->Post("/rtc", offer, "application/sdp");
+            while (response && response->status == 503 && !stopping_ && steady_now_ms() < deadline_ms_) {
+                std::this_thread::sleep_for(busy_retry_wait);
+                response = http_->Post("/rtc", offer, "application/sdp");
+            }
             if (!response) {
                 peer_.inbox()->fail(CloseReason::Failed, "cannot reach the signaling endpoint " + url +
                                                              "/rtc: " + httplib::to_string(response.error()));
@@ -117,6 +126,7 @@ private:
 
     void join_signaling() {
         if (signaling_.joinable()) {
+            stopping_ = true;
             http_->stop();
             signaling_.join();
         }
@@ -125,6 +135,8 @@ private:
     Peer peer_;
     std::shared_ptr<httplib::Client> http_;
     std::thread signaling_;
+    std::atomic<bool> stopping_ = false;
+    std::int64_t deadline_ms_ = 0;
     TransportStats stats_;
 };
 

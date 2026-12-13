@@ -29,8 +29,9 @@ struct Game {
     std::vector<ServerEvent> events;
     std::string url;
 
-    explicit Game(std::int64_t idle_timeout_ms = default_idle_timeout_ms) {
+    explicit Game(std::int64_t idle_timeout_ms = default_idle_timeout_ms, std::size_t max_pending = 16) {
         WebRtcServerConfig config;
+        config.max_pending = max_pending;
         config.bind_address = "127.0.0.1";
         config.idle_timeout_ms = idle_timeout_ms;
         server = std::move(WebRtcServer::start(config).value());
@@ -132,6 +133,19 @@ TEST(WebRtc, AClientThatStopsPollingTimesOut) {
     ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ServerConnected>(game.events).empty(); }));
     ASSERT_TRUE(wait_for(game, {}, seen, [&] { return !only<ServerDisconnected>(game.events).empty(); }));
     EXPECT_EQ(only<ServerDisconnected>(game.events).front().why.reason, CloseReason::TimedOut);
+}
+
+TEST(WebRtc, JoinsBeyondThePendingLimitWaitTheirTurn) {
+    Game game(default_idle_timeout_ms, 1);
+    std::vector<std::unique_ptr<ClientTransport>> clients;
+    std::vector<ClientTransport*> polled;
+    for (int index = 0; index < 4; ++index) {
+        clients.push_back(game.connect());
+        polled.push_back(clients.back().get());
+    }
+    std::vector<ClientEvent> seen;
+    ASSERT_TRUE(wait_for(game, polled, seen, [&] { return only<ServerConnected>(game.events).size() == 4; }));
+    EXPECT_TRUE(only<ClientDisconnected>(seen).empty());
 }
 
 TEST(WebRtc, AnUnreachableServerAndABadOfferAreErrors) {

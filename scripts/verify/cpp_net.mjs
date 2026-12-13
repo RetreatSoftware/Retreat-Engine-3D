@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // The C++ network transport between real processes (CLAUDE.md "C++ network transport"): a native probe server, native
-// clients and the browser client, on 127.0.0.1 and this PC's LAN address, under loss and an outage, and 32 clients.
+// clients and the browser client, on 127.0.0.1, under loss and an outage, and 32 clients. With
+// RETREAT_LAN_ADDRESS=<this PC's address> everything runs over that address too (allow the probe in the firewall).
 // Needs the native-debug and web-dev builds. Prints every number; exits 1 when a bound is broken.
 //   node scripts/verify/cpp_net.mjs [clean] [browser] [loss] [outage] [load]     (all when none)
 import { spawn } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
-import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,8 +16,9 @@ const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
 const PROBE = join(ROOT, "engine", "build", "native-debug", "retreat_engine_net", "retreat_engine_net_probe.exe");
 const WEB_BUILD = join(ROOT, "engine", "build", "web-dev", "retreat_engine_net");
 const WEB_ROOT = join(ROOT, "target", "web_net");
-const LAN = process.env.RETREAT_LAN_ADDRESS
-  ?? Object.values(networkInterfaces()).flat().find((entry) => entry.family === "IPv4" && !entry.internal && /^(192\.168|10)\./.test(entry.address))?.address;
+// LAN checks only on request: Windows Firewall blocks inbound traffic to an exe nobody has allowed (every new checkout,
+// the check queue's clone included), and a gate must not depend on someone answering that prompt.
+const LAN = process.env.RETREAT_LAN_ADDRESS;
 const selected = process.argv.slice(2);
 const wants = (name) => selected.length === 0 || selected.includes(name);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -62,11 +63,6 @@ async function browserClient(url, seconds) {
     const { sessionId } = await devtools.call("Target.attachToTarget", { targetId, flatten: true });
     await devtools.call("Page.navigate", { url }, sessionId);
     await devtools.call("Runtime.enable", {}, sessionId);
-    if (process.env.CPP_NET_DEBUG) {
-      await sleep(5000);
-      const state = await devtools.call("Runtime.evaluate", { expression: "JSON.stringify({done: globalThis.__probeDone, lines: globalThis.__lines, scripts: document.scripts.length, rtc: [...(globalThis.__retreatRtc?.links.values() ?? [])].map(l => ({state: l.state, reason: l.reason, opened: l.opened, q: l.queue.length})), text: document.body?.innerText.slice(0, 500), module: typeof Module, run: Module?.calledRun})", returnByValue: true }, sessionId);
-      console.log("DEBUG", state.result?.value);
-    }
     const evaluate = async (expression) => (await devtools.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result?.value;
     const deadline = performance.now() + (seconds + 40) * 1000;
     while (performance.now() < deadline && !(await evaluate("globalThis.__probeDone === true"))) await sleep(250);
@@ -125,8 +121,8 @@ async function section(name, body) {
 }
 
 const addresses = [["127.0.0.1", "127.0.0.1"], ...(LAN ? [["LAN", LAN]] : [])];
-if (!LAN) console.log("no LAN IPv4 address (set RETREAT_LAN_ADDRESS): the LAN checks are skipped");
-// The loss, outage and load checks run over the LAN address when there is one, as a player would.
+if (!LAN) console.log("LAN checks skipped (set RETREAT_LAN_ADDRESS to run them)");
+// The loss, outage and load checks run over the LAN address when one is given, as a player would.
 const [, far] = addresses.at(-1);
 
 for (const [name, address] of addresses) {
@@ -139,7 +135,7 @@ for (const [name, address] of addresses) {
   server.process.kill();
 }
 
-const server = await startServer("");
+const server = await startServer(LAN ? "" : far);
 // The engine's real rate (spike N): 1100 B at 64/s, a little control, 50 ms round trip.
 const viaProxy = (options) => startProxy({ address: far, serverHttpPort: server.port, delayMs: 25, ...options });
 
@@ -186,7 +182,8 @@ console.log(`\n== server\n${server.process.output.trim().split("\n").slice(-12).
 server.process.kill();
 
 if (failures.length > 0) {
-  console.error(`\ncpp_net FAILED:\n${failures.join("\n")}`);
+  // One line: the check runner shows only the first line of a failure.
+  console.error(`\ncpp_net FAILED: ${failures.join("; ")}`);
   process.exit(1);
 }
 console.log("\ncpp_net passed");

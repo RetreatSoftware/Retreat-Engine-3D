@@ -69,9 +69,13 @@ EM_JS(int, js_rtc_open, (const char* url, const char* unreliable_label, const ch
     const base = UTF8ToString(url);
     (async () => {
         await peer.setLocalDescription(await peer.createOffer());
-        const response = await fetch(base + "/rtc", {
-            method: "POST", headers: { "Content-Type": "application/sdp" }, body: peer.localDescription.sdp,
-        });
+        const offer = { method: "POST", headers: { "Content-Type": "application/sdp" }, body: peer.localDescription.sdp };
+        // A server busy with other joins (503) is asked again until the handshake times out.
+        let response = await fetch(base + "/rtc", offer);
+        while (response.status === 503 && !link.stopped) {
+            await new Promise((done) => setTimeout(done, 200));
+            response = await fetch(base + "/rtc", offer);
+        }
         const answer = await response.text();
         if (!response.ok) throw new Error("the server refused the connection (" + response.status + "): " + answer);
         await peer.setRemoteDescription({ type: "answer", sdp: answer });
@@ -112,6 +116,7 @@ EM_JS(int, js_rtc_buffered, (int handle), {
 EM_JS(void, js_rtc_close, (int handle), {
     const link = globalThis.__retreatRtc.links.get(handle);
     clearInterval(link.timer);
+    link.stopped = true;
     link.peer?.close();
 });
 EM_JS(void, js_rtc_destroy, (int handle), { globalThis.__retreatRtc.links.delete(handle); });
