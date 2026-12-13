@@ -157,17 +157,19 @@ await section("loss", async () => {
   }
 });
 
+// 15 s, not more: ICE consent (RFC 7675) ends a connection 30 s after its last answered check, and checks go out every
+// 4-6 s, so a 20 s outage survives or not by timing (CLAUDE.md "C++ network transport").
 await section("outage", async () => {
   let dead = false;
   const proxy = await viaProxy({ blackhole: () => dead });
   const running = nativeClient(`http://${far}:${proxy.httpPort}`, ["--seconds", 34]);
   await sleep(6000);
   dead = true;
-  await sleep(20_000);
+  await sleep(15_000);
   dead = false;
-  check("native client, network gone for 20 s", await running, {
+  check("native client, network gone for 15 s", await running, {
     ...connectedAll(1),
-    "silent for the outage and at most 3 s more": (n) => n.silence > 19_000 && n.silence < 23_000,
+    "silent for the outage and at most 3 s more": (n) => n.silence > 14_000 && n.silence < 18_000,
     "fresh state within 3 s of the network returning": (n) => n.freshAfter >= 0 && n.freshAfter < 3000,
   });
   proxy.close();
