@@ -3,16 +3,16 @@
 // QUEUE_TEST_ARGS_FILE is set, appends its arguments there, so a test sees the risk it was run at).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeBrowserProfile } from "../web/browser_profiles.mjs";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-import { batchRisk, checkCommandForRisk, enqueue, listPending, readResult } from "./check_queue.mjs";
+import { batchRisk, checkCommandForRisk, enqueue, listPending, liveRunnerPid, readResult, workFolder } from "./check_queue.mjs";
 import { assertSubmissionsContained } from "./queue_git.mjs";
-import { processQueue, processQueueSafely, runCheck } from "./queue_runner.mjs";
+import { handOver, processQueue, processQueueSafely, runCheck } from "./queue_runner.mjs";
 import { copyRunnerCode, submitHead } from "./queue_submit.mjs";
 
 const git = (cwd, ...args) => {
@@ -63,6 +63,40 @@ function commitAndSubmit(world, name, file, text, risk = "high") {
 }
 
 const originFiles = (world) => git(world.origin, "ls-tree", "-r", "--name-only", "main").split("\n");
+
+test("a runner hands over once when origin/main has other check scripts", () => {
+  const world = makeWorld(["a"]);
+  try {
+    const seed = join(world.root, "seed");
+    const push = (text) => {
+      mkdirSync(join(seed, "scripts", "checks", "template"), { recursive: true });
+      writeFileSync(join(seed, "scripts", "checks", "queue_runner.mjs"), text);
+      writeFileSync(join(seed, "scripts", "checks", "template", "all.mjs"), "t\n");
+      git(seed, "add", "-A");
+      git(seed, "commit", "--quiet", "-m", "checks");
+      git(seed, "push", "--quiet", "origin", "HEAD:main");
+    };
+    push("one\n");
+    commitAndSubmit(world, "a", "a.txt", "a\n");
+    git(world.root, "clone", "--quiet", world.origin, join(workFolder(world.folder), "engine"));
+    const code = join(world.root, "code");
+    mkdirSync(join(code, "template"), { recursive: true });
+    writeFileSync(join(code, "queue_runner.mjs"), "one\r\n"); // line endings alone are no change
+    writeFileSync(join(code, "template", "all.mjs"), "t\n");
+    const started = [];
+    const lines = [];
+    const run = (codeFolder) => handOver({ folder: world.folder, codeFolder, start: (next) => (started.push(next), process.pid), log: (line) => lines.push(line) });
+    assert.equal(run(code), false);
+    push("two\n");
+    assert.equal(run(code), true);
+    assert.equal(readFileSync(join(started[0], "queue_runner.mjs"), "utf8"), "two\n");
+    assert.equal(lines.length, 1);
+    assert.equal(liveRunnerPid(world.folder), process.pid);
+    assert.equal(run(started[0]), false, "the new copy does not hand over again");
+  } finally {
+    rmSync(world.root, { recursive: true, force: true });
+  }
+});
 
 test("two good submissions are tested once together and both reach origin/main", async () => {
   const world = makeWorld(["a", "b"]);

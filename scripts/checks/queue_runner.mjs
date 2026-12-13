@@ -15,7 +15,7 @@
 //      pending for the next cycle;
 //   4. a push refused because `main` moved leaves the batch pending (up to `MAX_PUSH_ATTEMPTS` times).
 // The runner exits when the queue has been empty for `--idle-minutes` (default 15), or after one cycle
-// with `--once`.
+// with `--once`. Before a batch it replaces itself when `origin/main` has other check scripts (`queue_reload.mjs`).
 
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { firstFailingPrefix } from "./bisect_prefix.mjs";
-import { batchRisk, checkCommandForRisk, ensureQueueFolders, listPending, queueFolder, releaseRunner, removePending, takeRunner, workFolder, writeResult } from "./check_queue.mjs";
+import { batchRisk, checkCommandForRisk, ensureQueueFolders, giveRunner, listPending, queueFolder, releaseRunner, removePending, takeRunner, workFolder, writeResult } from "./check_queue.mjs";
 import {
   dropSubmissionRef,
   ensureWorkClone,
@@ -35,6 +35,7 @@ import {
   resetToMain,
   workFolderName,
 } from "./queue_git.mjs";
+import { newerCheckScripts, writeCheckScripts } from "./queue_reload.mjs";
 
 const DEFAULT_CHECK_COMMAND = "node scripts/verify/all.mjs";
 const DEFAULT_IDLE_MINUTES = 15;
@@ -193,10 +194,34 @@ export async function processQueueSafely({ infra = new Map(), ...options } = {})
   }
 }
 
+/** Starts the runner of another code folder, detached, with this runner's log. Returns its process id. */
+function startRunner(codeFolder, folder, args) {
+  const fd = openSync(join(folder, "logs", "runner.log"), "a");
+  const child = spawn(process.execPath, [join(codeFolder, "queue_runner.mjs"), ...args], { cwd: folder, detached: true, stdio: ["ignore", fd, fd], windowsHide: true });
+  child.unref();
+  closeSync(fd);
+  return child.pid;
+}
+
+/**
+ * When a batch waits and `origin/main` has other check scripts than `codeFolder`, starts a runner from them and
+ * names it the runner (so no submitter starts another in between). Returns `true` when this runner must stop.
+ */
+export function handOver({ folder, codeFolder = CHECKS_FOLDER, start = startRunner, args = [], log = console.log }) {
+  if (listPending(folder).length === 0) return false;
+  const files = newerCheckScripts(workFolder(folder), codeFolder);
+  if (!files) return false;
+  const next = writeCheckScripts(files, join(folder, "runner-code", `${Date.now()}-${process.pid}`));
+  const pid = start(next, folder, args);
+  giveRunner(folder, pid);
+  log(`queue: scripts/checks changed on origin/main; process ${pid} takes over with the new code (${next})`);
+  return true;
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Runs cycles until the queue stays empty for `idleMinutes` (or once). */
-export async function runQueue({ folder = queueFolder(), once = false, idleMinutes = DEFAULT_IDLE_MINUTES, checkCommand = DEFAULT_CHECK_COMMAND, log = console.log } = {}) {
+export async function runQueue({ folder = queueFolder(), once = false, idleMinutes = DEFAULT_IDLE_MINUTES, checkCommand = DEFAULT_CHECK_COMMAND, log = console.log, args = [] } = {}) {
   if (!takeRunner(folder)) {
     log("queue: another runner is already running");
     return 0;
@@ -207,6 +232,8 @@ export async function runQueue({ folder = queueFolder(), once = false, idleMinut
   let idleSince = Date.now();
   try {
     for (;;) {
+      // `--once` runs the code it was started with.
+      if (!once && handOver({ folder, args, log })) break;
       const worked = await processQueueSafely({ folder, checkCommand, log, attempts, infra });
       if (worked) {
         idleSince = Date.now();
@@ -226,6 +253,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const args = process.argv.slice(2);
   const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const code = await runQueue({
+    args,
     once: args.includes("--once"),
     idleMinutes: value("--idle-minutes") ? Number(value("--idle-minutes")) : DEFAULT_IDLE_MINUTES,
     checkCommand: value("--check-command") ?? DEFAULT_CHECK_COMMAND,

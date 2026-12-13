@@ -174,6 +174,11 @@ export function takeRunner(folder = queueFolder(), pid = process.pid, isAlive = 
   return false;
 }
 
+/** Names `pid` the runner: a runner handing over to the one it started. */
+export function giveRunner(folder, pid) {
+  writeJsonAtomically(join(folder, "runner.json"), { pid, since: new Date().toISOString() });
+}
+
 /** Gives the runner role up (safe when it was taken over). */
 export function releaseRunner(folder = queueFolder(), pid = process.pid) {
   const holder = readJsonOrNull(runnerFile(folder));
