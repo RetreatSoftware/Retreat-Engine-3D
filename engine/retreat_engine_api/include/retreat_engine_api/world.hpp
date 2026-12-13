@@ -152,6 +152,17 @@ public:
             [&fn](entt::entity entity, Ts&... components) { fn(from_entt(entity), components...); });
     }
 
+    // Every entity that has `T` (a tag too), in storage order: collect, then decide an order if it matters.
+    template <class T>
+    [[nodiscard]] std::vector<Entity> holders_of() {
+        check_component_type<T>();
+        std::vector<Entity> holders;
+        for (const entt::entity entity : registry().template view<T>()) {
+            holders.push_back(from_entt(entity));
+        }
+        return holders;
+    }
+
     template <class T>
     [[nodiscard]] std::size_t count() {
         return registry().template storage<std::remove_cv_t<T>>().size();

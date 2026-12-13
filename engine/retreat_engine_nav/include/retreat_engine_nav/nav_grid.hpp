@@ -9,7 +9,7 @@
 // frozen Rust build's (migration/reference/values/nav_grid.json is the golden file).
 //
 // Limits: one floor height per grid (no stairs or bridges), boxes only, no moving obstacles. The Rust helper
-// `nav_boxes_from_world` reads physics bodies and comes with the physics port, not with this library.
+// `nav_boxes_from_world` (nav_boxes.hpp) reads the fixed cuboid bodies of the app.
 #pragma once
 
 #include <cstddef>

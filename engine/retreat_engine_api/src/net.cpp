@@ -77,3 +77,17 @@ void allow_client_command(App& app, std::string_view id) {
 }
 
 }  // namespace retreat::engine_api
+
+namespace retreat::engine_api {
+
+Replicated Replicated::of(std::initializer_list<SyncedKind> kinds) {
+    Replicated result = local_only();
+    for (const SyncedKind kind : kinds) {
+        result.pose = result.pose || kind == SyncedKind::Pose;
+        result.velocity = result.velocity || kind == SyncedKind::Velocity;
+        result.sleeping = result.sleeping || kind == SyncedKind::Sleeping;
+    }
+    return result;
+}
+
+}  // namespace retreat::engine_api

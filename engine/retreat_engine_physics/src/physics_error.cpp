@@ -24,6 +24,10 @@ const char* describe(PhysicsError error) {
         case PhysicsError::InvalidMaterial:
             return "friction must be 0 or more and restitution 0 to 1 (anything else adds energy): fix the "
                    "body description";
+        case PhysicsError::MovingBody:
+            return "this operation needs a static body but the id names a moving one: remove it instead";
+        case PhysicsError::NotRetired:
+            return "only a retired static body can be released: call retire first";
     }
     return "unknown PhysicsError";
 }

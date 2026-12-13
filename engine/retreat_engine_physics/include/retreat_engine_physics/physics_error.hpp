@@ -14,6 +14,8 @@ enum class PhysicsError : std::uint8_t {
     StaticBody,       // the operation needs a moving body
     RotationLocked,   // a character's rotation is locked
     InvalidMaterial,  // friction is negative, or restitution is outside 0 to 1
+    MovingBody,       // the operation needs a static body
+    NotRetired,       // only a retired static body can be released
 };
 
 // What went wrong and what to do.

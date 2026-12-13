@@ -17,9 +17,9 @@ assert.ray_miss 0 1 2 1 0 0 20
 physics.set_intangible wall_east 0
 assert.ray_hit wall_east 1.8 0 1 2 1 0 0 20
 # A thin wall at x 10 and a character thrown at it: it stops on the near side (x = 10 - 0.05 - 0.4).
-physics.spawn_wall thin 10 1 0 0.1 2 2
-physics.spawn_character runner 6 1 0 0.5 0.4
+physics.spawn_wall thin 10 1 -6 0.1 2 2
+physics.spawn_character runner 6 1 -6 0.5 0.4
 physics.set_velocity runner 200 0 0
 wait 20
-assert.ray_hit runner 9.15 0 1 0 1 0 0 20
+assert.ray_hit runner 9.15 0 1 -6 1 0 0 20
 quit

@@ -10,12 +10,14 @@
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/input_actions.hpp"
+#include "retreat_engine_api/physics_body.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_assets/shapes.hpp"
-#include "retreat_engine_physics_cmd/physics_commands.hpp"
+#include "retreat_engine_physics_app/physics_app.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "tally.hpp"
 #include "ui_demo.hpp"
+#include "walker.hpp"
 
 namespace {
 
@@ -56,7 +58,14 @@ void spawn_scene(api::World& world) {
     if (!ground || !cube) {
         return;
     }
+    // The ground is an 8 m slab whose top is at y = 0; the cube stands on it.
     world.add<api::Transform>(*ground);
+    world.add<api::PhysicsBody>(*ground, api::PhysicsBody{.kind = api::PhysicsBodyKind::Fixed,
+                                                          .shape = api::PhysicsShape::cuboid({4.0F, 0.5F, 4.0F}),
+                                                          .shape_offset = {0.0F, -0.5F, 0.0F}});
+    world.add<api::PhysicsBody>(*cube, api::PhysicsBody{.kind = api::PhysicsBodyKind::Fixed,
+                                                        .shape = api::PhysicsShape::cuboid({0.5F, 0.5F, 0.5F}),
+                                                        .shape_offset = {}});
     world.add<assets::MeshRenderer>(*ground,
                                     assets::MeshRenderer{.mesh = assets::plane_mesh(8.0F),
                                                          .material = assets::plain_material(0.30F, 0.50F, 0.30F)});
@@ -68,8 +77,9 @@ void spawn_scene(api::World& world) {
 
 void add_sandbox_plugins(api::App& app) {
     app.add_system(api::Schedule::Startup, api::system_desc("sandbox.spawn_scene", &spawn_scene));
-    retreat::engine_physics_cmd::install_physics_commands(app);
+    retreat::engine_physics_app::install_physics_app(app);
     retreat::sandbox::install_tally(app);
+    retreat::sandbox::install_walker(app);
     sandbox::install_ui_demo(app);
     app.insert_resource(InputHits{});
     api::register_command(app, "sandbox.input_hit", "sandbox.input_hit", &input_hit_command);

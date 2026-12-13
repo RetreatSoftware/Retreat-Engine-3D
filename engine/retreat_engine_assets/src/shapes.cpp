@@ -1,6 +1,8 @@
 #include "retreat_engine_assets/shapes.hpp"
 
 #include <array>
+#include <cmath>
+#include <numbers>
 
 #include "retreat_coresdk_math/vec3.hpp"
 #include "retreat_engine_gpu/image.hpp"
@@ -31,6 +33,42 @@ void add_face(MeshAsset& mesh, Vec3 normal, float half, float lift) {
     }
 }
 
+// A sphere of `radius` whose halves are pushed `half_height` apart (a sphere when it is 0). Drawing only, so libm
+// is fine here.
+std::shared_ptr<const MeshAsset> round_mesh(float half_height, float radius) {
+    constexpr std::uint32_t slices = 24;
+    constexpr std::uint32_t stacks = 16;  // even: the equator is a ring of its own in each half
+    auto mesh = std::make_shared<MeshAsset>();
+    std::uint32_t rings = 0;
+    for (const bool top : {true, false}) {
+        const std::uint32_t first = top ? 0U : stacks / 2;
+        for (std::uint32_t stack = first; stack <= first + stacks / 2; ++stack) {
+            const float polar = std::numbers::pi_v<float> * static_cast<float>(stack) / stacks;
+            for (std::uint32_t slice = 0; slice <= slices; ++slice) {
+                const float around = 2.0F * std::numbers::pi_v<float> * static_cast<float>(slice) / slices;
+                const Vec3 n{std::sin(polar) * std::cos(around), std::cos(polar), -std::sin(polar) * std::sin(around)};
+                const Vec3 at = n * radius + Vec3{0.0F, top ? half_height : -half_height, 0.0F};
+                mesh->vertices.push_back(
+                    {.position = {at.x, at.y, at.z},
+                     .normal = {n.x, n.y, n.z},
+                     .uv = {static_cast<float>(slice) / slices, static_cast<float>(stack) / stacks},
+                     .color = {1.0F, 1.0F, 1.0F, 1.0F}});
+            }
+            ++rings;
+        }
+    }
+    for (std::uint32_t ring = 0; ring + 1 < rings; ++ring) {
+        for (std::uint32_t slice = 0; slice < slices; ++slice) {
+            const std::uint32_t a = ring * (slices + 1) + slice;
+            const std::uint32_t b = a + slices + 1;
+            for (const std::uint32_t index : {a, b, b + 1, a, b + 1, a + 1}) {
+                mesh->indices.push_back(index);
+            }
+        }
+    }
+    return mesh;
+}
+
 }  // namespace
 
 std::shared_ptr<const MeshAsset> plane_mesh(float size) {
@@ -47,6 +85,24 @@ std::shared_ptr<const MeshAsset> cube_mesh(float size) {
         add_face(*mesh, {n[0], n[1], n[2]}, size / 2.0F, 1.0F);
     }
     return mesh;
+}
+
+std::shared_ptr<const MeshAsset> box_mesh(float size_x, float size_y, float size_z) {
+    auto mesh = std::make_shared<MeshAsset>(*cube_mesh(1.0F));
+    for (auto& vertex : mesh->vertices) {
+        vertex.position[0] *= size_x;
+        vertex.position[1] *= size_y;
+        vertex.position[2] *= size_z;
+    }
+    return mesh;
+}
+
+std::shared_ptr<const MeshAsset> sphere_mesh(float radius) {
+    return round_mesh(0.0F, radius);
+}
+
+std::shared_ptr<const MeshAsset> capsule_mesh(float half_height, float radius) {
+    return round_mesh(half_height, radius);
 }
 
 std::shared_ptr<const MaterialAsset> plain_material(float red, float green, float blue) {

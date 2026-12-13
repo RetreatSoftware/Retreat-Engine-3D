@@ -19,5 +19,5 @@ if(RETREAT_ENGINE_BUILD_TESTS)
         tests/shape_test.cpp tests/body_store_test.cpp tests/broad_phase_test.cpp
         tests/narrow_phase_test.cpp tests/contact_cache_test.cpp tests/seam_test.cpp
         tests/world_test.cpp tests/world_state_test.cpp
-        tests/query_test.cpp tests/ccd_test.cpp)
+        tests/query_test.cpp tests/ccd_test.cpp tests/static_state_test.cpp)
 endif()

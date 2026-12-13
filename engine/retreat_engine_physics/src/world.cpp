@@ -61,6 +61,10 @@ std::expected<void, PhysicsError> World::teleport(BodyId id, Vec3 position) {
                                      .asleep = false});
 }
 
+std::expected<void, PhysicsError> World::set_position(BodyId id, Vec3 position) {
+    return bodies_.set_position(id, position);
+}
+
 std::expected<void, PhysicsError> World::set_linear_velocity(BodyId id, Vec3 linear) {
     return bodies_.set_linear_velocity(id, linear);
 }
@@ -91,10 +95,37 @@ std::expected<void, PhysicsError> World::set_intangible(BodyId id, bool intangib
     }
     wake_touching(id);
     bodies_.wake(id);
-    if (id.is_static() && !intangible) {
+    if (id.is_static() && bodies_.static_flags(id) == 0) {
         wake_sleepers_near(id);
     }
     return {};
+}
+
+std::expected<void, PhysicsError> World::set_disabled(BodyId id, bool disabled) {
+    const std::uint8_t before = bodies_.is_live(id) ? bodies_.static_flags(id) : std::uint8_t{0};
+    if (const auto set = bodies_.set_disabled(id, disabled); !set) {
+        return set;
+    }
+    if (bodies_.static_flags(id) == before) {
+        return {};
+    }
+    wake_touching(id);
+    if (bodies_.static_flags(id) == 0) {
+        wake_sleepers_near(id);
+    }
+    return {};
+}
+
+std::expected<void, PhysicsError> World::retire(BodyId id) {
+    if (const auto retired = bodies_.retire(id); !retired) {
+        return retired;
+    }
+    wake_touching(id);
+    return {};
+}
+
+std::expected<void, PhysicsError> World::release(BodyId id) {
+    return bodies_.release(id);
 }
 
 void World::wake_touching(BodyId body) {

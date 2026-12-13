@@ -7,6 +7,8 @@
 #include <utility>
 
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/map_zones.hpp"
+#include "retreat_engine_api/retired.hpp"
 #include "retreat_engine_api/time.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/app_exit.hpp"
@@ -130,6 +132,10 @@ void add_world_meshes(World& world, RenderHost& host) {
     // By name, so a picture does not depend on the order entities were made in (unnamed ones keep storage order).
     std::ranges::stable_sort(drawables, {}, [](const auto& drawable) { return drawable.first; });
     for (const auto& [name, entity] : drawables) {
+        // Removed bodies wait out the rollback window unseen, and switched-off map zones are not drawn.
+        if (world.has<engine_api::RetiredEntity>(entity) || world.has<engine_api::HiddenByMapZone>(entity)) {
+            continue;
+        }
         const auto& drawn = world.get<const engine_assets::MeshRenderer>(entity);
         // A skinned mesh is placed by its model's root, its own node plays no part (glTF).
         const engine_api::Entity placed = world.is_alive(drawn.placed_by) ? drawn.placed_by : entity;

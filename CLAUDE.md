@@ -370,6 +370,35 @@ whole physics state as one value: **a copy is a snapshot**, assigning it back re
 - **Measured** (`retreat_engine_physics_bench`, 1000 moving + 1500 static bodies, 20 m casts, native / wasm under node): ray 90 / 78 casts per ms,
   ball 60 / 45, capsule 48 / 33, box 66 / 52, a 9-ray arc 21 / 16.
 
+**Physics in the engine, task P5 (2026-12-13; an Opus advisor reviewed the contract and rollback design).** `retreat_engine_physics_app` replaces
+P4's `retreat_engine_physics_cmd` (commands below keep their ids); the contract headers are in `retreat_engine_api` (`physics_body`,
+`character_motion`, `intangible`, `retired`, `map_zones`, `physics_queries`, `physics_contract`, `rollback`), with the Rust names.
+- **Bodies.** An entity with `PhysicsBody` and a unique `Name`, no parent, gets a body keyed by the name (so `rank_of` follows names); read once.
+  A despawned entity's body is dropped. `PhysicsLink` holds the id; `PhysicsScene { World, bodies }` is the one resource.
+- **Tick order (FixedUpdate):** script line, `input.actions`, `physics.lifecycle` (retire, purge, orphans, create in name order),
+  `map_zone.systems` (game), `physics.zones`, `physics.control` (controllers), `physics.step` (intangibility, stepping, teleport then
+  `PhysicsVelocitySet` then `PhysicsVelocityChange`, step, readback). `create_pending_bodies` is public for a client applying server state.
+- **Static bodies are never removed while a snapshot may hold them:** the library flags them (`static_state`: intangible, disabled by map
+  zone, retired) beside the shared static set; `release` (at purge, after the window) frees the name. Disabled and retired statics do not
+  collide, cover no seams and are not cast against; `state.hash` covers disabled ones and skips retired ones.
+- **Retirement:** `RemovePhysicsBody` / `RemoveNetEntity` add `RetiredEntity`; a moving body leaves the world at once (a restore brings it
+  back); the entity is despawned `rollback_window_ticks` (512) + 1 later.
+- **Rollback** (`snapshot.hpp`): `capture_physics` = a copy of the `World`, the body list (shared, immutable), the entities with a
+  description, `SimulationRng`, the fixed tick and every component registered with `register_rollback_component<T>(world, id)` (`physics.*`
+  ids for ours; a game registers its own simulation components, as the sandbox walker does). `restore_physics` despawns bodies spawned
+  since and refuses, changing nothing, when one was despawned directly. Restore + replay gives the same `full_hash` (`rollback_test.cpp`).
+- **Limits:** a released static keeps its slot and its flag entry for the life of the world (memory grows with every destroyed map piece on
+  a long-running server); neighbours of a flagged box recompute their seam mask per contact.
+- **Stepping** is a line-for-line port of `character_stepping.rs` over the library casts.
+- **Hashes are new, not comparable with Rust** (plan section 3: C++ solver and layout): the `cpp_*` verify scripts and
+  `Determinism.TheSceneHashIsTheSameOnEveryPreset` hold them.
+- **Scripts:** `cpp_physics_boxes`, `cpp_stairs`, `cpp_character` (ports of the Rust ones; the sandbox has `sandbox_ground`, `sandbox_cube`
+  and the walker demo without looks or combat).
+- **Bodies are drawn** with a plain red mesh of their shape (`add_body_mesh`: the spawn commands; a client creating a replicated body
+  calls it, N3). The renderer skips `RetiredEntity` and `HiddenByMapZone` entities.
+- **Not here:** lag-compensated casts (N5); replication and prediction (N3); dynamic-vs-dynamic CCD (CCD covers fixed bodies only).
+  Rust tests ported: `physics_commands.rs`, `physics_rollback.rs`, `map_zones.rs` (drawing cases excepted), `character_stepping.rs`.
+
 ## C++ renderer core
 
 Migration task R1, 2026-12-12; it replaces the spike below, whose decisions (Dawn from vcpkg, WARP, DXC DLLs, present by shader) still hold. R2-R6 and U1 build on this.
@@ -632,7 +661,7 @@ Task P6, 2026-12-11. Library `retreat_engine_nav` (`engine/retreat_engine_nav/`,
 - **API.** `NavGridSettings`, `validate_nav_settings`, `NavGrid::from_boxes(settings, vector<NavBox>)`, `cell_of`, `center`, `is_walkable`, `is_walkable_at`, `line_is_clear`, `find_path`, `path_length`. Rust's panic on invalid settings is a `std::expected<NavGrid, NavError>` (message text identical: golden `settings_errors`).
 - **Same answers as Rust, bit for bit.** A* over eight neighbours in the Rust neighbour order, integer costs 10/14, open list ordered by the total order (estimate, cell index) (`std::priority_queue` with `greater`), no corner cutting, then the same line-of-sight shortening. Float rules: `f32 as u32` is `saturating_to_u32`; `line_is_clear` samples with `from + (to - from) * t`; lengths use `sqrt` of a sum of squares (no FMA: `-ffp-contract=off`). The blocked-cell loop visits only the cells near each box (Rust visited every cell per box) with the exact Rust test, so results are equal and a mines-sized grid builds in under 1 ms.
 - **Golden test:** `tests/nav_grid_test.cpp` reads `migration/reference/values/nav_grid.json` (13 grids, 520 paths, 7 settings errors; embedded in the wasm test) and compares columns, rows, every walkable row, every path point and length by float bits, `line_is_clear`, and error texts. Passes on all five presets. The five Rust unit tests are ported by name.
-- **Not here:** `nav_boxes_from_world` (reads physics bodies; comes with the physics port, P-tasks). **Vector types** are CoreSDK's (`retreat_coresdk_math` `Vec2`, `Vec3`, `UVec2`, re-exported in the namespace).
+- `nav_boxes_from_world` (`nav_boxes.hpp`, task P5) reads the fixed cuboid `PhysicsBody` entities, so the library also links `retreat_engine_api`. **Vector types** are CoreSDK's (`retreat_coresdk_math` `Vec2`, `Vec3`, `UVec2`, re-exported in the namespace).
 - **Benchmark** (`retreat_engine_nav_bench`, native only, not in CTest): 500 x 500 cells (250 m at 0.5 m), 1500 boxes: build 0.4 ms (native-release); 100 random queries, 18 reachable, 1.6 ms average and 25 ms worst (a search that exhausts an unreachable region). Monsters ask for paths rarely and per monster; a module that asks many times per tick should cache or cap its searches.
 - Display of an f32 in messages (`display_float`) matches Rust's `{}` for the values the golden covers (`0`, `-1`, `-0.5`, `NaN`, `2000000`).
 ## C++ platform

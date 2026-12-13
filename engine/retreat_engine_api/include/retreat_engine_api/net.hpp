@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -170,6 +171,32 @@ struct NetInputQueue {
             lines.push_back(std::move(line));
         }
     }
+};
+
+// Which parts of a **dynamic** PhysicsBody the server replicates to clients (fixed bodies never move and are never
+// sent). The engine gives a body without one `Replicated::full()`; `local_only()` keeps a body on its machine: never
+// sent, corrected or removed. Declare the same list on the server and on every client.
+enum class SyncedKind : std::uint8_t { Pose, Velocity, Sleeping };
+
+struct Replicated {
+    bool pose = true;
+    bool velocity = true;
+    bool sleeping = true;
+
+    [[nodiscard]] static Replicated full() {
+        return {};
+    }
+    [[nodiscard]] static Replicated local_only() {
+        return Replicated{.pose = false, .velocity = false, .sleeping = false};
+    }
+    [[nodiscard]] static Replicated of(std::initializer_list<SyncedKind> kinds);
+    [[nodiscard]] bool syncs(SyncedKind kind) const {
+        return kind == SyncedKind::Pose ? pose : (kind == SyncedKind::Velocity ? velocity : sleeping);
+    }
+    [[nodiscard]] bool is_replicated() const {
+        return pose || velocity || sleeping;
+    }
+    [[nodiscard]] bool operator==(const Replicated&) const = default;
 };
 
 // Registers the resources above and the publication of the join and leave messages. Safe to call more than once.

@@ -50,7 +50,7 @@ struct Candidate {
     std::vector<BodyId> statics;
     store.statics_overlapping(box, statics);
     for (const BodyId id : statics) {
-        if (store.is_intangible(id) || is_excluded(filter, id)) {
+        if (store.static_flags(id) != 0 || is_excluded(filter, id)) {
             continue;
         }
         const StaticBody& body = store.static_body(id);

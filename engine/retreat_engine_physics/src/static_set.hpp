@@ -43,8 +43,14 @@ public:
     [[nodiscard]] std::span<const std::uint32_t> in_key_order() const {
         return sorted_;
     }
-    // The internal faces of body `index` when the bodies listed in `intangible` (ascending) cover nothing.
-    [[nodiscard]] FaceMask internal_faces(std::uint32_t index, std::span<const std::uint32_t> intangible) const;
+    // Forgets a body: it leaves the key order and every query, and its key can be used again. Its index stays
+    // taken, so ids of other bodies do not move.
+    void release(std::uint32_t index);
+    [[nodiscard]] bool is_released(std::uint32_t index) const {
+        return released_.at(index) != 0;
+    }
+    // The internal faces of body `index` when the bodies listed in `absent` (ascending) cover nothing.
+    [[nodiscard]] FaceMask internal_faces(std::uint32_t index, std::span<const std::uint32_t> absent) const;
 
     // Indices of the bodies whose bounds touch `box`, sorted by rank.
     void overlapping(const Aabb& box, std::vector<std::uint32_t>& out) const;
@@ -54,11 +60,13 @@ private:
 
     [[nodiscard]] std::size_t position_of(const BodyKey& key) const;
     void update_internal_faces(std::uint32_t added);
+    void renumber_from(std::size_t position);
 
     std::vector<StaticBody> bodies_;
     std::vector<Aabb> bounds_;
-    std::vector<std::uint32_t> sorted_;  // indices by key
-    std::vector<std::uint32_t> ranks_;   // per index: position in sorted_
+    std::vector<std::uint32_t> sorted_;   // indices by key
+    std::vector<std::uint32_t> ranks_;    // per index: position in sorted_
+    std::vector<std::uint8_t> released_;  // per index: 1 when forgotten
     // Lookup only: results are sorted afterwards, so the map's iteration order never matters.
     std::map<Cell, std::vector<std::uint32_t>> cells_;
     std::vector<std::uint32_t> large_;

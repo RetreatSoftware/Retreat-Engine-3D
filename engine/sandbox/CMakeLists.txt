@@ -1,7 +1,7 @@
 # The C++ Engine Sandbox executable (task E3): `retreat_sandbox`, run by the C++ verify lane
 # (`scripts/verify/<stem>.cmds`) natively and, built for the web, by `scripts/web/build_web.mjs --cpp`.
-add_executable(retreat_sandbox src/main.cpp src/tally.cpp src/ui_demo.cpp)
-target_link_libraries(retreat_sandbox PRIVATE retreat_engine_platform retreat_engine_physics_cmd retreat_engine_ui)
+add_executable(retreat_sandbox src/main.cpp src/tally.cpp src/walker.cpp src/ui_demo.cpp)
+target_link_libraries(retreat_sandbox PRIVATE retreat_engine_platform retreat_engine_physics_app retreat_engine_ui)
 # The UI demo's fonts and frame art, read synchronously (sandbox/assets, CREDITS.md). The page has no file system,
 # so it carries them.
 get_filename_component(sandbox_assets "${CMAKE_CURRENT_SOURCE_DIR}/../../sandbox/assets" ABSOLUTE)

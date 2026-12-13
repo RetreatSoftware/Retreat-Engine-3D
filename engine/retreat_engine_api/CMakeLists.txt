@@ -5,7 +5,7 @@ find_package(EnTT CONFIG REQUIRED)
 retreat_add_library(retreat_engine_api
     src/app.cpp src/name.cpp src/resources.cpp src/schedule.cpp src/schedule_order.cpp src/time.cpp src/world.cpp
     src/command_args.cpp src/command_error.cpp src/command_line.cpp src/command_names.cpp src/command_parse.cpp src/command_registry.cpp
-    src/simulation_rng.cpp src/sound.cpp src/net.cpp src/input_key.cpp src/input_actions.cpp src/analog_input.cpp
+    src/physics_contract.cpp src/rollback.cpp src/simulation_rng.cpp src/sound.cpp src/net.cpp src/input_key.cpp src/input_actions.cpp src/analog_input.cpp
     src/platform_link.cpp src/ui_panel.cpp src/ui_hud.cpp src/ui_theme.cpp src/transform.cpp)
 target_link_libraries(retreat_engine_api PUBLIC EnTT::EnTT retreat_coresdk_rng retreat_coresdk_math)
 if(RETREAT_ENGINE_BUILD_TESTS)

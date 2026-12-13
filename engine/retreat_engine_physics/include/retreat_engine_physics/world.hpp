@@ -44,6 +44,9 @@ public:
     // Puts a moving body at `position` at rest, without contacts; what rested on it wakes.
     [[nodiscard]] std::expected<void, PhysicsError> teleport(BodyId id, coresdk_math::Vec3 position);
 
+    // Moves a moving body and wakes it, keeping its velocity and contacts (a character climbing a step).
+    [[nodiscard]] std::expected<void, PhysicsError> set_position(BodyId id, coresdk_math::Vec3 position);
+
     // Velocity writes wake the body. Errors as `BodyStore`.
     [[nodiscard]] std::expected<void, PhysicsError> set_linear_velocity(BodyId id, coresdk_math::Vec3 linear);
     [[nodiscard]] std::expected<void, PhysicsError> add_linear_velocity(BodyId id, coresdk_math::Vec3 change);
@@ -52,6 +55,13 @@ public:
     // An intangible body meets only static bodies that are not intangible (`physics.set_intangible`).
     // Writing the value it already has changes nothing.
     [[nodiscard]] std::expected<void, PhysicsError> set_intangible(BodyId id, bool intangible);
+
+    // Static bodies only (`BodyStore`): a map zone switched off or on. Sleepers on it or near it wake.
+    [[nodiscard]] std::expected<void, PhysicsError> set_disabled(BodyId id, bool disabled);
+    // Removes a static body from the simulation, casts and `state.hash`; its key stays taken until `release`.
+    // (A moving body is removed with `remove`; a copy of the world brings either back.)
+    [[nodiscard]] std::expected<void, PhysicsError> retire(BodyId id);
+    [[nodiscard]] std::expected<void, PhysicsError> release(BodyId id);
 
     // One fixed tick of `tick_seconds`.
     [[nodiscard]] std::expected<StepStats, StepError> step();

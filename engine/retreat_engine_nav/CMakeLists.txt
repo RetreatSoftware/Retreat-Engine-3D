@@ -1,10 +1,10 @@
 # Navigation grids for AI (port of navigation.rs): pure value types and A*, no engine internals, so a module
 # links it and CoreSDK's math only.
-retreat_add_library(retreat_engine_nav src/nav_grid.cpp)
-target_link_libraries(retreat_engine_nav PUBLIC retreat_coresdk_math)
+retreat_add_library(retreat_engine_nav src/nav_boxes.cpp src/nav_grid.cpp)
+target_link_libraries(retreat_engine_nav PUBLIC retreat_coresdk_math retreat_engine_api)
 if(RETREAT_ENGINE_BUILD_TESTS)
     find_package(nlohmann_json CONFIG REQUIRED)
-    retreat_add_test(retreat_engine_nav tests/nav_grid_test.cpp)
+    retreat_add_test(retreat_engine_nav tests/nav_grid_test.cpp tests/nav_boxes_test.cpp)
     target_link_libraries(retreat_engine_nav_test PRIVATE nlohmann_json::nlohmann_json)
     # Golden file captured from the frozen Rust build (task G); the test names it.
     get_filename_component(nav_grid_golden

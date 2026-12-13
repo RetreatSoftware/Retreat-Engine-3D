@@ -123,7 +123,7 @@ std::expected<void, PhysicsError> BodyStore::remove(BodyId id) {
 
 bool BodyStore::is_live(BodyId id) const {
     if (id.is_static()) {
-        return id.index() < statics_->size();
+        return id.index() < statics_->size() && !statics_->is_released(id.index());
     }
     return id.index() < moving_.size() && moving_[id.index()].alive && generations_[id.index()] == id.generation();
 }
@@ -258,21 +258,83 @@ std::expected<void, PhysicsError> BodyStore::set_intangible(BodyId id, bool inta
         moving_[id.index()].intangible = intangible;
         return {};
     }
-    const auto found = std::ranges::lower_bound(intangible_statics_, id.index());
-    const bool listed = found != intangible_statics_.end() && *found == id.index();
-    if (intangible && !listed) {
-        intangible_statics_.insert(found, id.index());
-    } else if (!intangible && listed) {
-        intangible_statics_.erase(found);
-    }
+    write_static_flag(id.index(), static_state::intangible, intangible);
     return {};
 }
 
 bool BodyStore::is_intangible(BodyId id) const {
     if (id.is_static()) {
-        return std::ranges::binary_search(intangible_statics_, id.index());
+        return (static_flags(id) & static_state::intangible) != 0;
     }
     return moving_.at(id.index()).intangible;
+}
+
+std::expected<void, PhysicsError> BodyStore::check_static(BodyId id) const {
+    if (!is_live(id)) {
+        return std::unexpected(PhysicsError::UnknownBody);
+    }
+    if (!id.is_static()) {
+        return std::unexpected(PhysicsError::MovingBody);
+    }
+    return {};
+}
+
+void BodyStore::write_static_flag(std::uint32_t index, std::uint8_t flag, bool set) {
+    const auto found = std::ranges::lower_bound(flagged_statics_, index);
+    const auto at = found - flagged_statics_.begin();
+    const bool listed = found != flagged_statics_.end() && *found == index;
+    const std::uint8_t before = listed ? flags_[static_cast<std::size_t>(at)] : std::uint8_t{0};
+    const auto after = static_cast<std::uint8_t>(set ? before | flag : before & ~flag);
+    if (listed && after == 0) {
+        flagged_statics_.erase(found);
+        flags_.erase(flags_.begin() + at);
+    } else if (listed) {
+        flags_[static_cast<std::size_t>(at)] = after;
+    } else if (after != 0) {
+        flagged_statics_.insert(found, index);
+        flags_.insert(flags_.begin() + at, after);
+    }
+}
+
+std::expected<void, PhysicsError> BodyStore::set_disabled(BodyId id, bool disabled) {
+    if (const auto valid = check_static(id); !valid) {
+        return valid;
+    }
+    write_static_flag(id.index(), static_state::disabled, disabled);
+    return {};
+}
+
+std::expected<void, PhysicsError> BodyStore::retire(BodyId id) {
+    if (const auto valid = check_static(id); !valid) {
+        return valid;
+    }
+    write_static_flag(id.index(), static_state::retired, true);
+    return {};
+}
+
+std::expected<void, PhysicsError> BodyStore::release(BodyId id) {
+    if (const auto valid = check_static(id); !valid) {
+        return valid;
+    }
+    if ((static_flags(id) & static_state::retired) == 0) {
+        return std::unexpected(PhysicsError::NotRetired);
+    }
+    if (statics_.use_count() > 1) {
+        statics_ = std::make_shared<StaticSet>(*statics_);
+    }
+    statics_->release(id.index());
+    return {};
+}
+
+std::uint8_t BodyStore::static_flags(BodyId id) const {
+    if (!id.is_static()) {
+        return 0;
+    }
+    const auto found = std::ranges::lower_bound(flagged_statics_, id.index());
+    if (found == flagged_statics_.end() || *found != id.index()) {
+        return 0;
+    }
+    return flags_[static_cast<std::size_t>(found - flagged_statics_.begin())];
 }
 
 bool BodyStore::meets(BodyId a, BodyId b) const {
@@ -282,12 +344,12 @@ bool BodyStore::meets(BodyId a, BodyId b) const {
     if (!a.is_static() && !b.is_static()) {
         return !moving_[a.index()].intangible && !moving_[b.index()].intangible;
     }
-    // One moving, one static: the moving body's own flag does not matter, the static's does.
-    return !is_intangible(a.is_static() ? a : b);
+    // One moving, one static: the moving body's own flag does not matter, the static's state does.
+    return static_flags(a.is_static() ? a : b) == 0;
 }
 
 FaceMask BodyStore::internal_faces(BodyId id) const {
-    return statics_->internal_faces(id.index(), intangible_statics_);
+    return statics_->internal_faces(id.index(), flagged_statics_);
 }
 
 void BodyStore::statics_overlapping(const Aabb& box, std::vector<BodyId>& out) const {

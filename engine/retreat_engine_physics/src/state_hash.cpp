@@ -42,7 +42,8 @@ void hash_body(Fnv1a64& hash, const BodyStore& store, BodyId id) {
         hash.real(body.friction);
         hash.real(body.restitution);
     }
-    hash.byte(store.is_intangible(id) ? 1 : 0);
+    // Static flags; 1 is intangible for a moving body too.
+    hash.byte(id.is_static() ? store.static_flags(id) : static_cast<std::uint8_t>(store.is_intangible(id) ? 1 : 0));
 }
 
 [[nodiscard]] const BodyKey& key_of(const BodyStore& store, BodyId id) {
@@ -55,6 +56,10 @@ void World::hash_state(Fnv1a64& hash) const {
     std::vector<BodyId> ids;
     bodies_.ids_in_key_order(ids);
     for (const BodyId id : ids) {
+        // A removed body no longer exists for the hash, whatever tick each machine forgets it.
+        if ((bodies_.static_flags(id) & static_state::retired) != 0) {
+            continue;
+        }
         hash.text(key_of(bodies_, id).text());
         if (id.is_static()) {
             hash.vec(bodies_.static_body(id).position);

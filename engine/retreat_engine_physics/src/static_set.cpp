@@ -67,9 +67,8 @@ std::uint32_t StaticSet::add(StaticBody body) {
     neighbours_.emplace_back();
     ranks_.push_back(0);
     sorted_.insert(sorted_.begin() + static_cast<std::ptrdiff_t>(position), index);
-    for (std::size_t i = position; i < sorted_.size(); ++i) {
-        ranks_[sorted_[i]] = static_cast<std::uint32_t>(i);
-    }
+    released_.push_back(0);
+    renumber_from(position);
     const CellRange range = cells_of(box);
     if (too_wide(range)) {
         large_.push_back(index);
@@ -103,17 +102,31 @@ void StaticSet::update_internal_faces(std::uint32_t added) {
     }
 }
 
-FaceMask StaticSet::internal_faces(std::uint32_t index, std::span<const std::uint32_t> intangible) const {
+void StaticSet::renumber_from(std::size_t position) {
+    for (std::size_t i = position; i < sorted_.size(); ++i) {
+        ranks_[sorted_[i]] = static_cast<std::uint32_t>(i);
+    }
+}
+
+void StaticSet::release(std::uint32_t index) {
+    if (is_released(index)) {
+        return;
+    }
+    const std::size_t position = position_of(bodies_[index].key);
+    sorted_.erase(sorted_.begin() + static_cast<std::ptrdiff_t>(position));
+    renumber_from(position);
+    released_[index] = 1;
+}
+
+FaceMask StaticSet::internal_faces(std::uint32_t index, std::span<const std::uint32_t> absent) const {
     const StaticBody& self = bodies_.at(index);
-    const auto is_intangible = [intangible](std::uint32_t other) {
-        return std::ranges::binary_search(intangible, other);
-    };
-    if (self.internal_faces == 0 || std::ranges::none_of(neighbours_[index], is_intangible)) {
+    const auto is_absent = [absent](std::uint32_t other) { return std::ranges::binary_search(absent, other); };
+    if (self.internal_faces == 0 || std::ranges::none_of(neighbours_[index], is_absent)) {
         return self.internal_faces;
     }
     std::vector<const StaticBody*> solid;
     for (const std::uint32_t other : neighbours_[index]) {
-        if (!is_intangible(other)) {
+        if (!is_absent(other)) {
             solid.push_back(&bodies_[other]);
         }
     }
@@ -143,7 +156,9 @@ void StaticSet::overlapping(const Aabb& box, std::vector<std::uint32_t>& out) co
         const auto duplicates = std::ranges::unique(candidates);
         candidates.erase(duplicates.begin(), duplicates.end());
     }
-    std::erase_if(candidates, [this, &box](std::uint32_t index) { return !overlaps(bounds_[index], box); });
+    std::erase_if(candidates, [this, &box](std::uint32_t index) {
+        return released_[index] != 0 || !overlaps(bounds_[index], box);
+    });
     // Ranks are unique, so this is a total order.
     std::ranges::sort(candidates, {}, [this](std::uint32_t index) { return ranks_[index]; });
     out.insert(out.end(), candidates.begin(), candidates.end());

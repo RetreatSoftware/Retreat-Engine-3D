@@ -1,9 +1,9 @@
 // Body storage with a stable solve key.
 //
 // Moving bodies live in slots (index + free list); static bodies are add-only and shared between copies of the
-// store (a copy is a snapshot: the static list is copy-on-write, so copying never copies 1500 boxes). The one
-// thing that changes about a static at run time, being intangible, is a small list of its own, so switching a
-// door never copies the static list.
+// store (a copy is a snapshot: the static list is copy-on-write, so copying never copies 1500 boxes). What
+// changes about a static at run time (intangible, disabled, retired: `static_state`) is a small list of its
+// own, so switching a door or a map zone never copies the static list.
 // **Order never depends on slots or add order.** Every body has a unique `BodyKey` (its name); `rank_of`
 // is the body's index among the live bodies of its kind sorted by key, a pure function of the live key set:
 // two stores holding the same keys rank them the same whatever order they were built in, and a store that
@@ -31,6 +31,13 @@
 namespace retreat::engine_physics {
 
 class StaticSet;
+
+// Why a static body is not solid, as bit flags. 0 is a solid body.
+namespace static_state {
+inline constexpr std::uint8_t intangible = 1;  // `physics.set_intangible`
+inline constexpr std::uint8_t disabled = 2;    // its map zone is not active
+inline constexpr std::uint8_t retired = 4;     // removed, kept until no rewind can bring it back
+}  // namespace static_state
 
 // Rapier's default friction, which the Rust build never changed. A contact with a character has none.
 inline constexpr float default_friction = 0.5F;
@@ -143,6 +150,15 @@ public:
     // An intangible body (moving or static) meets only static bodies that are not intangible.
     [[nodiscard]] std::expected<void, PhysicsError> set_intangible(BodyId id, bool intangible);
     [[nodiscard]] bool is_intangible(BodyId id) const;
+    // Statics only. A disabled (map zone) or retired (removed) body touches nothing and casts miss it.
+    // Errors: UnknownBody, MovingBody.
+    [[nodiscard]] std::expected<void, PhysicsError> set_disabled(BodyId id, bool disabled);
+    [[nodiscard]] std::expected<void, PhysicsError> retire(BodyId id);  // one way; a copy of the store restores
+    // Forgets a retired static for good, so its key can be used again. Errors: UnknownBody, MovingBody,
+    // NotRetired.
+    [[nodiscard]] std::expected<void, PhysicsError> release(BodyId id);
+    // The `static_state` flags of a static body; 0 for a moving one.
+    [[nodiscard]] std::uint8_t static_flags(BodyId id) const;
     // Whether two live bodies can touch at all: the one collision filter (broad phase, casts).
     [[nodiscard]] bool meets(BodyId a, BodyId b) const;
     // The internal faces of a static box that count now: a face covered with help from an intangible box does not.
@@ -155,13 +171,16 @@ private:
     [[nodiscard]] std::size_t position_of(const BodyKey& key) const;  // lower bound in sorted_
     void renumber_from(std::size_t position);
     [[nodiscard]] std::expected<void, PhysicsError> check_moving(BodyId id) const;
+    [[nodiscard]] std::expected<void, PhysicsError> check_static(BodyId id) const;
+    void write_static_flag(std::uint32_t index, std::uint8_t flag, bool set);
 
     std::vector<MovingBody> moving_;
-    std::vector<std::uint32_t> free_;                // dead slots, reused last in first out
-    std::vector<std::uint32_t> sorted_;              // live slots by key
-    std::vector<std::uint32_t> ranks_;               // per slot: its position in sorted_ (valid while alive)
-    std::vector<std::uint32_t> generations_;         // per slot: how often it has been freed
-    std::vector<std::uint32_t> intangible_statics_;  // static indices, ascending
+    std::vector<std::uint32_t> free_;             // dead slots, reused last in first out
+    std::vector<std::uint32_t> sorted_;           // live slots by key
+    std::vector<std::uint32_t> ranks_;            // per slot: its position in sorted_ (valid while alive)
+    std::vector<std::uint32_t> generations_;      // per slot: how often it has been freed
+    std::vector<std::uint32_t> flagged_statics_;  // static indices with any `static_state` flag, ascending
+    std::vector<std::uint8_t> flags_;             // parallel to flagged_statics_
     std::shared_ptr<StaticSet> statics_;
 };
 
