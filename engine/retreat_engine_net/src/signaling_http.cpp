@@ -9,7 +9,8 @@ namespace retreat::engine_net {
 
 namespace {
 
-constexpr int request_timeout_seconds = 5;
+// Bounds how long a slow client holds a worker thread. Generous: a loaded machine stalls a process for seconds.
+constexpr int request_timeout_seconds = 15;
 
 int status_of(NetErrorCode code) {
     return code == NetErrorCode::BadOffer ? 400 : 503;
