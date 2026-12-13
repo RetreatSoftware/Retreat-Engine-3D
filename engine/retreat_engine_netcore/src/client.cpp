@@ -65,6 +65,7 @@ void NetClient::give_up(World& world, std::string why) {
         transport_->close();
         transport_.reset();
     }
+    world.resource<NetLocalClient>().client_id.reset();
     engine_core::log_error(world, std::format("net client: {}", why));
     auto& state = world.resource<NetConnectionState>();
     state.link = NetLink::Lost;
@@ -81,6 +82,7 @@ void NetClient::close(World& world) {
     if (transport_ != nullptr) {
         transport_->close();
     }
+    world.resource<NetLocalClient>().client_id.reset();
     auto& state = world.resource<NetConnectionState>();
     state.link = NetLink::Offline;
     state.message = "this client left";

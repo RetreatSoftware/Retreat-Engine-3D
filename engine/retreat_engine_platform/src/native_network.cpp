@@ -54,32 +54,41 @@ std::expected<void, std::string> install_webrtc_server(engine_api::App& app,
     engine_net::WebRtcServerConfig transport;
     transport.udp_port = options.net.port;
     transport.max_connections = server_config.limits.max_connections;
-    auto server = engine_net::WebRtcServer::start(transport);
-    if (!server) {
-        return std::unexpected("--server: " + server.error().message);
+    std::unique_ptr<engine_net::WebRtcServer> server;
+    std::unique_ptr<engine_net::SignalingHttpServer> signaling;
+    // With both ports free to choose, the UDP port's number may be taken on TCP: try another pair.
+    const int attempts = options.net.port == 0 && !options.web ? 8 : 1;
+    for (int attempt = 1; signaling == nullptr; ++attempt) {
+        auto started = engine_net::WebRtcServer::start(transport);
+        if (!started) {
+            return std::unexpected("--server: " + started.error().message);
+        }
+        engine_net::SignalingHttpConfig http;
+        http.port = options.web ? options.web->port : (*started)->udp_port();
+        http.web_root = options.web ? options.web->directory : std::string();
+        auto endpoint = engine_net::SignalingHttpServer::start(http, **started);
+        if (endpoint) {
+            server = std::move(*started);
+            signaling = std::move(*endpoint);
+        } else if (attempt == attempts) {
+            return std::unexpected("--server: " + endpoint.error().message);
+        }
     }
-    engine_net::SignalingHttpConfig http;
-    http.port = options.web ? options.web->port : (*server)->udp_port();
-    http.web_root = options.web ? options.web->directory : std::string();
-    auto signaling = engine_net::SignalingHttpServer::start(http, **server);
-    if (!signaling) {
-        return std::unexpected("--server: " + signaling.error().message);
-    }
-    std::println("retreat-net: listening on UDP port {}, signaling http://127.0.0.1:{}", (*server)->udp_port(),
-                 (*signaling)->port());
+    std::println("retreat-net: listening on UDP port {}, signaling http://127.0.0.1:{}", server->udp_port(),
+                 signaling->port());
     if (options.web) {
         const std::string host = options.web->lan_address.value_or("<this computer's address>");
         std::println(
             "retreat-web: players open http://{}:{}/?connect= (on this computer: http://127.0.0.1:{}/?connect=)", host,
-            (*signaling)->port(), (*signaling)->port());
+            signaling->port(), signaling->port());
         std::println(
             "retreat-web: if Windows asks about the firewall, allow this app on Private networks (TCP port {} "
             "and UDP port {})",
-            (*signaling)->port(), (*server)->udp_port());
+            signaling->port(), server->udp_port());
     }
     std::fflush(stdout);
     engine_netcore::install_server(app, server_config,
-                                   std::make_unique<SignaledServer>(std::move(*server), std::move(*signaling)));
+                                   std::make_unique<SignaledServer>(std::move(server), std::move(signaling)));
     return {};
 }
 

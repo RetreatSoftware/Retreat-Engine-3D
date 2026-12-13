@@ -3,7 +3,7 @@
 // client and the browser client on the page that server serves, on 127.0.0.1. Each runs its script of
 // scripts/verify/cpp_net_game/ in real time; all three must pass. Prints every net-stats line.
 // Needs the native-debug build and target/web_cpp (`build_web.mjs --cpp web-dev`).
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,12 @@ const SANDBOX = join(ROOT, "engine", "build", "native-debug", "sandbox", "retrea
 const SCRIPTS = "scripts/verify/cpp_net_game";
 const TIMEOUT_MS = 180_000;
 const children = new Set();
-process.on("exit", () => children.forEach((child) => child.kill()));
+/** The whole tree: killing the browser runner alone leaves its Chrome running on Windows. */
+function killTree(child) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  else child.kill("SIGKILL");
+}
+process.on("exit", () => children.forEach(killTree));
 
 function start(name, command, args) {
   const child = spawn(command, args, { cwd: ROOT, windowsHide: true });
@@ -22,7 +27,7 @@ function start(name, command, args) {
   child.stdout.on("data", collect);
   child.stderr.on("data", collect);
   child.done = new Promise((done) => {
-    const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
+    const timer = setTimeout(() => killTree(child), TIMEOUT_MS);
     child.on("exit", (code) => {
       clearTimeout(timer);
       children.delete(child);

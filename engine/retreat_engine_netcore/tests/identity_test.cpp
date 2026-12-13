@@ -104,6 +104,7 @@ TEST(Identity, ASecondConnectionOfTheSamePlayerTakesOverAndTheOlderStaysOut) {
     EXPECT_EQ(harness->client(0).stats().reconnects, 0U);
     EXPECT_EQ(link_of(*harness, 0).link, engine_api::NetLink::Lost);
     EXPECT_EQ(link_of(*harness, 0).message, "you joined from another place");
+    EXPECT_FALSE(harness->client_app(0).world().resource<engine_api::NetLocalClient>().client_id.has_value());
 }
 
 TEST(Identity, APlayerWhoComesBackAfterLeavingIsAnnouncedAsARejoin) {
