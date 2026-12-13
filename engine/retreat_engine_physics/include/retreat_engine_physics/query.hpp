@@ -1,0 +1,85 @@
+// Ray, shape and arc casts against the bodies of a BodyStore (the Rust `cast_ray` / `cast_shape` /
+// `cast_arc_at`). Read only: a cast never changes the world, and it sees the bodies where they are now.
+//
+// What a cast meets: every live body that is not intangible and passes the filter. The closest hit wins;
+// equal distances are won by the smaller key (the name).
+//
+// Conventions (the Rust build's, from parry):
+// - `distance` is measured along the normalized direction; `max_distance` is inclusive and may be 0.
+// - A cast that starts overlapping (or touching within `touch_distance`) hits at distance 0. A ray that
+//   starts inside a body reports a zero normal and its own origin as the point.
+// - `point` is on the body's surface, `normal` points out of the body (towards the caster). Where the touch
+//   is a line or a face, the point is the middle of the touching patch.
+// - An invalid cast (non-finite value, zero direction, negative max, invalid shape, rotation not of unit
+//   length) hits nothing.
+//
+// Casts at past poses (lag compensation, task N5) will pass their own candidates to the same kernels.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "retreat_engine_physics/body_store.hpp"
+
+namespace retreat::engine_physics {
+
+// Shapes closer than this count as touching.
+inline constexpr float touch_distance = 1e-4F;
+
+struct RayCast {
+    coresdk_math::Vec3 origin;
+    coresdk_math::Vec3 direction;  // any non-zero length
+    float max_distance = 0.0F;
+};
+
+// A shape swept from `origin` (its center), keeping `rotation`.
+struct ShapeCast {
+    Shape shape;
+    coresdk_math::Vec3 origin;
+    coresdk_math::Quat rotation;
+    coresdk_math::Vec3 direction;  // any non-zero length
+    float max_distance = 0.0F;
+};
+
+// A swing: balls swept from `origin` along `rays` directions spread evenly across `arc_degrees` around
+// `forward`, turning about `up`. A wall stops its ball; a body behind another on the same ball is not touched.
+struct ArcCast {
+    coresdk_math::Vec3 origin;
+    coresdk_math::Vec3 forward;
+    coresdk_math::Vec3 up;
+    float arc_degrees = 0.0F;  // the whole arc, 0 (a thrust) to 360
+    float reach = 0.0F;
+    float radius = 0.0F;     // of each ball
+    std::uint32_t rays = 1;  // at least 1; 1 is a thrust along `forward`
+};
+
+struct QueryFilter {
+    std::span<const BodyId> exclude;  // usually the caster itself
+    bool fixed_only = false;          // meet static bodies only (an intangible character's casts)
+};
+
+struct CastHit {
+    BodyKey key;
+    std::optional<BodyId> id;  // empty for a body that only existed in the past (task N5)
+    float distance = 0.0F;
+    coresdk_math::Vec3 point;
+    coresdk_math::Vec3 normal;
+};
+
+[[nodiscard]] std::optional<CastHit> cast_ray(const BodyStore& store, const RayCast& cast,
+                                              const QueryFilter& filter = {});
+[[nodiscard]] std::optional<CastHit> cast_shape(const BodyStore& store, const ShapeCast& cast,
+                                                const QueryFilter& filter = {});
+
+// The unit directions of an arc's balls, from one end to the other. Empty when `forward` or `up` is zero or
+// not finite, or the arc is not finite.
+[[nodiscard]] std::vector<coresdk_math::Vec3> arc_directions(coresdk_math::Vec3 forward, coresdk_math::Vec3 up,
+                                                             float arc_degrees, std::uint32_t rays);
+
+// Every body the swing touches, each once (its nearest touch), sorted by key.
+[[nodiscard]] std::vector<CastHit> cast_arc(const BodyStore& store, const ArcCast& cast,
+                                            const QueryFilter& filter = {});
+
+}  // namespace retreat::engine_physics

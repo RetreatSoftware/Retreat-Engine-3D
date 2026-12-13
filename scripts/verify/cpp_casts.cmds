@@ -1,0 +1,25 @@
+# C++ physics casts (task P4): ray, ball and arc casts, intangible bodies, and a character that stops at a thin wall.
+physics.spawn_wall wall_east 2 1 2 0.4 2 2
+physics.spawn_wall screen 4 1.5 5 0.2 3 3
+physics.spawn_character target -3.5 0.9 5 0.5 0.4
+physics.spawn_character side -5 0.9 3.5 0.5 0.4
+physics.spawn_character hidden 5 0.9 5 0.5 0.4
+wait 1
+assert.ray_hit wall_east 1.8 0 1 2 1 0 0 20
+assert.ball_cast_hit wall_east 1.6 0.2 0 1 2 1 0 0 20
+assert.ray_miss 0 5 2 0 1 0 20
+assert.arc_hits target -5 1 5 1 0 0 0 2 0.2 1
+assert.arc_hits side,target -5 1 5 1 0 0 180 2 0.2 9
+assert.arc_hits none -5 1 5 1 0 0 0 0.5 0.2 1
+assert.arc_hits screen 2 1 5 1 0 0 0 4 0.2 1
+physics.set_intangible wall_east 1
+assert.ray_miss 0 1 2 1 0 0 20
+physics.set_intangible wall_east 0
+assert.ray_hit wall_east 1.8 0 1 2 1 0 0 20
+# A thin wall at x 10 and a character thrown at it: it stops on the near side (x = 10 - 0.05 - 0.4).
+physics.spawn_wall thin 10 1 0 0.1 2 2
+physics.spawn_character runner 6 1 0 0.5 0.4
+physics.set_velocity runner 200 0 0
+wait 20
+assert.ray_hit runner 9.15 0 1 0 1 0 0 20
+quit

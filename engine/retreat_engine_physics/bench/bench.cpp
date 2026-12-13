@@ -1,6 +1,6 @@
 // Run by hand on a release preset: the broad phase with 1000 moving bodies and 1500 static boxes (the mines'
 // size), the persistent grid against a sweep over every body (what the spike did), then the world step and a
-// snapshot copy on the spike's box rain.
+// snapshot copy on the spike's box rain, then casts per millisecond on the 1000 moving + 1500 static scene.
 
 #include <algorithm>
 #include <chrono>
@@ -10,6 +10,7 @@
 
 #include "../tests/world_scenes.hpp"
 #include "retreat_engine_physics/broad_phase.hpp"
+#include "retreat_engine_physics/query.hpp"
 #include "retreat_engine_physics/world.hpp"
 
 namespace {
@@ -98,6 +99,61 @@ bool bench_world(int count) {
     return stepped;
 }
 
+constexpr int casts = 1000;
+
+// Casts per millisecond: `casts` casts of one kind from points spread over the map, 20 m long, level.
+void bench_queries(const BodyStore& store) {
+    std::uint32_t random = 999;
+    const auto next = [&random] {
+        random = (random * 1664525U) + 1013904223U;
+        return static_cast<float>(random >> 8) / 16777216.0F;
+    };
+    std::vector<RayCast> rays;
+    rays.reserve(casts);
+    for (int i = 0; i < casts; ++i) {
+        rays.push_back({.origin = {(next() * 150.0F) - 75.0F, 1.0F, (next() * 150.0F) - 75.0F},
+                        .direction = {next() - 0.5F, 0.0F, next() - 0.5F},
+                        .max_distance = 20.0F});
+    }
+    const auto report = [](const char* name, auto&& cast_one) {
+        std::size_t hits = 0;
+        const double ms = median_ms([&] {
+            hits = 0;
+            for (int i = 0; i < casts; ++i) {
+                hits += cast_one(i);
+            }
+        });
+        std::println("  {}: {:.0f} casts per ms ({} hits of {})", name, casts / ms, hits, casts);
+    };
+    std::println("casts, 20 m, 1000 moving + 1500 static bodies");
+    const auto shape_cast = [&](const Shape& shape) {
+        return [&store, &rays, shape](int i) -> std::size_t {
+            return cast_shape(store, {.shape = shape,
+                                      .origin = rays[i].origin,
+                                      .rotation = {},
+                                      .direction = rays[i].direction,
+                                      .max_distance = rays[i].max_distance})
+                           .has_value()
+                       ? 1U
+                       : 0U;
+        };
+    };
+    report("ray", [&](int i) -> std::size_t { return cast_ray(store, rays[i]).has_value() ? 1U : 0U; });
+    report("ball 0.3", shape_cast(Shape::ball(0.3F)));
+    report("capsule 0.5 0.4", shape_cast(Shape::capsule(0.5F, 0.4F)));
+    report("box 0.3", shape_cast(Shape::cuboid({0.3F, 0.3F, 0.3F})));
+    report("arc 120 deg, 9 rays, 2 m", [&](int i) -> std::size_t {
+        return cast_arc(store, {.origin = rays[i].origin,
+                                .forward = rays[i].direction,
+                                .up = {0.0F, 1.0F, 0.0F},
+                                .arc_degrees = 120.0F,
+                                .reach = 2.0F,
+                                .radius = 0.3F,
+                                .rays = 9})
+            .size();
+    });
+}
+
 int run() {
     BodyStore store;
     std::uint32_t random = 12345;
@@ -138,6 +194,7 @@ int run() {
     std::println("  find_pairs (sweep + static grid, key order): median {:.3f} ms, {} pairs", grid_ms, pairs);
     std::println("  spike-style sweep over every body (no key order): median {:.3f} ms, {} pairs", spike_ms,
                  spike_pairs);
+    bench_queries(store);
     if (!bench_world(200) || !bench_world(1000)) {
         return 1;
     }

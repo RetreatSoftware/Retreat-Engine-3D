@@ -1,11 +1,14 @@
-// The C++ Engine Sandbox (task E3): the smallest app, which proves the platform layer. It adds no game plugins; the
-// engine's own commands (`snapshot`, `render.*`, `wait`, `quit`, `assert.entity_exists`) are what its verify scripts
-// drive. Later tasks add the sandbox's modules here, as the Rust sandbox's `main` does.
+// The C++ Engine Sandbox (task E3): the smallest app, which proves the platform layer. It adds the engine's own
+// commands (`snapshot`, `render.*`, `wait`, `quit`, `assert.entity_exists`) and the physics commands. Later tasks add
+// the sandbox's modules here, as the Rust sandbox's `main` does.
+#include "retreat_engine_physics_cmd/physics_commands.hpp"
 #include "retreat_engine_platform/platform.hpp"
 
 namespace {
 
-void add_sandbox_plugins(retreat::engine_api::App& /*app*/) {}
+void add_sandbox_plugins(retreat::engine_api::App& app) {
+    retreat::engine_physics_cmd::install_physics_commands(app);
+}
 
 }  // namespace
 

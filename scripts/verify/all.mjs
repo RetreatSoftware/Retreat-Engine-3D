@@ -26,7 +26,7 @@ const RUNNER = "scripts/web/run_in_browser.mjs";
 /** The C++ sandbox (native-debug build) that runs the C++ verify scripts; the Rust scripts never use it. */
 const CPP_SANDBOX = resolve(ROOT, "engine", "build", "native-debug", "sandbox", process.platform === "win32" ? "retreat_sandbox.exe" : "retreat_sandbox");
 /** C++ verify scripts: `scripts/verify/<stem>.cmds` that the C++ sandbox passes, natively and in the browser. They are named `cpp_*` so the Rust `each` gate below leaves them out. */
-const CPP_VERIFY_SCRIPTS = ["cpp_snapshot", "cpp_render"];
+const CPP_VERIFY_SCRIPTS = ["cpp_snapshot", "cpp_render", "cpp_casts"];
 /** The page the browser runs them in: web/index_cpp.html and the web-dev build (`build_web.mjs --cpp`), served from here. */
 const CPP_WEB_DIR = "target/web_cpp";
 /** A C++ script in the browser, on one backend: `webgpu` is the page default, `webgl2` is `?gpu=webgl2`. */

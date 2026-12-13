@@ -1,7 +1,7 @@
 # The C++ Engine Sandbox executable (task E3): `retreat_sandbox`, run by the C++ verify lane
 # (`scripts/verify/<stem>.cmds`) natively and, built for the web, by `scripts/web/build_web.mjs --cpp`.
 add_executable(retreat_sandbox src/main.cpp)
-target_link_libraries(retreat_sandbox PRIVATE retreat_engine_platform)
+target_link_libraries(retreat_sandbox PRIVATE retreat_engine_platform retreat_engine_physics_cmd)
 retreat_apply_options(retreat_sandbox)
 retreat_copy_gpu_runtime(retreat_sandbox)
 if(EMSCRIPTEN)

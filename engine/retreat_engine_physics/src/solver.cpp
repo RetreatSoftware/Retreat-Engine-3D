@@ -5,9 +5,11 @@
 #include <cstddef>
 #include <numbers>
 
+#include "ccd.hpp"
 #include "retreat_coresdk_math/mat3.hpp"
 #include "retreat_coresdk_math/quat.hpp"
 #include "retreat_coresdk_math/scalar.hpp"
+#include "retreat_engine_physics/broad_phase.hpp"
 #include "retreat_engine_physics/finite.hpp"
 #include "retreat_engine_physics/tick.hpp"
 
@@ -298,6 +300,28 @@ void run_substeps(std::vector<State>& states, std::vector<Constraint>& constrain
     }
 }
 
+// Continuous collision for characters (the Rust build's `enable_ccd`). Speculative contacts only cover the
+// distance a body's speed at the start of the tick reaches; a character pushed much faster than that within the
+// tick could pass a thin wall. Such a character (and only such) is swept against the statics and loses the motion that
+// would carry it into one; the next tick has a contact there. Its velocity is kept.
+void stop_fast_characters(const BodyStore& store, std::vector<State>& states) {
+    const BroadPhaseSettings settings;
+    const auto bodies = store.moving_slots();
+    for (std::size_t slot = 0; slot < bodies.size(); ++slot) {
+        const MovingBody& body = bodies[slot];
+        if (!body.alive || body.asleep || body.kind != BodyKind::Character) {
+            continue;
+        }
+        const float covered = settings.contact_margin +
+                              coresdk_math::min_of(length(body.linear) * tick_seconds, settings.max_speed_margin);
+        Vec3& travel = states[slot].delta_position;
+        if (!is_finite(travel) || length(travel) <= covered) {
+            continue;
+        }
+        travel = travel_stopped_by_statics(store, body, travel);
+    }
+}
+
 [[nodiscard]] bool is_finite_state(const State& state) {
     return is_finite(state.linear) && is_finite(state.angular) && is_finite(state.delta_position) &&
            is_finite(state.delta_rotation);
@@ -335,6 +359,7 @@ SolveResult solve(BodyStore& store, std::span<Contact> contacts, std::span<const
         }
     }
     run_substeps(states, constraints);
+    stop_fast_characters(store, states);
 
     const auto bodies = store.moving_slots();
     std::vector<bool> broken(bodies.size(), false);

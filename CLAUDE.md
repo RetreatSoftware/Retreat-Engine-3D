@@ -340,6 +340,27 @@ whole physics state as one value: **a copy is a snapshot**, assigning it back re
   moving body). **For N3:** applying server state keeps this side's cached impulses on that body; add a way to drop them
   (`ContactCache::forget_body`) if corrections show it.
 
+**Casts, character CCD and the physics commands, task P4 (2026-12-13; an Opus advisor reviewed the design).**
+- **Queries** (`query.hpp`): `cast_ray`, `cast_shape` (box, ball, capsule), `cast_arc` + `arc_directions` are free functions over
+  `const BodyStore&` (`world.bodies()`), so they never change the world and will run over a past store. Closest hit; a tie goes to the smaller
+  `BodyKey`; a hit names the key and an optional id (a past pose may have no live body). `QueryFilter{exclude, fixed_only}`; intangible bodies
+  are never hit (the Rust meaning: casts ignore them, and they meet only fixed bodies). A start overlap is distance 0; a ray starting inside has
+  a zero normal. Arc hits: each body once at its nearest touch, sorted by key. Rules of the narrow phase's seams apply: no normal out of a
+  covered face. An invalid cast (non-finite, zero direction, negative distance) hits nothing.
+- **Differences from Rust:** a body added this tick is castable at once; `arc_directions` uses CoreSDK trig (bits differ, no shared golden).
+  Ray casts and ball casts are analytic, box-box sweeps are a swept SAT, other pairs conservative advancement.
+- **Character CCD** (`src/ccd.hpp`): after the substeps, an awake Character that travelled further in the tick than its speculative margin
+  covered is swept against fixed bodies only and loses the motion that would carry it into one (it still slides on
+  floors and along walls); velocity unchanged, no state. Limits: moving bodies are not
+  swept against, and a teleport past a wall's middle comes out on the far side.
+- **Commands** (`retreat_engine_physics_cmd`, `install_physics_commands`): `PhysicsScene { World }`, system `physics.step` after the script
+  line, `physics.spawn_box|spawn_wall|spawn_character|set_velocity|set_intangible|raycast`, `assert.ray_hit|ray_miss|ball_cast_hit|arc_hits`
+  with the Rust ids and messages. Bodies are keyed by name in the world; no entities until P5. Checked by `scripts/verify/cpp_casts.cmds`.
+- **Not here:** lag-compensated casts and `assert.lag_ray_hit` (N5); `PhysicsBody`, stepping and `assert.grounded`, teleport, `state.hash` and
+  rollback wiring (P5). The movers are scanned one by one per cast (statics use the grid): revisit if casts show up with many movers.
+- **Measured** (`retreat_engine_physics_bench`, 1000 moving + 1500 static bodies, 20 m casts, native / wasm under node): ray 90 / 78 casts per ms,
+  ball 60 / 45, capsule 48 / 33, box 66 / 52, a 9-ray arc 21 / 16.
+
 ## C++ renderer core
 
 Migration task R1, 2026-12-12; it replaces the spike below, whose decisions (Dawn from vcpkg, WARP, DXC DLLs, present by shader) still hold. R2-R6 and U1 build on this.
