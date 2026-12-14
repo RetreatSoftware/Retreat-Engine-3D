@@ -111,7 +111,6 @@ jobs:
           key: vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/coresdk.pin') }}-${{ github.run_id }}
           restore-keys: |
             vcpkg-${{ hashFiles('engine/vcpkg.json', 'engine/coresdk.pin') }}-
-            vcpkg-
       - name: Count the cached packages
         shell: bash
         run: echo "PACKAGES_RESTORED=$(find /c/vcpkg-binary-cache -type f 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
