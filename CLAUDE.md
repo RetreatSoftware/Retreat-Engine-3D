@@ -170,15 +170,28 @@ Decided by task T, 2026-12-11.
 **Presets** (build folders `engine/build/<preset>/`, gitignored; vcpkg installs in `engine/build/vcpkg_installed/{native,web}`): `native-debug`, `native-release`, `native-asan` (ASan + UBSan), `web-dev` (`-O1`, no debug info), `web-release` (`-Os`). Add vcpkg ports to `engine/vcpkg.json` only in the task that uses them.
 
 **Compile rules and why:**
-- `/GF-` on clang-cl (no string pooling): vcpkg builds ports with cl.exe, both emit an equal literal as one COMDAT, lld-link keeps cl's less aligned copy and clang's `movaps` crashes before `main` (spike N). The CTest `retreat_engine_probe_literals_not_pooled` fails without the flag.
+- `/GF-` on clang-cl (no string pooling), in our targets and in the vcpkg ports: the MSVC CRT and STL libraries are built by cl.exe, both compilers emit an equal literal as one COMDAT, lld-link may keep cl's less aligned copy and clang's `movaps` crashes (found with cl.exe-built ports, spike N). The CTest `retreat_engine_probe_literals_not_pooled` fails without the flag.
 - clang-cl `/W4 /WX` (its `-Wall` is `-Weverything`), Emscripten `-Wall -Wextra -Werror`.
 - `-ffp-contract=off`, never fast-math or `-mrelaxed-simd`: native and wasm must compute the same bits.
-- Static CRT, `/MT` in every preset, and dependencies built release-only by cl.exe (CoreSDK `cpp/cmake/triplets/`): one runtime library (ASan needs the release CRT), a playable debug build, half the dependency build.
+- Static CRT, `/MT` in every preset, and dependencies built release-only **by clang-cl** (CoreSDK `cpp/cmake/triplets/`, "C++ dependencies" below): one runtime library (ASan needs the release CRT), a playable debug build, half the dependency build.
 - Debug info is `-gline-tables-only` inside the objects: small, and cacheable by sccache (a shared `.pdb` is not). No precompiled headers until measured (sccache cannot cache clang-cl PCH).
 - `-ffile-prefix-map` keeps checkout paths out of objects.
 - ASan: dependencies are not instrumented, hence `_DISABLE_{VECTOR,STRING,OPTIONAL}_ANNOTATION`; the runtime libraries are named by hand because CMake calls lld-link itself.
 - Wasm: `-fwasm-exceptions` in every object, dependencies included; no pthreads.
 - CMake module scanning is off (it defeats sccache).
+
+**Dependencies are built by clang-cl** (task T2, 2026-12-13; how and the guard: CoreSDK `CLAUDE.md` "C++ tooling"). Mixing
+cl.exe-built vcpkg ports with our clang-cl code crashed twice (pooled literals, spike N; `std::string` `compare` at `/Od`, E3).
+Proven: R1's case (a forced string comparison in the render spike, `/Od`) segfaults with the cl.exe ports and runs with the
+clang-cl ones; all 21 test binaries pass on `native-debug`, `native-release` and `native-asan`, as do the C++ verify scripts and
+network gates. So `native-debug` and `native-asan` are `/Od` again; `/GF-` stays (the CRT/STL are still cl.exe's).
+
+**Debug build and test times** (12-thread PC, clean build folder, `SCCACHE_RECACHE`): `native-debug` with `/O1` built in 104 s and
+tested in 41 s; with `/Od` 86 s and 53 s. `engine/build/` after debug, ASan, release and web: 6.5 GB.
+
+**Cost of the switch** (measured 2026-12-13): the cold build that filled the PC's binary cache took about 27 min once; after it,
+a checkout with an empty `vcpkg_installed` restores all 31 native packages in 3 s (configure 84 s), so sessions and queue clones pay
+seconds, not the cold build. A CoreSDK pin from before T2 keeps its own cl.exe packages in the same cache.
 
 **Wasm unit tests run under node through CTest** (Emscripten's emulator, emsdk's node; spike P's benchmarks used the system Node 24), not a browser: same V8 float and wasm behaviour, much faster. The browser runner is for what node cannot show and arrives with the bridge (task E3).
 
@@ -419,7 +432,7 @@ Migration task R1, 2026-12-12; it replaces the spike below, whose decisions (Daw
 
 **Frame time** (RX 7600, 1280x720, release builds), 5000 instanced cubes / the field scene: native headless 0.23 / 0.27 ms per frame (GPU finished, PC busy with builds); browser CPU submission only, WebGPU 0.05 / 0.16 ms, WebGL2 0.75 / 0.97 ms. Spike R: native 0.10, WebGPU 0.11, WebGL2 0.32 ms for 5000 cubes without MSAA or a shadow pass. Sizes: native exe 9.9 MB plus the DXC DLLs, release wasm 0.6 MB.
 
-**clang-cl dependencies** (measured 2026-12-12; adoption is its own task, T2, after R1, U3 and N1): every `vcpkg.json` dependency builds with a clang-cl triplet (LLVM 22.1.8, overlay dawn port); the one fix needed is `set(CMAKE_NINJA_CMCLDEPS_RC OFF)` in the chainload toolchain (FreeType's resource file otherwise fails on `/c65001`). About 31 min cold on a busy PC, 550 MB installed. Not proven: linking and running the engine against them. So `/O1` in `native-debug` and `/GF-` stay.
+**clang-cl dependencies** (adopted by task T2, 2026-12-13): see "C++ toolchain".
 
 **Known limits:** read-back has no timeout natively; a canvas of fixed size (only the native window and `render.resize` resize); WebGL2 guarantees only 2048 px textures and nothing checks larger ones; `PendingCommandWork::abandon` drops all work, so any future asynchronous work must keep `epoch()` and stay silent when it changed (snapshots do).
 
@@ -676,7 +689,7 @@ Task E3, 2026-12-12. Three libraries and one app: `retreat_engine_gpu` (`engine/
 - **Render host:** draws through `retreat_engine_render` (see "C++ renderer core"); its picture depends on the tick, so it is deterministic.
 - **Browser:** `web/index_cpp.html` defines `window.__retreat` (`command` Promise, `status`, `snapshot`, `snapshotPng`, `snapshotNames`) over a queue that `web.cpp` serves one request per frame through `run_command_line`; a command that asks to wait is an error there (refused while a launch script runs, as Rust). `?gpu=webgpu|webgl2|auto` (`LaunchOptions::gpu`, parsed in E2's URL parser) picks the backend; auto checks `navigator.gpu` first and falls back to WebGL2. The script is fetched in parallel with the device, status stays `loading` until the app runs, and a startup failure publishes `failed`. The JS bodies of `EM_JS` do nothing under node (the unit tests run there). **`EM_JS` bodies sit between `clang-format off/on`:** the formatter splits `!==` and `...` and breaks the page.
 - **Build:** `node scripts/web/build_web.mjs --cpp web-dev|web-release [--no-build] [--out target/web_cpp]` (`build_web_cpp.mjs`) builds the preset through `cpp.mjs`, then writes `<app>.js`, `<app>.wasm`, `index.html`, `retreat-server.json` and `scripts/verify/`. Run: `node scripts/web/run_in_browser.mjs scripts/verify/cpp_snapshot.cmds --web-dir target/web_cpp --snapshot-dir target/snapshots/web_cpp [--query gpu=webgl2]`. Without a GPU the runner's SwiftShader start gives WebGL2 only (the page falls back by itself).
-- **Debug builds use `/O1` (`native-debug` preset, found by E3):** with `/Od /Ob0` every clang-cl object carries its own out-of-line copy of `std::string`'s `operator<=>`/`compare` and the linker picks it over the copy inside Dawn (built by cl.exe), so Dawn's shader-module code (it sorts entry-point names) crashed with an access violation. Any exe that compares two strings reproduced it (forced in the render spike's `main`); the optimizing presets never did (`native-asan` already used `/O1`). Rule: a native preset links the cl.exe-built dependencies only with inlining on.
+- **Debug builds are `/Od` again** (task T2, 2026-12-13). E3 had forced `/O1`: at `/Od` each clang-cl object carried its own `std::string` `compare`, the linker picked it over the copy inside the cl.exe-built Dawn, and Dawn crashed in shader-module creation. The dependencies are now built with clang-cl ("C++ toolchain").
 - **Limits:** no audio yet (later tasks); SwiftShader WebGPU needs separate flags and is not used (WebGL2 fallback instead); `Host` is made with `new` behind a NOLINT; the GPU library keeps folder-level `.clang-tidy` overrides. A snapshot that times out is abandoned, so the page keeps answering (R1).
 - **Evidence (2026-12-12, RX 7600, Windows):** native headless on the GPU and `--software-renderer` (WARP), browser WebGPU and WebGL2 all write the four `cpp_snapshot_*` pictures; the browser pictures equal the native ones to the eye. A failing script exits 1 natively (`cpp_fail_probe.cmds:2: ...`) and shows `failed` in the page.
 

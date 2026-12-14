@@ -9,7 +9,8 @@ if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_probe tests/probe_test.cpp)
     if(NOT EMSCRIPTEN)
         # `/GF-` of retreat_apply_options: a pooled literal is a `??_C@` symbol in the library, and a
-        # cl.exe-built dependency with an equal literal then crashes the program before main.
+        # equal literal in a cl.exe-built library (the MSVC CRT and STL) could then be picked for our code,
+        # which may read it with an aligned load and crash.
         get_filename_component(llvm_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
         add_test(NAME retreat_engine_probe_literals_not_pooled
                  COMMAND "${llvm_bin}/llvm-nm.exe" $<TARGET_FILE:retreat_engine_probe>)
