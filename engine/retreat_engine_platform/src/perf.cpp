@@ -26,7 +26,7 @@ using engine_core::FrameTimes;
 namespace {
 
 /// A resource.
-struct PerfClock {
+struct PerfClock {  // NOLINT(bugprone-exception-escape): the implicit move of FrameTimes (a deque)
     FrameTimes times{};
     std::chrono::steady_clock::time_point last{};
     bool started = false;

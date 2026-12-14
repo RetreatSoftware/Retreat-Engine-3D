@@ -164,7 +164,7 @@ bool advance(World& world, Entity entity) {
         const AssetState state = loaded_state(*model, error);
         if (state == AssetState::Failed) {
             fail_load(world, instance,
-                      "prefab `" + name + "` (`" + instance.path + "`) has a part that could not load: " + error);
+                      std::format("prefab `{}` (`{}`) has a part that could not load: {}", name, instance.path, error));
             world.despawn(entity);
             return true;
         }

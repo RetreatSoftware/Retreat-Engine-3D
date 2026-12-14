@@ -56,6 +56,7 @@ std::map<std::string, std::string> files() {
 }
 
 FileReader reader_of(std::map<std::string, std::string> held) {
+    // NOLINTNEXTLINE(bugprone-exception-escape): the implicit move of the captured map
     return [held = std::move(held)](const std::string& path) -> std::expected<Bytes, ReadError> {
         const auto found = held.find(path);
         if (found == held.end()) {

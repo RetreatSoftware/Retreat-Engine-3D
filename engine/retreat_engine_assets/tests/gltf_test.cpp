@@ -163,6 +163,7 @@ TEST(Gltf, a_texture_over_2048_is_downscaled_by_dropping_mips_and_said) {
 
 TEST(AssetServer, an_external_texture_loads_on_its_own_and_the_model_waits_for_it) {
     const std::string json = textured();
+    // NOLINTNEXTLINE(bugprone-exception-escape): the implicit move of the captured string
     AssetServer server(std::make_unique<SyncAssetBackend>([json](const std::string& path) {
                            return std::expected<Bytes, ReadError>(
                                path.ends_with(".gltf") ? Bytes(json.begin(), json.end()) : white_png(4, 4));

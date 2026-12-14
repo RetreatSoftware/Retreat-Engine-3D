@@ -436,6 +436,42 @@ Migration task R1, 2026-12-12; it replaces the spike below, whose decisions (Daw
 
 **Known limits:** read-back has no timeout natively; a canvas of fixed size (only the native window and `render.resize` resize); WebGL2 guarantees only 2048 px textures and nothing checks larger ones; `PendingCommandWork::abandon` drops all work, so any future asynchronous work must keep `epoch()` and stay silent when it changed (snapshots do).
 
+## C++ renderer: instancing, prefabs and art streaming
+
+Migration task R5, 2026-12-14. Port of the Rust prefabs, art zones, lean scene, art cache and `perf.*` (same ids, texts
+and files). Two Opus advisor reviews.
+
+- **Instancing** (`retreat_engine_render` `MeshScene`): draws batch by {cull, mesh, material}, in first-use order; model
+  matrix, normal matrix and flags are a second vertex buffer, materials sit in one uniform buffer at 256 byte dynamic
+  offsets. Same path on WebGPU and WebGL2 (no first instance, no storage buffers). Shadow casters batch by material only
+  when not opaque. Blended meshes draw singly, far to near. The main pass culls by bounding sphere (`culling.hpp`).
+- **Prefabs** (`retreat_engine_assets` `prefab.hpp`): the Rust `.prefab.json` files unchanged. One file's placements
+  share its load while held; a prefab entity keeps it, so `perf.assets prefabs=` counts distinct files. Shown when every
+  model and texture is ready; parts are unnamed children. A replaced placeholder gets `HiddenByPrefab`.
+- **Drawn or not** is the one rule `engine_api::is_drawn` (`drawn.hpp`): the entity and every parent carry none of
+  `RetiredEntity`, `HiddenByMapZone`, `HiddenByPrefab`. Meshes and lights use it. A new hiding reason goes there.
+- **Art zones** (`art_zones.hpp`): both hooks are required. While a required zone loads, `ArtLoadingHold` exists: the
+  UI draws the loading screen above everything, `InputGate::hold_all` is set and a running script waits.
+- **Streaming never stalls a frame:** natively one loader thread; in the browser at most 8 ms of import a frame and
+  external textures are requests of their own. There is **no GPU upload budget** (decided: measured not needed).
+- **Browser art cache:** `web/asset_cache.js` as the Rust page, installed before the app script; the version is
+  `scripts/web/asset_version.mjs` (both builds). `licensed://` files are not cached (as Rust). A plain HTTP LAN page has
+  no Cache Storage and downloads every time.
+- **Lean scene** is the resource `LeanScene` for the game to read; `NothingDrawn` when there is no GPU (loads nothing).
+- `build_web.mjs --cpp` takes `--assets` and `--licensed`.
+
+**Measured** (RX 7600, 2026-12-14; Dungeon-Crawler's mines kit, 838 prefabs, 238 lamps, 1280x720):
+- One view: 254 visible meshes in 93 draws; 1110 shadow casters in 270. `render.benchmark`, release: native 6.5 ms a
+  frame (GPU finished), browser CPU submission WebGPU 4.5 ms, WebGL2 12.8 ms.
+- Longest frame while the art streams in (browser release): under 50 ms on a first load. The one long frame is the very
+  first (pipeline compile with a cold GPU cache: WebGPU 0.5 s, WebGL2 0.9 s); later loads stay under 130 ms.
+- Art cache: first load 496 downloads (19.9 MB), later loads 0 downloads.
+- Sandbox web release against `main` before it: wasm 5.35 to 5.48 MB (+135 KB), Brotli 1.51 to 1.53 MB (+29 KB).
+- The pictures match the Rust references (native, WARP, both browser backends) except fog and color grading, which are
+  not ported.
+- **Seen once per attempt, not explained:** Chrome's renderer process crashed when a WebGL2 tab with the mines went to
+  `about:blank` and straight back; a reload, or the same with a few seconds between, worked.
+
 ## C++ assets and mesh drawing
 
 Migration task R2, 2026-12-13. `engine/retreat_engine_assets/` (`retreat::engine_assets`): glTF 2.0 (cgltf), PNG and JPEG (stb), the asset server, meshes and materials as components, `model.spawn` and `material.set_color|set_texture` (Rust ids, arguments and messages). `retreat_engine_render`'s `MeshScene` draws them. An Opus advisor reviewed the design.
@@ -449,7 +485,7 @@ Migration task R2, 2026-12-13. `engine/retreat_engine_assets/` (`retreat::engine
 - **Textures over 2048 px** (WebGL2's limit, `max_texture_size`) are downscaled by dropping top mips, logged once per load; `GpuDevice` refuses larger sampled textures (render targets are not limited). Every texture gets mips (Rust: only `.mip.png`).
 - **Order:** blended draws go after opaque ones, far to near. A proof scene replaces the world's picture while on. Shading is in "C++ lighting and cameras".
 - **Read-back timeout** (native): 30 s (`DeviceRequest::read_timeout_ms`), reported in `Pixels::error` and by `snapshot`; the callback runs exactly once.
-- **Not here:** texture hot reload and `texture.wait_for_reload` (R6), `licensed://` (R5), prefabs, animation (R4).
+- **Not here:** texture hot reload and `texture.wait_for_reload` (R6), animation (R4). Prefabs and `licensed://`: see "instancing, prefabs and art streaming".
 
 ## C++ lighting and cameras
 
@@ -678,7 +714,7 @@ embedded (they are fetched from `assets/`).
 - **Checks:** `cpp_ui_{item_grids,text_field,hide_all,theme}.cmds` (native, browser WebGPU and WebGL2), gates
   `cpp_browser_input:text_field:*` (typing through the page input) and, by hand in a window,
   `scripts/verify/windowed/cpp_text_field_pointer.cmds`.
-- **Not ported:** the art loading screen (with art streaming, `art_zones.rs`).
+- The art loading screen: "C++ renderer: instancing, prefabs and art streaming".
 
 ## C++ engine core
 
