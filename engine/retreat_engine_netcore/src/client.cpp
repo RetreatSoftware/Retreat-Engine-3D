@@ -376,6 +376,7 @@ void NetClient::correct(World& world, std::uint64_t server_tick, const Replicate
     const auto before = engine_core::poses_before_correction(world);
     HistoryEntry& entry = history_.at(server_tick);
     std::vector<engine_api::Entity> removed;
+    removed.reserve(removed_.size());
     for (const auto& [tick, entity] : removed_) {
         removed.push_back(entity);
     }

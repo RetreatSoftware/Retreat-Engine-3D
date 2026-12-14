@@ -3,12 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace retreat::engine_netcore {
 namespace {
 
 // 32767 * sqrt(2) as f32, the Rust constant.
-constexpr float rotation_scale = 32767.0F * 1.41421356237309504880F;
+constexpr float rotation_scale = 32767.0F * std::numbers::sqrt2_v<float>;
 constexpr float max_component = 32767.0F;
 constexpr float two_to_31 = 2147483648.0F;
 

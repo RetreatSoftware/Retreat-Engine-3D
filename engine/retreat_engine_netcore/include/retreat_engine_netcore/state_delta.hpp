@@ -157,7 +157,7 @@ struct StateView {
 [[nodiscard]] StateView whole_view(const PreparedState& state);
 
 // How one client's broadcast is chosen.
-struct SendContext {
+struct SendContext {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
     std::size_t budget = default_send_budget_bytes;
     // Where the client sees from, if anywhere.
     std::optional<coresdk_math::Vec3> viewer;
@@ -208,7 +208,7 @@ private:
 // Cuts a broadcast into message-sized pieces, in order. Always at least one, so a client hears every tick.
 [[nodiscard]] std::vector<StateLists> split_into_chunks(EncodedState encoded);
 
-struct Assembled {
+struct Assembled {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
     ReplicatedState state;
     // Entities whose values are older than the tick (held back by the server's budget).
     std::set<std::string, std::less<>> stale;

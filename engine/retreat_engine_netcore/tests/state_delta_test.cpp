@@ -65,6 +65,12 @@ EncodedState received(const EncodedState& encoded) {
     return joined;
 }
 
+Assembled assemble(StateAssembler& assembler, std::uint64_t tick, const EncodedState& encoded) {
+    std::optional<Assembled> whole = assembler.assemble(tick, encoded);
+    EXPECT_TRUE(whole.has_value()) << "tick " << tick;
+    return whole.has_value() ? std::move(*whole) : Assembled{};
+}
+
 // The bodies a client holds of a state: as quantized on the wire.
 void expect_as_received(const ReplicatedState& got, const ReplicatedState& sent) {
     EXPECT_EQ(got.values, sent.values);
@@ -80,6 +86,7 @@ void expect_as_received(const ReplicatedState& got, const ReplicatedState& sent)
 
 std::vector<std::string> body_names(const EncodedState& encoded) {
     std::vector<std::string> names;
+    names.reserve(encoded.lists.bodies.size());
     for (const SentBody& sent : encoded.lists.bodies) {
         names.push_back(sent.name);
     }
@@ -116,6 +123,7 @@ TEST(StateDelta, EveryBroadcastFitsTheBudgetExceptWhatMustArrive) {
     constexpr std::size_t budget = 300;
     for (int tick = 0; tick < 200; ++tick) {
         std::vector<BodyState> bodies;
+        bodies.reserve(40);
         for (int index = 0; index < 40; ++index) {
             bodies.push_back(
                 body(std::format("body_{:02}", index), (static_cast<float>(tick) * 0.1F) + static_cast<float>(index)));
@@ -158,6 +166,7 @@ TEST(StateDelta, AFarEntityThatNeverFitsBesideNearOnesIsStillListedRegularly) {
     std::map<std::string, int> longest_wait;
     for (int tick = 1; tick <= 400; ++tick) {
         std::vector<BodyState> bodies;
+        bodies.reserve(positions.size());
         for (const auto& [name, at] : positions) {
             bodies.push_back(body(name, static_cast<float>(tick)));
         }
@@ -190,22 +199,19 @@ TEST(StateDelta, AHeldBackEntityIsStaleOnTheClientUntilListedAndNothingIsLost) {
     DeltaEncoder encoder;
     StateAssembler assembler;
     const SendContext context = budgeted(one_body_bytes("a"));
-    const auto first =
-        assembler.assemble(1, received(encode(encoder, world({body("a", 0.0F), body("b", 0.0F)}), context)));
-    ASSERT_TRUE(first.has_value());
-    EXPECT_TRUE(first->in_step);
-    EXPECT_TRUE(first->stale.empty());
+    const Assembled first =
+        assemble(assembler, 1, received(encode(encoder, world({body("a", 0.0F), body("b", 0.0F)}), context)));
+    EXPECT_TRUE(first.in_step);
+    EXPECT_TRUE(first.stale.empty());
     const ReplicatedState moved = world({body("a", 1.0F), body("b", 2.0F)});
     const EncodedState second = encode(encoder, moved, context);
     ASSERT_EQ(second.lists.bodies.size(), 1U) << "one fits";
-    const auto held = assembler.assemble(2, received(second));
-    ASSERT_TRUE(held.has_value());
-    EXPECT_EQ(held->stale.size(), 1U) << "the other one is older than the tick";
-    EXPECT_TRUE(held->in_step) << "held back is not out of step";
-    const auto third = assembler.assemble(3, received(encode(encoder, moved, context)));
-    ASSERT_TRUE(third.has_value());
-    EXPECT_TRUE(third->in_step);
-    expect_as_received(third->state, moved);
+    const Assembled held = assemble(assembler, 2, received(second));
+    EXPECT_EQ(held.stale.size(), 1U) << "the other one is older than the tick";
+    EXPECT_TRUE(held.in_step) << "held back is not out of step";
+    const Assembled third = assemble(assembler, 3, received(encode(encoder, moved, context)));
+    EXPECT_TRUE(third.in_step);
+    expect_as_received(third.state, moved);
 }
 
 TEST(StateDelta, RemovalsAreExplicitRepeatedAndKeepTheRosterInStep) {
@@ -214,10 +220,9 @@ TEST(StateDelta, RemovalsAreExplicitRepeatedAndKeepTheRosterInStep) {
     ReplicatedState state =
         world({body("a", 0.0F), body("b", 1.0F)}, {item("a", 1, 4), item("b", 2, 4), item("c", 3, 4)});
     for (std::uint64_t tick = 1; tick <= 6; ++tick) {
-        const auto whole = assembler.assemble(tick, received(encode(encoder, state)));
-        ASSERT_TRUE(whole.has_value());
-        EXPECT_TRUE(whole->in_step);
-        expect_as_received(whole->state, state);
+        const Assembled whole = assemble(assembler, tick, received(encode(encoder, state)));
+        EXPECT_TRUE(whole.in_step);
+        expect_as_received(whole.state, state);
     }
     // `b` goes (body and value) and `c` loses its value: no full state needed.
     state = world({body("a", 0.0F)}, {item("a", 1, 4)});
@@ -226,10 +231,9 @@ TEST(StateDelta, RemovalsAreExplicitRepeatedAndKeepTheRosterInStep) {
     EXPECT_EQ(encoded.lists.removed,
               (std::vector<RemovedKey>{{.kind = RemovedKey::Kind::Entity, .entity = "b", .id = ""},
                                        {.kind = RemovedKey::Kind::Entity, .entity = "c", .id = ""}}));
-    const auto whole = assembler.assemble(7, received(encoded));
-    ASSERT_TRUE(whole.has_value());
-    EXPECT_TRUE(whole->in_step);
-    expect_as_received(whole->state, state);
+    const Assembled whole = assemble(assembler, 7, received(encoded));
+    EXPECT_TRUE(whole.in_step);
+    expect_as_received(whole.state, state);
     std::uint32_t repeats = 0;
     for (int index = 0; index < 10; ++index) {
         repeats += encode(encoder, state).lists.removed.empty() ? 0U : 1U;
@@ -249,16 +253,14 @@ TEST(StateDelta, AChangeWhoseEveryCopyWasLostPutsTheClientOutOfStepUntilAFullSta
     for (std::uint32_t index = 0; index <= listed_unchanged_broadcasts; ++index) {
         static_cast<void>(encode(encoder, changed));
     }
-    const auto behind = assembler.assemble(20, received(encode(encoder, changed)));
-    ASSERT_TRUE(behind.has_value());
-    EXPECT_FALSE(behind->in_step);
+    const Assembled behind = assemble(assembler, 20, received(encode(encoder, changed)));
+    EXPECT_FALSE(behind.in_step);
     encoder.request_full_state();
     const EncodedState full = encode(encoder, changed);
     EXPECT_TRUE(full.full);
-    const auto whole = assembler.assemble(21, received(full));
-    ASSERT_TRUE(whole.has_value());
-    EXPECT_TRUE(whole->in_step);
-    expect_as_received(whole->state, changed);
+    const Assembled whole = assemble(assembler, 21, received(full));
+    EXPECT_TRUE(whole.in_step);
+    expect_as_received(whole.state, changed);
 }
 
 TEST(StateDelta, ABodyWhoseShapeTheClientNeverGotPutsItOutOfStep) {
@@ -266,10 +268,10 @@ TEST(StateDelta, ABodyWhoseShapeTheClientNeverGotPutsItOutOfStep) {
     StateAssembler assembler;
     static_cast<void>(assembler.assemble(1, received(encode(encoder, world({body("a", 0.0F)})))));
     static_cast<void>(encode(encoder, world({body("a", 0.0F), body("b", 0.0F)})));  // lost: it carried b's shape
-    const auto whole = assembler.assemble(3, received(encode(encoder, world({body("a", 0.0F), body("b", 1.0F)}))));
-    ASSERT_TRUE(whole.has_value());
-    EXPECT_FALSE(whole->in_step);
-    EXPECT_EQ(whole->state.bodies.size(), 1U) << "b cannot be built without its shape";
+    const Assembled whole =
+        assemble(assembler, 3, received(encode(encoder, world({body("a", 0.0F), body("b", 1.0F)}))));
+    EXPECT_FALSE(whole.in_step);
+    EXPECT_EQ(whole.state.bodies.size(), 1U) << "b cannot be built without its shape";
 }
 
 TEST(StateDelta, TheAssemblerDiscardsOldStatesAndDeltasBeforeAFullState) {
@@ -285,10 +287,12 @@ TEST(StateDelta, TheAssemblerDiscardsOldStatesAndDeltasBeforeAFullState) {
 
 TEST(StateDelta, ChunksKeepOrderAndFitOneDatagram) {
     std::vector<BodyState> bodies;
+    bodies.reserve(9);
     for (int index = 0; index < 9; ++index) {
         bodies.push_back(body(std::format("body_{}", index), 0.0F));
     }
     std::vector<engine_api::NetValue> values;
+    values.reserve(40);
     for (int index = 0; index < 40; ++index) {
         values.push_back(item(std::format("entity_{:02}", index), 7, 100));
     }
@@ -309,9 +313,8 @@ TEST(StateDelta, ChunksKeepOrderAndFitOneDatagram) {
         EXPECT_LE(chunk.bodies.size(), max_bodies_per_state_message);
     }
     StateAssembler assembler;
-    const auto whole = assembler.assemble(1, received(encoded));
-    ASSERT_TRUE(whole.has_value());
-    expect_as_received(whole->state, state);
+    const Assembled whole = assemble(assembler, 1, received(encoded));
+    expect_as_received(whole.state, state);
     EXPECT_EQ(split_into_chunks(EncodedState{}).size(), 1U) << "at least one message";
 }
 

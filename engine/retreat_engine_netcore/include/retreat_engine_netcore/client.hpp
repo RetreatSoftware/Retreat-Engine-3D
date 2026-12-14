@@ -160,7 +160,7 @@ private:
         ReplicatedState state;
         std::vector<std::string> inputs;
     };
-    struct PendingState {
+    struct PendingState {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
         std::uint64_t tick = 0;
         std::uint64_t input_tick = 0;
         ReplicatedState state;

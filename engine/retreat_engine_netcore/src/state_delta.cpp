@@ -287,15 +287,13 @@ std::vector<DeltaEncoder::EntityPlan> DeltaEncoder::plan(const StateView& view, 
     const auto fresh = [](Need need) { return need == Need::New || need == Need::Changed; };
     while (body_index < view.bodies.size() || value_index < view.values.size()) {
         // The next entity name in order across both sorted lists.
-        const std::string* name = nullptr;
-        if (body_index < view.bodies.size()) {
-            name = &view.bodies[body_index]->wire.name;
-        }
-        if (value_index < view.values.size() && (name == nullptr || view.values[value_index]->value.entity < *name)) {
-            name = &view.values[value_index]->value.entity;
-        }
+        const bool take_body = body_index < view.bodies.size() &&
+                               (value_index >= view.values.size() ||
+                                view.bodies[body_index]->wire.name <= view.values[value_index]->value.entity);
+        const std::string& name =
+            take_body ? view.bodies[body_index]->wire.name : view.values[value_index]->value.entity;
         EntityPlan entity;
-        entity.name = *name;
+        entity.name = name;
         const auto body_memory = bodies_.find(entity.name);
         if (body_index < view.bodies.size() && view.bodies[body_index]->wire.name == entity.name) {
             entity.body = view.bodies[body_index++];

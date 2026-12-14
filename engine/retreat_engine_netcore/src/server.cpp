@@ -90,7 +90,7 @@ std::array<RefusalCounter, 13> refusal_counters(const ServerStats& stats) {
 
 // What one broadcast knows about every entity it may send, read from the world once for all clients. Entities are
 // the names in the prepared state, in order.
-struct Picture {
+struct Picture {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
     std::vector<std::string_view> names;
     std::vector<InterestEntity> entities;
     std::vector<std::size_t> body_entity;   // of each prepared body
