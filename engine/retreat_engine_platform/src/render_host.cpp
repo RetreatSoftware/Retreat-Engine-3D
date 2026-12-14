@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
+#include <numbers>
 #include <string>
 #include <utility>
 
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/game_camera.hpp"
+#include "retreat_engine_api/light.hpp"
 #include "retreat_engine_api/map_zones.hpp"
 #include "retreat_engine_api/retired.hpp"
 #include "retreat_engine_api/time.hpp"
@@ -15,6 +19,7 @@
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_log.hpp"
 #include "retreat_engine_core/pending_work.hpp"
+#include "retreat_engine_gpu/image.hpp"
 #include "retreat_engine_gpu/png.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "retreat_engine_platform/snapshot.hpp"
@@ -120,9 +125,70 @@ CommandResult resize_command(World& world, const CommandArgs& args) {
     return CommandOutcome::proceed();
 }
 
-// The world's meshes, seen by the default camera.
+coresdk_math::Vec3 linear_of(coresdk_math::Vec3 srgb, float scale) {
+    return coresdk_math::Vec3{engine_gpu::srgb_to_linear(srgb.x), engine_gpu::srgb_to_linear(srgb.y),
+                              engine_gpu::srgb_to_linear(srgb.z)} *
+           scale;
+}
+
+// Entities with a `T` and a GlobalTransform, by name, so a picture does not depend on the order they were made in
+// (unnamed ones keep storage order).
+template <typename T>
+std::vector<std::pair<std::string_view, engine_api::Entity>> by_name(World& world) {
+    std::vector<std::pair<std::string_view, engine_api::Entity>> found;
+    world.for_each_unordered<T>([&](engine_api::Entity entity, const T&) {
+        found.emplace_back(world.name_of(entity).value_or(std::string_view()), entity);
+    });
+    std::ranges::stable_sort(found, {}, [](const auto& one) { return one.first; });
+    return found;
+}
+
+engine_render::SceneLights lights_of(World& world) {
+    engine_render::SceneLights lights;
+    const auto& ambient = world.resource<const engine_api::GlobalAmbientLight>();
+    lights.ambient = linear_of(ambient.color, ambient.brightness);
+    for (const auto& [name, entity] : by_name<engine_api::DirectionalLight>(world)) {
+        const auto& sun = world.get<const engine_api::DirectionalLight>(entity);
+        const auto* placed = world.try_get<const engine_api::GlobalTransform>(entity);
+        // The light shines along -Z, so the sun is towards +Z.
+        coresdk_math::Vec3 back{0.0F, 0.0F, 1.0F};
+        if (placed != nullptr) {
+            back = {placed->linear.row0.z, placed->linear.row1.z, placed->linear.row2.z};
+        }
+        const float length = std::sqrt(coresdk_math::dot(back, back));
+        if (length > 0.0F) {
+            lights.suns.push_back({.to_sun = back * (1.0F / length),
+                                   .color = linear_of(sun.color, sun.illuminance),
+                                   .shadows = sun.shadows,
+                                   .depth_bias = sun.shadow_depth_bias,
+                                   .normal_bias = sun.shadow_normal_bias});
+        }
+    }
+    for (const auto& [name, entity] : by_name<engine_api::PointLight>(world)) {
+        const auto& lamp = world.get<const engine_api::PointLight>(entity);
+        const auto* placed = world.try_get<const engine_api::GlobalTransform>(entity);
+        lights.lamps.push_back({.position = placed != nullptr ? placed->translation : coresdk_math::Vec3{},
+                                .color = linear_of(lamp.color, lamp.intensity / (4.0F * std::numbers::pi_v<float>)),
+                                .range = lamp.range,
+                                .radius = lamp.radius,
+                                .shadows = lamp.shadows,
+                                .depth_bias = lamp.shadow_depth_bias,
+                                .normal_bias = lamp.shadow_normal_bias,
+                                .near_plane = lamp.shadow_near});
+    }
+    return lights;
+}
+
+// The world's meshes, seen by the first camera by name (none: nothing, as in the Rust build).
 void add_world_meshes(World& world, RenderHost& host) {
-    const auto& settings = world.resource<const RenderSettings>();
+    const engine_api::ActiveCamera active = engine_api::active_camera(world);
+    if (active.camera == nullptr) {
+        host.meshes->release_dead();
+        return;
+    }
+    const engine_api::GameCamera& game = *active.camera;
+    const engine_render::SceneCamera camera{
+        .eye = game.position, .target = game.target, .up = game.up, .fov_y_degrees = game.projection.fov_degrees};
     std::vector<engine_render::SceneItem> items;
     std::vector<std::pair<std::string_view, engine_api::Entity>> drawables;
     world.for_each_unordered<engine_assets::MeshRenderer>(
@@ -140,10 +206,14 @@ void add_world_meshes(World& world, RenderHost& host) {
         // A skinned mesh is placed by its model's root, its own node plays no part (glTF).
         const engine_api::Entity placed = world.is_alive(drawn.placed_by) ? drawn.placed_by : entity;
         if (const auto* transform = world.try_get<engine_api::GlobalTransform>(placed)) {
-            items.push_back({.mesh = drawn.mesh, .material = drawn.material, .transform = *transform});
+            items.push_back({.mesh = drawn.mesh,
+                             .material = drawn.material,
+                             .transform = *transform,
+                             .casts_shadow = drawn.casts_shadow,
+                             .receives_shadow = drawn.receives_shadow});
         }
     }
-    host.meshes->add_to(*host.renderer, settings.camera, settings.light, items);
+    host.meshes->add_to(*host.renderer, camera, lights_of(world), items);
 }
 
 void add_scene(World& world, RenderHost& host) {
@@ -281,6 +351,7 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
     host.device = std::move(device);
     world.insert_resource(std::move(host));
     world.init_resource<RenderSettings>();
+    world.init_resource<engine_api::GlobalAmbientLight>();
     install_snapshot_command(app);
     engine_api::register_command(app, "render.clear_color", "render.clear_color <r> <g> <b>", &clear_color_command);
     engine_api::register_command(app, "render.test_cube", "render.test_cube <on|off>", &test_cube_command);

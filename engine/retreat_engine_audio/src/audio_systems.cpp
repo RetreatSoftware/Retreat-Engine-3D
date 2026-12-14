@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "audio_internal.hpp"
+#include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/net_view.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_log.hpp"
@@ -130,6 +131,7 @@ void measure_sounds(World& world) {
 void apply_mix(World& world) {
     auto& audio = world.resource<AudioState>();
     std::vector<std::uint64_t> live;
+    const std::optional<engine_api::SoundListener> listener = current_listener(world);
     world.for_each_named_in_name_order<SoundPlayback, SoundState>([&](Entity entity, const SoundPlayback& sound,
                                                                       const SoundState& state) {
         live.push_back(state.voice);
@@ -137,7 +139,7 @@ void apply_mix(World& world) {
             return;
         }
         const auto* position = world.try_get<SoundPosition>(entity);
-        const SpeakerGains gains = position != nullptr ? speaker_gains(mix_for(audio.listener, *position), sound.volume)
+        const SpeakerGains gains = position != nullptr ? speaker_gains(mix_for(listener, *position), sound.volume)
                                                        : SpeakerGains{.left = sound.volume, .right = sound.volume};
         if (audio.output->is_started(state.voice)) {
             audio.output->set_gains(state.voice, gains);
@@ -214,6 +216,17 @@ std::expected<std::shared_ptr<SoundClip>, engine_core::AssetError> request_clip(
     clip->load = assets.source->load(*location);
     audio.clips.emplace(location->path, clip);
     return clip;
+}
+
+std::optional<engine_api::SoundListener> current_listener(engine_api::World& world) {
+    const engine_api::ActiveCamera active = engine_api::active_camera(world);
+    if (active.camera == nullptr) {
+        return std::nullopt;
+    }
+    const engine_api::GameCamera& camera = *active.camera;
+    const coresdk_math::Vec3 right = coresdk_math::cross(camera.target - camera.position, camera.up);
+    return engine_api::SoundListener{.position = camera.position,
+                                     .right = coresdk_math::normalize_or(right, coresdk_math::Vec3{1.0F, 0.0F, 0.0F})};
 }
 
 engine_api::SoundMix mix_for(const std::optional<engine_api::SoundListener>& listener, const SoundPosition& source) {

@@ -48,12 +48,21 @@ export function checkAgainstInspector(declared, used, shader) {
 export function toGlslEs300(source) {
   const start = source.indexOf("#version ");
   if (start < 0) throw new Error("toGlslEs300: Tint's output has no #version line");
-  return source
+  const translated = source
     .slice(start) // Tint prints a comment banner first; `#version` must be the first line
     .replace(/^#version .*$/m, "#version 300 es")
     .replace(/^layout\(binding = \d+, std140\)\s*$/gm, "layout(std140)")
     .replace(/^layout\(location = \d+\) (.*tint_interstage_location.*)$/gm, "$1")
-    .replace(/^layout\(location = \d+\) (uniform .*tint_immediates.*)$/gm, "$1");
+    .replace(/^layout\(location = \d+\) (uniform .*tint_immediates.*)$/gm, "$1")
+    // Tint clamps `frag_depth` to the viewport's depth range, which Dawn sets in a uniform. No backend of ours sets
+    // one (it would read 0 and write depth 0 everywhere) and no pass narrows the range, so the range is written in.
+    .replace(/uintBitsToFloat\(tint_immediates\[0u\]\), uintBitsToFloat\(tint_immediates\[1u\]\)/g, "0.0f, 1.0f")
+;
+  // Other immediates (a first instance) are right at the zero GL gives them; a depth range is not.
+  if (/gl_FragDepth[^;]*tint_immediates/.test(translated)) {
+    throw new Error("toGlslEs300: `frag_depth` still depends on tint_immediates, which the WebGL2 backend never sets; Tint's output changed");
+  }
+  return translated;
 }
 
 /**

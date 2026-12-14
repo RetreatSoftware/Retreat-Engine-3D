@@ -9,7 +9,9 @@
 #include <string>
 
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/input_actions.hpp"
+#include "retreat_engine_api/light.hpp"
 #include "retreat_engine_api/physics_body.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_assets/shapes.hpp"
@@ -73,6 +75,15 @@ void spawn_scene(api::World& world) {
     world.add<assets::MeshRenderer>(
         *cube,
         assets::MeshRenderer{.mesh = assets::cube_mesh(1.0F), .material = assets::plain_material(0.49F, 0.56F, 1.0F)});
+    // The Rust sandbox's camera and lamp.
+    const auto camera = world.spawn_named("sandbox_camera");
+    const auto lamp = world.spawn_named("sandbox_light");
+    if (!camera || !lamp) {
+        return;
+    }
+    world.add<api::GameCamera>(*camera, api::GameCamera::looking_at({-2.5F, 4.5F, 9.0F}, {}));
+    world.add<api::Transform>(*lamp, api::Transform{.translation = {4.0F, 8.0F, 4.0F}});
+    world.add<api::PointLight>(*lamp, api::PointLight{.shadows = true});
 }
 
 void add_sandbox_plugins(api::App& app) {

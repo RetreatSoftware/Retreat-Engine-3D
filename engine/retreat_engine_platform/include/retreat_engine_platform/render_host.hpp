@@ -32,9 +32,6 @@ struct RenderSettings {
     float clear_r = 43.0F / 255.0F;
     float clear_g = 44.0F / 255.0F;
     float clear_b = 47.0F / 255.0F;
-    // How the world's meshes are seen and lit, until cameras and lights are components (task R3).
-    engine_render::SceneCamera camera{};
-    engine_render::SceneLight light{};
     // Proof scenes; while one is on it replaces the world's picture.
     bool cube_shown = false;
     // The proof scene (meshes, textures, shadows) and how many instanced cubes it adds.

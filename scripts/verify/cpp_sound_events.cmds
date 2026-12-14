@@ -1,8 +1,8 @@
 # C++ port of sound_events.cmds: each id once, placed in the world (quieter with distance, from its side). The
-# listener is set by `audio.listener` until C++ cameras exist (task R3).
+# listener is the camera.
 # Expected picture:
 #   cpp_sound_events.png: the usual C++ sandbox scene: sound draws nothing.
-audio.listener 0 2 10 1 0 0
+camera.set_position sandbox_camera 0 2 10
 # 8 units to the right: gain ((50 - 8) / 46) squared, fully right.
 audio.event boom_right sounds/tone.wav 0.2 8 2 10 50
 wait 2
@@ -19,7 +19,7 @@ assert.audio_played sounds/tone.wav
 assert.audio_mix sound/boom_left 1 -1
 assert.audio_mix sound/boom_far 0 0
 # The listener moves: the mix of a playing sound follows.
-audio.listener 0 2 30 1 0 0
+camera.set_position sandbox_camera 0 2 30
 wait 2
 assert.audio_mix sound/boom_right 0.383 0.371
 snapshot cpp_sound_events

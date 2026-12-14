@@ -434,10 +434,43 @@ Migration task R2, 2026-12-13. `engine/retreat_engine_assets/` (`retreat::engine
 - **Copy on write:** meshes and materials are immutable; `material.*` gives each target its own material. A texture still loading or failed draws white.
 - **Imported:** triangles with positions, normals (flat when missing), UV set 0, vertex colors, joints and weights; glb, external and data: buffers and images; samplers; base color, metallic and roughness factors, emissive (with `KHR_materials_emissive_strength`), alpha opaque/mask/blend, double sided. **Refused, naming file and node:** other required extensions, normal/occlusion/metallic-roughness textures, a second UV set, texture transforms, morph targets, Draco, lines and points. Tangents are not read. A skinned mesh is baked to the file's rest pose and placed by the model root until R4. All 534 models of the games and sandbox import (`RETREAT_ASSET_SCAN_DIRS`, the skipped test).
 - **Textures over 2048 px** (WebGL2's limit, `max_texture_size`) are downscaled by dropping top mips, logged once per load; `GpuDevice` refuses larger sampled textures (render targets are not limited). Every texture gets mips (Rust: only `.mip.png`).
-- **Shading** (`scene_mesh.wgsl`): GGX + Lambert, one sun from (4,8,4) and flat ambient, no tonemapping, no shadows from meshes; `RenderSettings::camera` is the Rust sandbox camera. **R3 replaces these with camera and light components.** Blended draws go after opaque ones, far to near. The test cube is now off by default; a proof scene replaces the world's picture while on.
+- **Order:** blended draws go after opaque ones, far to near. A proof scene replaces the world's picture while on. Shading is in "C++ lighting and cameras".
 - **Read-back timeout** (native): 30 s (`DeviceRequest::read_timeout_ms`), reported in `Pixels::error` and by `snapshot`; the callback runs exactly once.
 - **Not here:** texture hot reload and `texture.wait_for_reload` (R6), `licensed://` (R5), prefabs, animation (R4).
-- **Against the Rust references** (`migration/reference/scripts/verify/{model_spawn,material_change}`): same layout, colors and textures; no shadows and no toolbar yet, and lit surfaces are brighter than under Bevy's point light and tonemapping.
+
+## C++ lighting and cameras
+
+Migration task R3, 2026-12-13. Port of Bevy 0.20's standard lighting as the Rust build shows it; the sandbox, camera
+and model pictures match the Rust references to the eye. An Opus advisor reviewed the shadow design.
+
+**Contract (`retreat_engine_api`).** `game_camera.hpp` (`GameCamera`, `active_camera`: the first by name is drawn with
+and listened from; none draws no world), `light.hpp` (`DirectionalLight`, `PointLight`, the resource
+`GlobalAmbientLight`; units are Bevy's, so games keep their numbers), `render_smoothing.hpp` (`DrawnPose`,
+`RenderSmoothing`, `RemoteInterpolation`, `DrawnPast`). `audio.listener` is gone.
+
+**Commands (`retreat_engine_core`, `view_install.hpp`; no GPU needed).** The Rust `camera.*` and `render.smooth` /
+`assert.drawn_position`; `light.*` are C++ only. `camera.sync` writes each camera's `Transform` in PostUpdate.
+
+**Smoothing** swaps the drawn pose into `Transform` around transform propagation and puts the simulation pose back, so
+simulation state never sees it. Task N3 calls `poses_before_correction` / `absorb_correction` around a replay and
+fills `DrawnPast`. `motion.record` / `assert.motion_even` are not ported (they need the walker: N5).
+
+**Drawing (`retreat_engine_render`).** `lighting.hpp` is pure (lamp picking, cascade bounds); `shadows.cpp` owns the
+atlases and renders them with `GpuDevice::render` before the frame's passes; `scene_mesh.wgsl` lights and tonemaps.
+- Shadow depth is **reversed** (1 nearest the light, cleared to 0, `GreaterEqual`); bias is applied by the receiver
+  (Bevy's numbers), never by the rasterizer.
+- Sun: one shadowed sun (the first by name). Four cascades of 2048 to 150 m in a 4096 atlas on WebGPU, one on WebGL2.
+  Casters nearer the sun than a cascade are flattened onto it (`frag_depth`). Castano 13 filter.
+- Lamps: 64 drawn (nearest in view), 2 shadowed, six 1024 faces each in one atlas (3x2 or 4x3, so up to 4096x3072:
+  render targets may exceed WebGL2's guaranteed 2048, real contexts allow it). 8 tap Gaussian.
+- The atlas has no texture array or cube map (the GPU interface has neither); the shader picks the tile per tap.
+- Tonemapping is TonyMcMapface in the mesh shader (LUT built into a header at configure time, `tools/gen_tonemap.mjs`)
+  with deband dither; emissive is not scaled by exposure.
+- `MeshRenderer::casts_shadow` / `receives_shadow` (for R6's glowing discs and crystals). No caster culling yet.
+- The proof scene (`render.test_scene`) keeps its own lighting and the graph's `shadow` pass.
+
+**Left for later:** `DistanceFog`, `ColorGrading` and `ClearColor` settings the games use (port with the games);
+a second shadowed sun; caster and cascade culling when a game's scene shows the cost.
 
 ## C++ renderer
 
@@ -731,7 +764,7 @@ Task U4, 2026-12-12. Library `retreat_engine_audio` (`engine/retreat_engine_audi
 - **Sound entities are local to a machine:** rollback must neither restore nor despawn them, and they are never replicated (N and P5).
 - A load failure fails the script naming the sound and path; a failed file is retried on the next request.
 
-**Commands:** the Rust ids (`audio.play|music|stop|stop_all|volume|status|event`, `assert.audio_playing|audio_not_playing|audio_volume|audio_events|audio_played|audio_mix`) plus `audio.listener <x> <y> <z> <right_x> <right_y> <right_z>` (**until R3**, which makes the first camera by name the listener and removes it) and `assert.audio_output <device|silent>`.
+**Commands:** the Rust ids (`audio.play|music|stop|stop_all|volume|status|event`, `assert.audio_playing|audio_not_playing|audio_volume|audio_events|audio_played|audio_mix`) plus `assert.audio_output <device|silent>`.
 
 **Proof:** `tests/` (ports: the five contract tests of `sound_playback.rs` / `sound_events.rs`, the two of `once_queue.rs`, the four of `asset_paths.rs`, the three `sound_has_ended` tests of `audio.rs`, the side-loudness test of the engine `sound_events.rs`; plus mixed frames read back without a device, a replayed tick playing nothing, script holds, golden texts). `scripts/verify/cpp_audio.cmds` and `cpp_sound_events.cmds` are in `CPP_VERIFY_SCRIPTS` (native and browser); `cpp_audio_sound.cmds` needs a real device (`--sound`, browser `--query sound=1`), run by hand. Web-release cost: wasm +306 KB (561 to 867 KB; Brotli 204 to 299 KB), JS +56 KB (Brotli 20 to 33 KB), plus the assets copied.
 

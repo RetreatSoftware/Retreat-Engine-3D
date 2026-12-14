@@ -17,6 +17,7 @@
 #include "retreat_engine_core/platform_install.hpp"
 #include "retreat_engine_core/script_status.hpp"
 #include "retreat_engine_core/store_install.hpp"
+#include "retreat_engine_core/view_install.hpp"
 #include "retreat_engine_input/input.hpp"
 #include "retreat_engine_netcore/commands.hpp"
 #include "retreat_engine_platform/render_host.hpp"
@@ -58,6 +59,7 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
             engine_assets::folder_reader(options.assets_folder.value_or("assets")));
     }
     engine_assets::install_asset_commands(app, std::move(backend), has_file_system);
+    engine_core::install_view(app);
     install_render_host(app, std::move(device), presents);
     engine_input::install_input(app);
     // A run nobody watches opens no sound device unless --sound asks for it.

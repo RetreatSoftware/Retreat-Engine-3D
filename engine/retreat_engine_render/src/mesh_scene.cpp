@@ -8,6 +8,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "render_shaders_generated.hpp"
+#include "shadows.hpp"
+#include "tonemap_generated.hpp"
 
 namespace retreat::engine_render {
 
@@ -28,19 +30,44 @@ using engine_gpu::VertexFormat;
 
 namespace {
 
+constexpr std::size_t max_suns = 4;
+constexpr std::size_t max_lamps = 64;
+constexpr std::size_t max_shadowed_lamps = 2;
+
+// scene_mesh.wgsl's structures (vec4 and mat4 only, so the layouts agree).
+struct SunData {
+    glm::vec4 to_sun;
+    glm::vec4 color;
+    glm::vec4 bias;
+};
+struct CascadeData {
+    glm::mat4 clip_from_world;
+    glm::vec4 bounds;
+};
+struct LampData {
+    glm::vec4 position;
+    glm::vec4 color;
+    glm::vec4 shadow;
+};
 struct FrameData {
     glm::mat4 view_proj;
+    glm::vec4 view_z;
     glm::vec4 eye;
-    glm::vec4 to_sun;
-    glm::vec4 sun;
     glm::vec4 ambient;
+    glm::vec4 counts;
+    glm::vec4 atlas;
+    std::array<SunData, max_suns> suns;
+    std::array<CascadeData, max_cascades> cascades;
+    std::array<LampData, max_lamps> lamps;
 };
+static_assert(sizeof(FrameData) <= engine_gpu::max_uniform_binding_size);
 struct ObjectData {
     glm::mat4 model;
     glm::mat4 normal;
     glm::vec4 color;
     glm::vec4 emissive;
     glm::vec4 params;
+    glm::vec4 flags;
 };
 constexpr std::size_t object_stride = engine_gpu::uniform_offset_alignment;
 static_assert(sizeof(ObjectData) <= object_stride);
@@ -62,7 +89,12 @@ glm::mat4 to_glm(const engine_api::GlobalTransform& t) {
 MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
     frame_uniform_ = device.create_buffer(BufferUsage::Uniform, sizeof(FrameData));
     frame_layout_ = device.create_bind_group_layout(
-        {.bindings = {{.binding = 0, .type = BindingType::Uniform, .size = sizeof(FrameData)}}});
+        {.bindings = {{.binding = 0, .type = BindingType::Uniform, .size = sizeof(FrameData)},
+                      {.binding = 1, .type = BindingType::DepthTexture, .stages = ShaderStages::Fragment},
+                      {.binding = 2, .type = BindingType::DepthTexture, .stages = ShaderStages::Fragment},
+                      {.binding = 3, .type = BindingType::ComparisonSampler, .stages = ShaderStages::Fragment},
+                      {.binding = 4, .type = BindingType::Texture, .stages = ShaderStages::Fragment},
+                      {.binding = 5, .type = BindingType::Sampler, .stages = ShaderStages::Fragment}}});
     object_layout_ = device.create_bind_group_layout(
         {.bindings = {
              {.binding = 0, .type = BindingType::Uniform, .dynamic_offset = true, .size = sizeof(ObjectData)}}});
@@ -71,8 +103,15 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                       {.binding = 1, .type = BindingType::Sampler, .stages = ShaderStages::Fragment},
                       {.binding = 2, .type = BindingType::Texture, .stages = ShaderStages::Fragment},
                       {.binding = 3, .type = BindingType::Sampler, .stages = ShaderStages::Fragment}}});
-    const std::array<BindGroupEntry, 1> frame_entries{BindGroupEntry{.binding = 0, .buffer = frame_uniform_}};
-    frame_group_ = device.create_bind_group(frame_layout_, frame_entries);
+    shadow_sampler_ = device.create_sampler({.mip_filter = engine_gpu::Filter::Nearest,
+                                             .address = engine_gpu::AddressMode::ClampToEdge,
+                                             .compare = engine_gpu::CompareFunction::GreaterEqual});
+    tonemap_sampler_ = device.create_sampler(
+        {.mip_filter = engine_gpu::Filter::Nearest, .address = engine_gpu::AddressMode::ClampToEdge});
+    tonemap_ = device.create_texture({.width = tonemap_columns * tonemap_size,
+                                      .height = tonemap_rows * tonemap_size,
+                                      .format = engine_gpu::TextureFormat::Rgba8UnormSrgb});
+    device.write_texture(tonemap_, 0, tonemap_atlas);
 
     white_ = device.create_texture(
         {.width = 1, .height = 1, .format = engine_gpu::TextureFormat::Rgba8UnormSrgb, .mip_levels = 1});
@@ -99,6 +138,26 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                                         .samples = scene_samples});
         }
     }
+    shadows_ = std::make_unique<ShadowMaps>(device, vertices, object_layout_, texture_layout_);
+}
+
+MeshScene::~MeshScene() = default;
+
+// The frame's bind group holds the shadow atlases, which are remade when what casts shadows changes.
+void MeshScene::bind_frame(engine_gpu::TextureId sun_atlas, engine_gpu::TextureId lamp_atlas) {
+    if (frame_group_ && sun_atlas == bound_sun_atlas_ && lamp_atlas == bound_lamp_atlas_) {
+        return;
+    }
+    // A new atlas means the old one was destroyed, which invalidated the old group.
+    const std::array<BindGroupEntry, 6> entries{BindGroupEntry{.binding = 0, .buffer = frame_uniform_},
+                                                BindGroupEntry{.binding = 1, .texture = sun_atlas},
+                                                BindGroupEntry{.binding = 2, .texture = lamp_atlas},
+                                                BindGroupEntry{.binding = 3, .sampler = shadow_sampler_},
+                                                BindGroupEntry{.binding = 4, .texture = tonemap_},
+                                                BindGroupEntry{.binding = 5, .sampler = tonemap_sampler_}};
+    frame_group_ = device_.create_bind_group(frame_layout_, entries);
+    bound_sun_atlas_ = sun_atlas;
+    bound_lamp_atlas_ = lamp_atlas;
 }
 
 // Frees the GPU copies of assets nobody holds any more.
@@ -239,7 +298,7 @@ void MeshScene::reserve_objects(std::size_t count) {
     object_group_ = device_.create_bind_group(object_layout_, entries);
 }
 
-void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const SceneLight& light,
+void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const SceneLights& lights,
                        std::span<const SceneItem> items) {
     release_dead();
     if (items.empty()) {
@@ -248,17 +307,64 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
     const float aspect = static_cast<float>(renderer.width()) / static_cast<float>(renderer.height());
     const glm::mat4 projection =
         glm::perspectiveRH_ZO(glm::radians(camera.fov_y_degrees), aspect, camera.near_plane, camera.far_plane);
-    const glm::mat4 view = glm::lookAtRH(to_glm(camera.eye), to_glm(camera.target), glm::vec3(0, 1, 0));
-    const FrameData frame{.view_proj = projection * view,
-                          .eye = glm::vec4(to_glm(camera.eye), 1.0F),
-                          .to_sun = glm::vec4(to_glm(light.to_sun), 0.0F),
-                          .sun = glm::vec4(to_glm(light.sun), 0.0F),
-                          .ambient = glm::vec4(to_glm(light.ambient), 0.0F)};
+    const glm::mat4 view = glm::lookAtRH(to_glm(camera.eye), to_glm(camera.target), to_glm(camera.up));
+    FrameData frame{};
+    frame.view_proj = projection * view;
+    frame.view_z = {view[0][2], view[1][2], view[2][2], view[3][2]};
+    frame.eye = glm::vec4(to_glm(camera.eye), 1.0F);
+    frame.ambient = glm::vec4(to_glm(lights.ambient), 0.0F);
+
+    // Suns: the first one with shadows gets the cascades. WebGL2 draws one cascade (as Bevy does there).
+    const std::size_t sun_count = std::min(lights.suns.size(), max_suns);
+    std::vector<Cascade> cascades;
+    for (std::size_t i = 0; i < sun_count; ++i) {
+        const SunLight& sun = lights.suns[i];
+        const bool shadowed = sun.shadows && cascades.empty();
+        if (shadowed) {
+            const bool webgl2 = device_.backend() == engine_gpu::BackendKind::WebGl2;
+            cascades = sun_cascades(camera, aspect, sun.to_sun, webgl2 ? 1 : max_cascades, sun_tile_size);
+        }
+        frame.suns.at(i) = {.to_sun = glm::vec4(to_glm(sun.to_sun), shadowed ? 1.0F : 0.0F),
+                            .color = glm::vec4(to_glm(sun.color), 0.0F),
+                            .bias = {sun.depth_bias, sun.normal_bias, 0.0F, 0.0F}};
+    }
+    const std::uint32_t sun_columns = cascades.size() > 1 ? 2 : 1;
+    for (std::size_t i = 0; i < cascades.size(); ++i) {
+        CascadeData& data = frame.cascades.at(i);
+        std::memcpy(&data.clip_from_world, cascades[i].clip_from_world.data(), sizeof(data.clip_from_world));
+        const std::size_t column = i % sun_columns;
+        const std::size_t row = i / sun_columns;
+        data.bounds = {cascades[i].far_bound, cascades[i].texel_size, static_cast<float>(column),
+                       static_cast<float>(row)};
+    }
+
+    // Lamps: the nearest ones in view; the nearest two with shadows cast them.
+    std::vector<LampLight> shadowed;
+    const std::vector<std::size_t> picked = pick_lamps(camera, aspect, lights.lamps, max_lamps);
+    for (std::size_t i = 0; i < picked.size(); ++i) {
+        const LampLight& lamp = lights.lamps[picked[i]];
+        float slot = -1.0F;
+        if (lamp.shadows && shadowed.size() < max_shadowed_lamps) {
+            slot = static_cast<float>(shadowed.size());
+            shadowed.push_back(lamp);
+        }
+        frame.lamps.at(i) = {
+            .position = glm::vec4(to_glm(lamp.position), 1.0F / std::max(lamp.range * lamp.range, 0.0001F)),
+            .color = glm::vec4(to_glm(lamp.color), lamp.radius),
+            .shadow = {slot, lamp.depth_bias, lamp.normal_bias, lamp.near_plane}};
+    }
+    frame.counts = {static_cast<float>(sun_count), static_cast<float>(picked.size()),
+                    static_cast<float>(cascades.size()), exposure_of(camera_ev100)};
+    const auto [lamp_columns, lamp_rows] = lamp_atlas_tiles(shadowed.size());
+    frame.atlas = {static_cast<float>(sun_columns), static_cast<float>(lamp_columns), static_cast<float>(lamp_rows),
+                   0.0F};
     device_.write_buffer(frame_uniform_, std::as_bytes(std::span<const FrameData, 1>(&frame, 1)));
     reserve_objects(items.size());
 
     std::vector<std::byte> objects(items.size() * object_stride);
     std::vector<Draw> blended_draws;
+    std::vector<Draw> casters;
+    std::vector<Draw> opaque_draws;
     std::vector<std::pair<float, std::size_t>> blended;  // squared distance, index into blended_draws
     for (std::size_t i = 0; i < items.size(); ++i) {
         const SceneItem& item = items[i];
@@ -277,19 +383,23 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
             .color = {material.base_color[0], material.base_color[1], material.base_color[2], material.base_color[3]},
             .emissive = {material.emissive[0], material.emissive[1], material.emissive[2], mirrored ? 1.0F : 0.0F},
             .params = {material.metallic, material.roughness,
-                       material.alpha_mode == AlphaMode::Mask ? material.alpha_cutoff : -1.0F, blend ? 1.0F : 0.0F}};
+                       material.alpha_mode == AlphaMode::Mask ? material.alpha_cutoff : -1.0F, blend ? 1.0F : 0.0F},
+            .flags = {item.receives_shadow ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F}};
         const auto offset = static_cast<std::uint32_t>(i * object_stride);
         std::memcpy(&objects[offset], &data, sizeof(data));
         const std::size_t cull = material.double_sided ? 1 : (mirrored ? 2 : 0);
-        const Draw draw{.pipeline = pipelines_.at(blend ? 1 : 0).at(cull),
-                        .groups = {{{.group = frame_group_},
-                                    {.group = object_group_, .dynamic_offset = offset},
-                                    {.group = group_of(material)}}},
-                        .vertex_buffers = {{{.buffer = mesh.vertices}}},
-                        .index_buffer = mesh.indices,
-                        .count = mesh.index_count};
+        Draw draw{.pipeline = pipelines_.at(blend ? 1 : 0).at(cull),
+                  .groups = {{{}, {.group = object_group_, .dynamic_offset = offset}, {.group = group_of(material)}}},
+                  .vertex_buffers = {{{.buffer = mesh.vertices}}},
+                  .index_buffer = mesh.indices,
+                  .count = mesh.index_count};
+        if (item.casts_shadow) {
+            Draw caster = draw;
+            caster.pipeline = shadows_->pipeline(cull);
+            casters.push_back(caster);
+        }
         if (!blend) {
-            renderer.add_draw(main_pass, draw);
+            opaque_draws.push_back(draw);
             continue;
         }
         const glm::vec3 to_eye = glm::vec3(model * glm::vec4(to_glm(mesh.center), 1.0F)) - to_glm(camera.eye);
@@ -297,9 +407,17 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
         blended_draws.push_back(draw);
     }
     device_.write_buffer(object_uniforms_, objects);
+    // The shadow passes run now, before the frame's passes sample the atlases.
+    shadows_->render(cascades, shadowed, casters);
+    bind_frame(shadows_->sun_atlas(), shadows_->lamp_atlas());
+    const auto add = [this, &renderer](Draw draw) {
+        draw.groups[0] = {.group = frame_group_};
+        renderer.add_draw(main_pass, draw);
+    };
+    std::ranges::for_each(opaque_draws, add);
     std::ranges::stable_sort(blended, [](const auto& a, const auto& b) { return a.first > b.first; });
     for (const auto& [distance, index] : blended) {
-        renderer.add_draw(main_pass, blended_draws[index]);
+        add(blended_draws[index]);
     }
 }
 

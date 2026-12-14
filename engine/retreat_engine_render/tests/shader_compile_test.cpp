@@ -18,8 +18,8 @@ namespace retreat::engine_render {
 namespace {
 
 std::vector<engine_gpu::ShaderSource> engine_shaders() {
-    return {engine_gpu::present_shader(), mesh_shader(), shadow_depth_shader(), instanced_shader(),
-            scene_mesh_shader()};
+    return {engine_gpu::present_shader(), mesh_shader(),       shadow_depth_shader(),
+            instanced_shader(),           scene_mesh_shader(), shadow_mesh_shader()};
 }
 
 std::string compile_glsl(EShLanguage stage, const std::string& source) {
@@ -88,7 +88,12 @@ TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
         items.push_back({.mesh = mesh, .material = material});
     }
     items[0].transform.linear.row0.x = -1.0F;
-    scene.add_to(renderer, {.eye = {0, 0, 5}}, {}, items);
+    // A shadowed sun and a shadowed lamp: both atlases are made and drawn into.
+    const SceneLights lights{
+        .ambient = {80.0F, 80.0F, 80.0F},
+        .suns = {{.to_sun = {0.0F, 0.0F, 1.0F}, .color = {10000.0F, 10000.0F, 10000.0F}, .shadows = true}},
+        .lamps = {{.position = {0.0F, 0.0F, 3.0F}, .color = {1000.0F, 1000.0F, 1000.0F}, .shadows = true}}};
+    scene.add_to(renderer, {.eye = {0, 0, 5}}, lights, items);
     renderer.render_frame();
     engine_gpu::Pixels pixels;
     device->read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });

@@ -7,9 +7,8 @@
 // `audio.status`, `audio.event <id> <path> <volume> <x> <y> <z> <reach>`, `assert.audio_playing <name>`,
 // `assert.audio_not_playing <name>`, `assert.audio_volume <name> <volume>`, `assert.audio_events <count>`,
 // `assert.audio_played <path> [count]`, `assert.audio_mix <name> <gain> <pan>`.
-// C++ only: `audio.listener <x> <y> <z> <right_x> <right_y> <right_z>` (where positional sounds are heard from, until
-// cameras exist: task R3 makes the first camera by name the listener and removes this command) and
-// `assert.audio_output <device|silent>` (whether a sound device is open).
+// C++ only: `assert.audio_output <device|silent>` (whether a sound device is open). Positional sounds are heard from
+// the active camera (game_camera.hpp: the first by name), as in the Rust build.
 #pragma once
 
 #include <cstdint>
@@ -71,7 +70,6 @@ struct AudioState {  // NOLINT(bugprone-exception-escape): MSVC's std::map alloc
     std::map<std::string, std::shared_ptr<SoundClip>> clips;
     std::vector<SoundScriptWait> script_waits;
     std::uint64_t next_voice = 1;
-    std::optional<engine_api::SoundListener> listener;
     // True when this run was asked to stay silent (a script or --headless without --sound).
     bool muted = false;
 };

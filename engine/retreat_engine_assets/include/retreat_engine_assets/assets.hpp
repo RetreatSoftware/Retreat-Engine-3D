@@ -131,6 +131,8 @@ struct MeshRenderer {
     std::shared_ptr<const MeshAsset> mesh{};
     std::shared_ptr<const MaterialAsset> material{};
     engine_api::Entity placed_by{};
+    bool casts_shadow = true;
+    bool receives_shadow = true;
 };
 
 /// On the entity of a glTF node: which node of which file it came from (names lose this under `<model>/`).

@@ -31,6 +31,10 @@ struct GlobalTransform {
 [[nodiscard]] GlobalTransform compose(const GlobalTransform& parent, const Transform& local);
 [[nodiscard]] coresdk_math::Vec3 apply(const GlobalTransform& transform, coresdk_math::Vec3 point);
 
+/// The rotation turning -Z to `direction` with +Y as close to `up` as possible. Identity when `direction` is zero; a
+/// direction along `up` still points -Z at it, with an arbitrary roll.
+[[nodiscard]] coresdk_math::Quat look_rotation(coresdk_math::Vec3 direction, coresdk_math::Vec3 up);
+
 /// Writes the GlobalTransform of every entity with a Transform. A child of an entity without a Transform counts as
 /// a root.
 void propagate_transforms(World& world);

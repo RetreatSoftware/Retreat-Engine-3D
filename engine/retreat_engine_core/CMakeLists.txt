@@ -4,7 +4,8 @@ retreat_add_library(retreat_engine_core
     src/app_exit.cpp src/app_runner.cpp src/asset_paths.cpp src/builtin_commands.cpp src/command_dispatch.cpp src/command_script.cpp
     src/engine_install.cpp src/engine_log.cpp src/platform_install.cpp
     src/launch_options.cpp src/pending_work.cpp src/script_constructs.cpp
-    src/script_driver.cpp src/script_status.cpp src/store_install.cpp)
+    src/script_driver.cpp src/script_status.cpp src/store_install.cpp
+    src/view_commands.cpp src/render_smoothing.cpp)
 target_link_libraries(retreat_engine_core PUBLIC retreat_engine_api retreat_engine_store)
 # See platform_traits.hpp: the one target fact, as a definition instead of an #ifdef in a header.
 if(EMSCRIPTEN)
@@ -17,7 +18,8 @@ if(RETREAT_ENGINE_BUILD_TESTS)
         tests/runner_test.cpp tests/command_script_test.cpp tests/script_constructs_test.cpp
         tests/script_timing_test.cpp tests/pending_work_test.cpp tests/launch_options_test.cpp
         tests/builtin_commands_test.cpp tests/script_status_test.cpp tests/store_commands_test.cpp
-        tests/once_queue_test.cpp tests/asset_paths_test.cpp)
+        tests/once_queue_test.cpp tests/asset_paths_test.cpp
+        tests/view_test.cpp)
     # A test script the runner reads from disk; under wasm it is embedded in the program.
     get_filename_component(scripts_dir "${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts" ABSOLUTE)
     if(EMSCRIPTEN)

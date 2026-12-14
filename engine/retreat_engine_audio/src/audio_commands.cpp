@@ -367,29 +367,13 @@ CommandResult assert_mix_command(World& world, const CommandArgs& args) {
     if (source == nullptr) {
         return std::unexpected(args.failure("no positional sound `" + name + "` is playing"));
     }
-    const engine_api::SoundMix mix = mix_for(world.resource<const AudioState>().listener, *source);
+    const engine_api::SoundMix mix = mix_for(current_listener(world), *source);
     if (std::abs(mix.gain - gain) <= mix_tolerance && std::abs(mix.pan - pan) <= mix_tolerance) {
         return CommandOutcome::proceed();
     }
     return std::unexpected(args.failure("`" + name + "` has gain " + display_fixed(mix.gain, 3) + " and pan " +
                                         display_fixed(mix.pan, 3) + ", expected " + display_number(gain) + " and " +
                                         display_number(pan)));
-}
-
-CommandResult listener_command(World& world, const CommandArgs& args) {
-    if (const auto count = args.expect_count(6); !count) {
-        return std::unexpected(count.error());
-    }
-    engine_api::SoundListener listener;
-    CommandError error;
-    if (!read(args, 0, "x", listener.position.x, error) || !read(args, 1, "y", listener.position.y, error) ||
-        !read(args, 2, "z", listener.position.z, error) || !read(args, 3, "right_x", listener.right.x, error) ||
-        !read(args, 4, "right_y", listener.right.y, error) || !read(args, 5, "right_z", listener.right.z, error)) {
-        return std::unexpected(error);
-    }
-    listener.right = coresdk_math::normalize_or(listener.right, coresdk_math::Vec3{1.0F, 0.0F, 0.0F});
-    world.resource<AudioState>().listener = listener;
-    return CommandOutcome::proceed();
 }
 
 CommandResult assert_output_command(World& world, const CommandArgs& args) {
@@ -439,8 +423,6 @@ void install_audio_commands(engine_api::App& app) {
     register_command(app, "audio.volume", "audio.volume <name> <volume>", &volume_command);
     register_command(app, "audio.status", "audio.status", &status_command);
     register_command(app, "audio.event", "audio.event <id> <path> <volume> <x> <y> <z> <reach>", &event_command);
-    register_command(app, "audio.listener", "audio.listener <x> <y> <z> <right_x> <right_y> <right_z>",
-                     &listener_command);
     register_command(app, "assert.audio_playing", "assert.audio_playing <name>", &assert_playing_command);
     register_command(app, "assert.audio_not_playing", "assert.audio_not_playing <name>", &assert_not_playing_command);
     register_command(app, "assert.audio_volume", "assert.audio_volume <name> <volume>", &assert_volume_command);

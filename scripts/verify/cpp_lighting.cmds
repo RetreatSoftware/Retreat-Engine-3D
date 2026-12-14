@@ -1,0 +1,33 @@
+# C++ lighting (task R3): the sun's cascaded shadows, two shadowed point lights, a plain one, and ambient light.
+# Look at every picture: shadows touch their casters, no stripes on lit faces, no gaps under the box.
+# Expected pictures:
+#   cpp_lighting_sun.png:   lit by the sun alone, the cube and the Fox cast shadows away from it.
+#   cpp_lighting_lamps.png: two colored lamps, one on each side: two shadows per object, each in the other's color.
+#   cpp_lighting_far.png:   the sun from far back: shadows still there in the farther cascades.
+model.spawn fox models/Fox.glb -1.8 0 0.5 0.02
+light.remove sandbox_light
+light.spawn_sun sun 5 6 3 8000
+light.set_shadows sun on
+wait 2
+snapshot cpp_lighting_sun
+light.remove sun
+light.set_ambient 1 1 1 40
+light.spawn_point red 3 2.5 1 300000 20
+light.set_color red 1 0.35 0.25
+light.set_shadows red on
+light.spawn_point blue -0.5 2.5 3 300000 20
+light.set_color blue 0.3 0.5 1
+light.set_shadows blue on
+light.spawn_point fill 0 4 -3 100000 10
+wait 2
+snapshot cpp_lighting_lamps
+light.remove red
+light.remove blue
+light.remove fill
+light.set_ambient 1 1 1 80
+light.spawn_sun sun 5 6 3 8000
+light.set_shadows sun on
+camera.set_position sandbox_camera -10 18 34
+wait 2
+snapshot cpp_lighting_far
+quit

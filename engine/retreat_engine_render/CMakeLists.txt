@@ -3,14 +3,24 @@
 find_package(glm CONFIG REQUIRED)
 
 retreat_add_library(retreat_engine_render src/render_graph.cpp src/renderer.cpp src/test_scene.cpp
-    src/mesh_scene.cpp)
+    src/mesh_scene.cpp src/lighting.cpp src/shadows.cpp)
 retreat_embed_shaders(retreat_engine_render NAMESPACE retreat::engine_render HEADER render_shaders_generated.hpp
                       SHADERS shaders/mesh.wgsl shaders/shadow_depth.wgsl shaders/instanced.wgsl
-                              shaders/scene_mesh.wgsl)
+                              shaders/scene_mesh.wgsl shaders/shadow_mesh.wgsl)
+
+# The tonemapping LUT as a header (tools/gen_tonemap.mjs), made at configure time like the shaders.
+set(tonemap_source "${CMAKE_CURRENT_SOURCE_DIR}/assets/tony_mc_mapface.ktx2")
+set(tonemap_tool "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_tonemap.mjs")
+find_program(RETREAT_NODE node REQUIRED)
+execute_process(COMMAND "${RETREAT_NODE}" "${tonemap_tool}" "${tonemap_source}"
+                        "${CMAKE_CURRENT_BINARY_DIR}/generated/tonemap_generated.hpp"
+                COMMAND_ERROR_IS_FATAL ANY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tonemap_source}" "${tonemap_tool}")
+target_include_directories(retreat_engine_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(retreat_engine_render PUBLIC retreat_engine_gpu retreat_engine_assets PRIVATE glm::glm)
 
 if(RETREAT_ENGINE_BUILD_TESTS)
-    set(render_tests tests/render_graph_test.cpp)
+    set(render_tests tests/render_graph_test.cpp tests/lighting_test.cpp)
     if(NOT EMSCRIPTEN)
         # Needs a GPU device and the reference GLSL compiler: native only (the browser checks cover the web).
         find_package(glslang CONFIG REQUIRED)

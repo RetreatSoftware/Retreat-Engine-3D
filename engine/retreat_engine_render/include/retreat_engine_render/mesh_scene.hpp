@@ -1,9 +1,9 @@
 // Draws asset meshes with their materials into the "main" pass. Takes a plain list (no World), uploads each mesh and
 // texture once (keyed by asset id, never by pointer) and drops them when the asset is gone.
 //
-// Shading is a small PBR subset: base color (times texture and vertex color), metallic and roughness (GGX), emissive,
-// alpha opaque / mask / blend, double sided. One sun and a flat ambient light: the light and camera components are
-// task R3's, as are shadows from these meshes.
+// Shading is Bevy's standard material for what glTF assets here use: base color (times texture and vertex color),
+// metallic and roughness, emissive, alpha opaque / mask / blend, double sided; suns, point lights and flat ambient
+// with shadow maps (shadows.hpp), then TonyMcMapface tonemapping (scene_mesh.wgsl).
 #pragma once
 
 #include <array>
@@ -17,41 +17,36 @@
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_assets/assets.hpp"
 #include "retreat_engine_gpu/gpu_device.hpp"
+#include "retreat_engine_render/lighting.hpp"
 #include "retreat_engine_render/renderer.hpp"
 
 namespace retreat::engine_render {
-
-struct SceneCamera {
-    /// The Rust sandbox's camera.
-    coresdk_math::Vec3 eye{-2.5F, 4.5F, 9.0F};
-    coresdk_math::Vec3 target{};
-    float fov_y_degrees = 45.0F;
-    float near_plane = 0.1F;
-    float far_plane = 1000.0F;
-};
-
-struct SceneLight {
-    /// From a surface to the sun; any length.
-    coresdk_math::Vec3 to_sun{4.0F, 8.0F, 4.0F};
-    /// Linear. 1 lights a white surface facing the sun to white.
-    coresdk_math::Vec3 sun{0.85F, 0.85F, 0.85F};
-    coresdk_math::Vec3 ambient{0.3F, 0.3F, 0.3F};
-};
 
 struct SceneItem {
     std::shared_ptr<const engine_assets::MeshAsset> mesh{};
     std::shared_ptr<const engine_assets::MaterialAsset> material{};
     engine_api::GlobalTransform transform{};
+    bool casts_shadow = true;
+    bool receives_shadow = true;
 };
+
+class ShadowMaps;
 
 class MeshScene {
 public:
     /// Creates the pipelines. Check `device.error()` afterwards.
     explicit MeshScene(engine_gpu::GpuDevice& device);
+    MeshScene(const MeshScene&) = delete;
+    MeshScene& operator=(const MeshScene&) = delete;
+    MeshScene(MeshScene&&) = delete;
+    MeshScene& operator=(MeshScene&&) = delete;
+    ~MeshScene();
 
-    /// Writes this frame's uniforms and adds the draws to "main": opaque and masked items in the order given, then
-    /// blended ones from far to near (equal distances keep the order given).
-    void add_to(Renderer& renderer, const SceneCamera& camera, const SceneLight& light,
+    /// Frees the GPU copies of assets nothing uses any more. `add_to` does it; call it for a frame without one.
+    void release_dead();
+    /// Renders the shadow maps, writes this frame's uniforms and adds the draws to "main": opaque and masked items in
+    /// the order given, then blended ones from far to near (equal distances keep the order given).
+    void add_to(Renderer& renderer, const SceneCamera& camera, const SceneLights& lights,
                 std::span<const SceneItem> items);
 
     /// Meshes and textures on the GPU now (tests).
@@ -90,12 +85,12 @@ private:
         engine_gpu::TextureId emissive{};
     };
 
-    void release_dead();
     const Mesh& mesh_of(const std::shared_ptr<const engine_assets::MeshAsset>& asset);
     engine_gpu::TextureId texture_of(const engine_assets::TextureRef& ref);
     std::uint32_t sampler_of(const engine_assets::SamplerSpec& spec);
     engine_gpu::BindGroupId group_of(const engine_assets::MaterialAsset& material);
     void reserve_objects(std::size_t count);
+    void bind_frame(engine_gpu::TextureId sun_atlas, engine_gpu::TextureId lamp_atlas);
 
     engine_gpu::GpuDevice& device_;
     engine_gpu::BufferId frame_uniform_{};
@@ -105,6 +100,11 @@ private:
     engine_gpu::BindGroupLayoutId object_layout_{};
     engine_gpu::BindGroupLayoutId texture_layout_{};
     engine_gpu::BindGroupId frame_group_{};
+    engine_gpu::TextureId bound_sun_atlas_{};
+    engine_gpu::TextureId bound_lamp_atlas_{};
+    engine_gpu::SamplerId shadow_sampler_{};
+    engine_gpu::TextureId tonemap_{};
+    engine_gpu::SamplerId tonemap_sampler_{};
     engine_gpu::BindGroupId object_group_{};
     /// [blended][cull: back, none, front]
     std::array<std::array<engine_gpu::PipelineId, 3>, 2> pipelines_{};
@@ -114,6 +114,7 @@ private:
     std::map<std::uint64_t, Mesh> meshes_;
     std::map<std::uint64_t, Texture> textures_;
     std::map<GroupKey, Group> groups_;
+    std::unique_ptr<ShadowMaps> shadows_;
 };
 
 }  // namespace retreat::engine_render

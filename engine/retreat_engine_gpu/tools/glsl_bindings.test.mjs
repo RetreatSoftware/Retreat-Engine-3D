@@ -57,3 +57,12 @@ test("each declaration gets its binding type, and storage buffers are refused", 
   const [storage] = parseWgslBindings("@group(0) @binding(0) var<storage, read> data: array<f32>;");
   assert.throws(() => bindingType(storage, "t"), /WebGL2 baseline/);
 });
+
+test("the frag_depth clamp takes the full depth range instead of a uniform nobody sets", () => {
+  const source = "#version 310 es\nvoid main() {\n  gl_FragDepth = clamp(v, uintBitsToFloat(tint_immediates[0u]), uintBitsToFloat(tint_immediates[1u]));\n}\n";
+  assert.equal(toGlslEs300(source), "#version 300 es\nvoid main() {\n  gl_FragDepth = clamp(v, 0.0f, 1.0f);\n}\n");
+});
+
+test("a frag_depth still read from that uniform fails the build", () => {
+  assert.throws(() => toGlslEs300("#version 310 es\nvoid main() { gl_FragDepth = min(v, float(tint_immediates[0u])); }\n"), /tint_immediates/);
+});

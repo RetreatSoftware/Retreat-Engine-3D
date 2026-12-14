@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/net_view.hpp"
 #include "retreat_engine_audio/audio.hpp"
 #include "retreat_engine_core/app_runner.hpp"
@@ -244,12 +245,17 @@ TEST(AudioCommands, status_and_mix_texts) {
         "audio.status\n"
         "audio.music theme2 sounds/beep.wav 0.2\n"
         "audio.status\n"
-        "audio.listener 0 2 10 1 0 0\n"
         "audio.event boom sounds/tone.wav 0.2 8 2 10 50\n"
         "wait 2\n"
         "assert.audio_played sounds/tone.wav 1\n"
         "assert.audio_mix sound/boom 0.5 0\n"
         "quit\n");
+    // Heard from the camera: at (0, 2, 10), its right is +X.
+    auto& world = audio.app.world();
+    const auto camera = world.spawn_named("camera");
+    ASSERT_TRUE(camera);
+    world.add<engine_api::GameCamera>(*camera,
+                                      engine_api::GameCamera::looking_at({0.0F, 2.0F, 10.0F}, {0.0F, 2.0F, 0.0F}));
     const auto summary = audio.run();
     EXPECT_NE(summary.failure.find("`sound/boom` has gain 0.834 and pan 1.000, expected 0.5 and 0"), std::string::npos)
         << summary.failure;
