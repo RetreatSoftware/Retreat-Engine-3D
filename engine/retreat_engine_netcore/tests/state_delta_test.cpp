@@ -315,5 +315,17 @@ TEST(StateDelta, ChunksKeepOrderAndFitOneDatagram) {
     EXPECT_EQ(split_into_chunks(EncodedState{}).size(), 1U) << "at least one message";
 }
 
+TEST(StateDelta, AHeldBackEntityIsTakenWholeFromTheOwnState) {
+    // `a` gained a value here that the server's held-back copy lacks, and lost one it still has.
+    ReplicatedState server = world({body("a", 1.0F)}, {item("a", 1, 2), item("b", 2, 2)});
+    server.values[0].id = "test.old";
+    const ReplicatedState own = world({body("a", 5.0F)}, {item("a", 9, 2)});
+    keep_own_stale(server, own, {"a", "b"});
+    ASSERT_EQ(server.bodies.size(), 1U);
+    EXPECT_EQ(server.bodies[0].translation.x, 5.0F);
+    EXPECT_EQ(server.values, (std::vector<engine_api::NetValue>{item("a", 9, 2), item("b", 2, 2)}))
+        << "b is unknown here: the server's stays";
+}
+
 }  // namespace
 }  // namespace retreat::engine_netcore::testing

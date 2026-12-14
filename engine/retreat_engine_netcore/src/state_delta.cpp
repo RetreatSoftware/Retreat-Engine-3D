@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 #include "retreat_coresdk_math/trig.hpp"
@@ -619,6 +620,38 @@ std::optional<Assembled> StateAssembler::assemble(std::uint64_t tick, const Enco
         }
     }
     return assembled;
+}
+
+void keep_own_stale(ReplicatedState& server, const ReplicatedState& own,
+                    const std::set<std::string, std::less<>>& stale) {
+    if (stale.empty()) {
+        return;
+    }
+    std::set<std::string_view> mine;
+    for (const BodyState& body : own.bodies) {
+        if (stale.contains(body.name)) {
+            mine.insert(body.name);
+        }
+    }
+    for (const NetValue& value : own.values) {
+        if (stale.contains(value.entity)) {
+            mine.insert(value.entity);
+        }
+    }
+    std::erase_if(server.bodies, [&mine](const BodyState& body) { return mine.contains(body.name); });
+    std::erase_if(server.values, [&mine](const NetValue& value) { return mine.contains(value.entity); });
+    for (const BodyState& body : own.bodies) {
+        if (mine.contains(body.name)) {
+            server.bodies.push_back(body);
+        }
+    }
+    for (const NetValue& value : own.values) {
+        if (mine.contains(value.entity)) {
+            server.values.push_back(value);
+        }
+    }
+    std::ranges::sort(server.bodies, {}, &BodyState::name);
+    std::ranges::sort(server.values, {}, [](const NetValue& value) { return std::tie(value.entity, value.id); });
 }
 
 bool states_match(const BodyState& left, const BodyState& right) {

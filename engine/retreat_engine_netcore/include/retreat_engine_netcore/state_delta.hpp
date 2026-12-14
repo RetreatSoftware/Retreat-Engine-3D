@@ -240,6 +240,12 @@ private:
     bool has_baseline_ = false;
 };
 
+// A held-back entity's values in `server` are older than its tick: this machine's own state of that tick stands in
+// for the whole entity (every body and value of it), so it is no difference. An entity `own` has nothing of keeps
+// the server's.
+void keep_own_stale(ReplicatedState& server, const ReplicatedState& own,
+                    const std::set<std::string, std::less<>>& stale);
+
 // Same within the tolerances (name and description must match; sleeping follows from the motion, but two resting
 // bodies must be bit-equal).
 [[nodiscard]] bool states_match(const BodyState& left, const BodyState& right);

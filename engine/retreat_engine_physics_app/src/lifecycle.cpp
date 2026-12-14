@@ -117,30 +117,6 @@ void purge_retired(World& world) {
     }
 }
 
-// Bodies whose entity was despawned or lost its description.
-void drop_orphans(World& world) {
-    auto& scene = world.resource<PhysicsScene>();
-    const auto orphaned = [&world](const BodyEntry& entry) { return !world.has<PhysicsBody>(entry.entity); };
-    if (std::ranges::none_of(*scene.bodies, orphaned)) {
-        return;
-    }
-    std::vector<BodyEntry> kept;
-    kept.reserve(scene.bodies->size());
-    for (const BodyEntry& entry : *scene.bodies) {
-        if (!orphaned(entry)) {
-            kept.push_back(entry);
-            continue;
-        }
-        if (entry.body.is_static()) {
-            forget_static(world, scene.world, entry.body);
-        } else {
-            expect_done(world, scene.world.remove(entry.body));
-        }
-        world.remove<PhysicsLink>(entry.entity);
-    }
-    set_bodies(scene, std::move(kept));
-}
-
 // Writes only what differs: this runs every tick over every tagged piece.
 void apply_zone_of(World& world, Entity entity) {
     const auto* zone = world.try_get<const engine_api::MapZone>(entity);
@@ -178,6 +154,30 @@ void apply_zone_of(World& world, Entity entity) {
 }
 
 }  // namespace
+
+// Bodies whose entity was despawned or lost its description.
+void drop_orphaned_bodies(World& world) {
+    auto& scene = world.resource<PhysicsScene>();
+    const auto orphaned = [&world](const BodyEntry& entry) { return !world.has<PhysicsBody>(entry.entity); };
+    if (std::ranges::none_of(*scene.bodies, orphaned)) {
+        return;
+    }
+    std::vector<BodyEntry> kept;
+    kept.reserve(scene.bodies->size());
+    for (const BodyEntry& entry : *scene.bodies) {
+        if (!orphaned(entry)) {
+            kept.push_back(entry);
+            continue;
+        }
+        if (entry.body.is_static()) {
+            forget_static(world, scene.world, entry.body);
+        } else {
+            expect_done(world, scene.world.remove(entry.body));
+        }
+        world.remove<PhysicsLink>(entry.entity);
+    }
+    set_bodies(scene, std::move(kept));
+}
 
 void report_error(World& world, const std::string& message) {
     engine_core::log_error(world, message);
@@ -267,7 +267,7 @@ void create_pending_bodies(World& world) {
 void run_lifecycle(World& world) {
     retire_requested(world);
     purge_retired(world);
-    drop_orphans(world);
+    drop_orphaned_bodies(world);
     create_pending_bodies(world);
 }
 

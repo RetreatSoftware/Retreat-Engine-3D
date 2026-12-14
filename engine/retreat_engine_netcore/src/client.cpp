@@ -4,7 +4,6 @@
 #include <cmath>
 #include <format>
 #include <iterator>
-#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -71,34 +70,6 @@ std::set<std::string> server_driven_names(const ReplicatedState& server, const R
         }
     }
     return names;
-}
-
-// A held-back entity's values in `server` are older than its tick: this client's own history of that tick stands in,
-// so they are no difference.
-void keep_own_stale(ReplicatedState& server, const ReplicatedState& own,
-                    const std::set<std::string, std::less<>>& stale) {
-    if (stale.empty()) {
-        return;
-    }
-    for (BodyState& body : server.bodies) {
-        if (!stale.contains(body.name)) {
-            continue;
-        }
-        const auto mine = std::ranges::lower_bound(own.bodies, body.name, {}, &BodyState::name);
-        if (mine != own.bodies.end() && mine->name == body.name) {
-            body = *mine;
-        }
-    }
-    const auto key = [](const engine_api::NetValue& value) { return std::tie(value.entity, value.id); };
-    for (engine_api::NetValue& value : server.values) {
-        if (!stale.contains(value.entity)) {
-            continue;
-        }
-        const auto mine = std::ranges::lower_bound(own.values, key(value), {}, key);
-        if (mine != own.values.end() && key(*mine) == key(value)) {
-            value = *mine;
-        }
-    }
 }
 
 engine_api::DrawnPose between(const engine_api::DrawnPose& a, const engine_api::DrawnPose& b, float fraction) {

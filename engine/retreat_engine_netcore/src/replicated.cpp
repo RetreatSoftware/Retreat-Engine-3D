@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "retreat_engine_api/net_pose.hpp"
-
 #include "retreat_engine_api/physics_contract.hpp"
 #include "retreat_engine_api/retired.hpp"
 #include "retreat_engine_api/transform.hpp"
@@ -106,6 +105,7 @@ void apply_bodies(World& world, const std::vector<BodyState>& server, const std:
         // A body is added with its entity, never to an older one: a stand-in made from values goes.
         if (const auto stand_in = world.find_by_name(state.name);
             stand_in.has_value() && world.has<MadeFromState>(*stand_in)) {
+            removed.push_back(*stand_in);
             static_cast<void>(world.despawn(*stand_in));
         }
         const auto entity = world.spawn_named(state.name);
@@ -132,6 +132,10 @@ void apply_bodies(World& world, const std::vector<BodyState>& server, const std:
             removed.push_back(entity);
             static_cast<void>(world.despawn(entity));
         }
+    }
+    // Their physics bodies go now: the server may list a name again before the next tick's lifecycle.
+    if (!removed.empty()) {
+        engine_physics_app::drop_orphaned_bodies(world);
     }
 }
 

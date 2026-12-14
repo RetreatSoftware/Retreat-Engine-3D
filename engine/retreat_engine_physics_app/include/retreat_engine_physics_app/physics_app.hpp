@@ -53,6 +53,10 @@ void install_physics_app(engine_api::App& app);
 // this each tick; a client applying server state calls it to create bodies at once).
 void create_pending_bodies(engine_api::World& world);
 
+// Removes the bodies whose entity was despawned or lost its `PhysicsBody`, freeing their names (the lifecycle
+// system does this each tick; a client that despawns outside a tick does it at once).
+void drop_orphaned_bodies(engine_api::World& world);
+
 // Gives the entity the plain mesh of its body's shape, as the spawn commands and a client creating a replicated body
 // draw it. `shape_offset` moves the collider only.
 void add_body_mesh(engine_api::World& world, engine_api::Entity entity, const engine_api::PhysicsBody& body);

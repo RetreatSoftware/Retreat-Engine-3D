@@ -252,6 +252,33 @@ TEST(SendBudget, ManyMovingBodiesConvergeUnderASmallBudgetWithLatencyJitterAndLo
     game.expect_no_refused_rollbacks();
 }
 
+// Frames without a tick: a state drops a server-driven body and the next one lists it again, and a stand-in made
+// from values gives way to the body.
+TEST(ServerDriven, AppliesBetweenTicksFreeTheBodyNameAndReportEveryDespawn) {
+    Game game;
+    engine_api::World& world = game.client(0);
+    BodyState body;
+    body.name = "monster";
+    body.description = engine_api::PhysicsBody::character(0.5F, 0.4F);
+    body.synced = engine_api::Replicated::full();
+    body.translation = {0.0F, 5.0F, 0.0F};
+    const engine_api::NetValue value{.entity = "monster",
+                                     .id = std::string(Health::net.id),
+                                     .version = 1,
+                                     .data = engine_api::encode_net_state(Health{.points = 1})};
+    const std::set<std::string> only{"monster"};
+    static_cast<void>(apply_server_driven(world, {.bodies = {}, .values = {value}}, only));
+    ASSERT_TRUE(world.find_by_name("monster").has_value());
+    const ReplicatedState whole{.bodies = {body}, .values = {value}};
+    EXPECT_EQ(apply_server_driven(world, whole, only).size(), 1U) << "the stand-in gave way to the body";
+    EXPECT_EQ(apply_server_driven(world, {}, only).size(), 1U) << "the body left the state";
+    EXPECT_FALSE(world.find_by_name("monster").has_value());
+    static_cast<void>(apply_server_driven(world, whole, only));
+    const auto again = world.find_by_name("monster");
+    ASSERT_TRUE(again.has_value());
+    EXPECT_TRUE(world.has<engine_physics_app::PhysicsLink>(*again)) << "the old body's name is free";
+}
+
 // The grid only chooses candidates: every answer equals testing every entity with the rule.
 TEST(InterestGrid, AnswersEveryClientAsThePerEntityRuleDoes) {
     retreat::coresdk_rng::RetreatRng rng = retreat::coresdk_rng::RetreatRng::from_seed(4);
