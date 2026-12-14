@@ -14,7 +14,6 @@
 #include "retreat_engine_render/mesh_scene.hpp"
 #include "retreat_engine_render/renderer.hpp"
 #include "retreat_engine_render/test_scene.hpp"
-#include "scene_shader_generated.hpp"
 
 namespace retreat::engine_render {
 namespace {
