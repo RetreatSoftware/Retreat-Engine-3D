@@ -4,8 +4,12 @@
 // collides with fixed bodies, so it keeps resting on the ground. Set it in a command or a FixedUpdate system.
 #pragma once
 
+#include "retreat_engine_api/net_state.hpp"
+
 namespace retreat::engine_api {
 
-struct Intangible {};
+struct Intangible {
+    static constexpr NetStateInfo net{.id = "engine.intangible"};
+};
 
 }  // namespace retreat::engine_api

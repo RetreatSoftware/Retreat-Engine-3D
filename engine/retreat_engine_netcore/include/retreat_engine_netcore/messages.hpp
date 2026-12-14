@@ -1,6 +1,5 @@
 // The messages between a client and the server (task N2), over the wire format of retreat_engine_net: the version
-// byte, a tag byte, then the fields. State carries only the acknowledgements until replication arrives (task N3,
-// which also bumps wire_version).
+// byte, a tag byte, then the fields. A State broadcast may take several messages (chunk of chunks).
 #pragma once
 
 #include <cstddef>
@@ -13,6 +12,7 @@
 #include <vector>
 
 #include "retreat_engine_net/wire.hpp"
+#include "retreat_engine_netcore/state_delta.hpp"
 
 namespace retreat::engine_netcore {
 
@@ -41,6 +41,8 @@ struct Input {
     std::uint64_t tick = 0;
     std::uint64_t newest = 0;
     std::vector<InputEntry> entries;
+    // Raised by a client out of step; the server answers each new value with one full state.
+    std::uint64_t full_wanted = 0;
 
     bool operator==(const Input&) const = default;
 };
@@ -59,8 +61,11 @@ struct State {
     std::uint64_t input_tick = 0;
     // Every input up to this number is in the server's hands.
     std::uint64_t inputs_received = 0;
-
-    bool operator==(const State&) const = default;
+    bool full = false;
+    std::uint32_t roster = 0;
+    std::uint32_t chunk = 0;
+    std::uint32_t chunks = 1;
+    StateLists lists{};
 };
 
 // Why the server is about to close a connection. A client told this never reconnects by itself. Only the reason

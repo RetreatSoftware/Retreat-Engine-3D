@@ -2,7 +2,7 @@
 # channels (task N1; CLAUDE.md "C++ network transport"). Natively libdatachannel with a plain HTTP signaling
 # endpoint, on the web the browser's own RTCPeerConnection (src/web_client.cpp, the only Emscripten file).
 retreat_add_library(retreat_engine_net src/transport.cpp src/wire.cpp src/loopback.cpp)
-target_link_libraries(retreat_engine_net PUBLIC retreat_coresdk_rng)
+target_link_libraries(retreat_engine_net PUBLIC retreat_coresdk_rng retreat_engine_api)
 if(EMSCRIPTEN)
     target_sources(retreat_engine_net PRIVATE src/web_client.cpp)
 else()

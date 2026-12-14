@@ -219,21 +219,26 @@ Transform between(const Transform& previous, const Transform& current, float fra
             .scale = current.scale};
 }
 
-std::map<std::uint32_t, Vec3> poses_before_correction(World& world) {
-    std::map<std::uint32_t, Vec3> before;
+std::map<std::string, Vec3> poses_before_correction(World& world) {
+    std::map<std::string, Vec3> before;
     world.for_each_unordered<const RenderSmoothing, const Transform>(
         [&](Entity entity, const RenderSmoothing&, const Transform& transform) {
-            before.emplace(entity.bits, transform.translation);
+            if (const auto name = world.name_of(entity)) {
+                before.emplace(std::string(*name), transform.translation);
+            }
         });
     return before;
 }
 
-void absorb_correction(World& world, const std::map<std::uint32_t, Vec3>& before) {
+void absorb_correction(World& world, const std::map<std::string, Vec3>& before) {
     world.for_each_unordered<const RenderSmoothing, const Transform>(
         [&](Entity entity, const RenderSmoothing& settings, const Transform& transform) {
-            const auto old = before.find(entity.bits);
+            const auto name = world.name_of(entity);
             auto* state = world.try_get<SmoothingState>(entity);
-            if (old != before.end() && state != nullptr) {
+            if (!name || state == nullptr) {
+                return;
+            }
+            if (const auto old = before.find(std::string(*name)); old != before.end()) {
                 state->offset = absorbed(state->offset, transform.translation - old->second, settings.snap_distance);
             }
         });

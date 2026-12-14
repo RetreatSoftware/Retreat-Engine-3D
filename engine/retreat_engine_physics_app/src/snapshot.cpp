@@ -5,7 +5,10 @@
 
 #include "internal.hpp"
 #include "retreat_engine_api/map_zones.hpp"
+#include "retreat_engine_api/net_state.hpp"
+#include "retreat_engine_api/predicted_spawn.hpp"
 #include "retreat_engine_api/retired.hpp"
+#include "retreat_engine_physics/fnv1a.hpp"
 
 namespace retreat::engine_physics_app {
 namespace {
@@ -32,19 +35,71 @@ using engine_api::World;
             names.push_back(name_in(snapshot.world, entry.body));
         }
     }
+    for (const StateEntity& state : snapshot.states) {
+        if (!state.retired && !world.is_alive(state.entity)) {
+            names.push_back(state.name);
+        }
+    }
     if (names.empty()) {
         return std::nullopt;
     }
     std::ranges::sort(names);
+    const auto repeated = std::ranges::unique(names);
+    names.erase(repeated.begin(), repeated.end());
     std::string list;
     for (const std::string& name : names) {
         list += (list.empty() ? "`" : ", `") + name + "`";
     }
     return RollbackError{.despawned = std::move(names),
-                         .message = "physics bodies " + list +
+                         .message = "physics bodies or replicated entities " + list +
                                     " were despawned (or lost their "
                                     "PhysicsBody) after the snapshot was captured and cannot be brought back; "
                                     "delay despawning bodies until the rollback window has passed"};
+}
+
+[[nodiscard]] std::vector<StateEntity> state_entities(World& world) {
+    std::vector<StateEntity> states;
+    for (const Entity entity : engine_api::net_state_holders(world)) {
+        const auto name = world.name_of(entity);
+        states.push_back({.entity = entity,
+                          .name = name ? std::string(*name) : std::string("(unnamed)"),
+                          .retired = world.has<engine_api::RetiredEntity>(entity)});
+    }
+    return states;
+}
+
+[[nodiscard]] std::vector<std::uint32_t> named_entities(World& world) {
+    std::vector<std::uint32_t> named;
+    world.for_each_named_in_name_order<>([&named](Entity entity) { named.push_back(entity.bits); });
+    std::ranges::sort(named);
+    return named;
+}
+
+// Replicated entities without a body that were made after the capture.
+[[nodiscard]] std::vector<Entity> new_state_entities(World& world, const PhysicsSnapshot& snapshot) {
+    std::vector<Entity> made;
+    for (const Entity entity : engine_api::net_state_holders(world)) {
+        if (!world.has<PhysicsBody>(entity) && !std::ranges::binary_search(snapshot.named, entity.bits) &&
+            !std::ranges::binary_search(snapshot.states, entity.bits, {},
+                                        [](const StateEntity& state) { return state.entity.bits; })) {
+            made.push_back(entity);
+        }
+    }
+    return made;
+}
+
+// A predicted spawn is set aside, not destroyed: the replay's spawn takes the same entity again, so it never
+// restarts on screen.
+void dispose(World& world, const std::vector<Entity>& made) {
+    for (const Entity entity : made) {
+        if (world.has<engine_api::PredictedSpawn>(entity)) {
+            engine_api::remove_net_states(world, entity);
+            world.add<engine_api::RetiredEntity>(
+                entity, engine_api::RetiredEntity{.since_ns = world.resource<FixedTime>().elapsed_ns()});
+        } else {
+            static_cast<void>(world.despawn(entity));
+        }
+    }
 }
 
 }  // namespace
@@ -69,13 +124,16 @@ PhysicsSnapshot capture_physics(World& world) {
             .pending = std::move(pending),
             .rng = world.resource<engine_api::SimulationRng>(),
             .tick = world.resource<FixedTime>().tick(),
-            .components = engine_api::capture_rollback_components(world)};
+            .components = engine_api::capture_rollback_components(world),
+            .states = state_entities(world),
+            .named = named_entities(world)};
 }
 
 std::expected<void, RollbackError> restore_physics(World& world, const PhysicsSnapshot& snapshot) {
     if (auto refused = missing_bodies(world, snapshot)) {
         return std::unexpected(std::move(*refused));
     }
+    const std::vector<Entity> made = new_state_entities(world, snapshot);
     // Entities that got a body description since: spawned after the capture.
     std::vector<std::uint32_t> known;
     known.reserve(snapshot.described.size());
@@ -124,6 +182,7 @@ std::expected<void, RollbackError> restore_physics(World& world, const PhysicsSn
     }
     world.resource<engine_api::SimulationRng>() = snapshot.rng;
     world.resource<FixedTime>().set_tick(snapshot.tick);
+    dispose(world, made);
     for (const Entity entity : world.holders_of<engine_api::OutOfPhysics>()) {
         world.remove<engine_api::OutOfPhysics>(entity);
     }
@@ -144,7 +203,21 @@ StateHash compute_state_hash(World& world) {
     const auto retired = std::ranges::count_if(ids, [&physics](engine_physics::BodyId id) {
         return (physics.bodies().static_flags(id) & engine_physics::static_state::retired) != 0;
     });
-    return {.value = physics.state_hash(), .bodies = ids.size() - static_cast<std::size_t>(retired)};
+    engine_physics::Fnv1a64 hash;
+    physics.hash_state(hash);
+    // Module state, when there is any (a world without it hashes as before).
+    for (const engine_api::NetValue& value : engine_api::read_net_values(world)) {
+        hash.text(value.entity);
+        hash.text(value.id);
+        hash.byte(value.version);
+        const std::uint64_t size = value.data.size();
+        hash.word(static_cast<std::uint32_t>(size));
+        hash.word(static_cast<std::uint32_t>(size >> 32U));
+        for (const std::uint8_t byte : value.data) {
+            hash.byte(byte);
+        }
+    }
+    return {.value = hash.value(), .bodies = ids.size() - static_cast<std::size_t>(retired)};
 }
 
 }  // namespace retreat::engine_physics_app

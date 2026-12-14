@@ -1,5 +1,6 @@
 #include "retreat_engine_core/engine_install.hpp"
 
+#include "retreat_engine_api/net_pose.hpp"
 #include "retreat_engine_api/simulation_rng.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/app_exit.hpp"
@@ -26,6 +27,9 @@ void install_once(engine_api::App& app, std::uint64_t seed) {
     app.add_system(
         engine_api::Schedule::PostUpdate,
         engine_api::system_desc("transform.propagate_system", &engine_api::propagate_transforms, {}, {}, {propagate}));
+    engine_api::register_net_state<engine_api::NetPose>(world);
+    app.add_system(engine_api::Schedule::FixedLast,
+                   engine_api::system_desc("net.pose_sync", &engine_api::sync_net_poses));
     install_builtin_commands(app);
 }
 

@@ -172,7 +172,8 @@ TEST(Messages, EveryMessageRoundTrips) {
     for (const ServerMessage& message : from_server) {
         const auto decoded = decode_server_message(encode_server_message(message));
         ASSERT_TRUE(decoded.has_value()) << decoded.error().message;
-        EXPECT_EQ(*decoded, message);
+        // A state's lists have no equality: the same bytes again is the same message.
+        EXPECT_EQ(encode_server_message(*decoded), encode_server_message(message));
     }
 }
 

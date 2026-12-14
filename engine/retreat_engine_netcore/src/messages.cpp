@@ -54,7 +54,32 @@ Input read_input(ByteReader& reader) {
     for (std::size_t index = 0; index < count && reader.ok(); ++index) {
         input.entries.push_back(read_entry(reader));
     }
+    input.full_wanted = reader.read_u64("input.full_wanted");
     return input;
+}
+
+State read_state(ByteReader& reader) {
+    State state;
+    state.tick = reader.read_u64("state.tick");
+    state.input_tick = reader.read_u64("state.input_tick");
+    state.inputs_received = reader.read_u64("state.inputs_received");
+    state.full = reader.read_bool("state.full");
+    state.roster = reader.read_u32("state.roster");
+    state.chunk = reader.read_u32("state.chunk");
+    state.chunks = reader.read_u32("state.chunks");
+    std::size_t count = reader.read_count("state.removed", max_decoded_count);
+    for (std::size_t index = 0; index < count && reader.ok(); ++index) {
+        state.lists.removed.push_back(read_removed_key(reader));
+    }
+    count = reader.read_count("state.bodies", max_decoded_count);
+    for (std::size_t index = 0; index < count && reader.ok(); ++index) {
+        state.lists.bodies.push_back(read_sent_body(reader));
+    }
+    count = reader.read_count("state.values", max_decoded_count);
+    for (std::size_t index = 0; index < count && reader.ok(); ++index) {
+        state.lists.values.push_back(read_net_value(reader));
+    }
+    return state;
 }
 
 template <class Message>
@@ -106,6 +131,7 @@ std::vector<std::uint8_t> encode_client_message(const ClientMessage& message) {
         for (const InputEntry& entry : input.entries) {
             write_entry(writer, entry);
         }
+        writer.write_u64(input.full_wanted);
     }
     return writer.take();
 }
@@ -127,13 +153,29 @@ std::vector<std::uint8_t> encode_server_message(const ServerMessage& message) {
         writer.write_u64(state.tick);
         writer.write_u64(state.input_tick);
         writer.write_u64(state.inputs_received);
+        writer.write_bool(state.full);
+        writer.write_u32(state.roster);
+        writer.write_u32(state.chunk);
+        writer.write_u32(state.chunks);
+        writer.write_u64(state.lists.removed.size());
+        for (const RemovedKey& key : state.lists.removed) {
+            write_removed_key(writer, key);
+        }
+        writer.write_u64(state.lists.bodies.size());
+        for (const SentBody& body : state.lists.bodies) {
+            write_sent_body(writer, body);
+        }
+        writer.write_u64(state.lists.values.size());
+        for (const engine_api::NetValue& value : state.lists.values) {
+            write_net_value(writer, value);
+        }
     }
     return writer.take();
 }
 
 std::expected<ClientMessage, engine_net::WireError> decode_client_message(std::span<const std::uint8_t> bytes) {
     ByteReader reader(bytes);
-    reader.read_header();
+    engine_net::read_header(reader);
     const std::uint8_t tag = reader.read_u8("client.tag");
     ClientMessage message;
     if (tag == static_cast<std::uint8_t>(ClientTag::Hello)) {
@@ -148,7 +190,7 @@ std::expected<ClientMessage, engine_net::WireError> decode_client_message(std::s
 
 std::expected<ServerMessage, engine_net::WireError> decode_server_message(std::span<const std::uint8_t> bytes) {
     ByteReader reader(bytes);
-    reader.read_header();
+    engine_net::read_header(reader);
     const std::uint8_t tag = reader.read_u8("server.tag");
     ServerMessage message;
     if (tag == static_cast<std::uint8_t>(ServerTag::Welcome)) {
@@ -158,11 +200,7 @@ std::expected<ServerMessage, engine_net::WireError> decode_server_message(std::s
         welcome.tick = reader.read_u64("welcome.tick");
         message = welcome;
     } else if (tag == static_cast<std::uint8_t>(ServerTag::State)) {
-        State state;
-        state.tick = reader.read_u64("state.tick");
-        state.input_tick = reader.read_u64("state.input_tick");
-        state.inputs_received = reader.read_u64("state.inputs_received");
-        message = state;
+        message = read_state(reader);
     } else if (tag == static_cast<std::uint8_t>(ServerTag::Goodbye)) {
         const std::uint8_t reason = reader.read_u8("goodbye.reason");
         if (reason < static_cast<std::uint8_t>(GoodbyeReason::Replaced) ||

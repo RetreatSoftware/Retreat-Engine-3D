@@ -75,7 +75,15 @@ struct NetReplaying {
 
 // The input tick of the client whose input is running (the same on the server and that client).
 struct NetInputTick {
-    std::uint64_t tick = 0;
+    std::uint64_t tick = 0;          // 0 outside an input
+    std::uint32_t spawned = 0;       // predicted spawns made by this input so far
+    std::uint64_t local_spawns = 0;  // spawns outside any input (single player, server scripts)
+
+    // The engine starts (or with 0 ends) running one input's lines.
+    void begin(std::uint64_t input_tick) {
+        tick = input_tick;
+        spawned = 0;
+    }
 };
 
 enum class NetLink : std::uint8_t {

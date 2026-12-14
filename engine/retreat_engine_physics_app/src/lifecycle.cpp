@@ -79,9 +79,7 @@ void retire_requested(World& world) {
     std::vector<BodyEntry> bodies = *scene.bodies;
     bool removed = false;
     for (const Entity entity : requested) {
-        if (!world.has<PhysicsBody>(entity)) {
-            continue;  // a replicated entity without a body: its request belongs to replication (N3)
-        }
+        // A replicated entity without a body is retired the same way (RemoveNetEntity).
         world.remove<engine_api::RemovePhysicsBody>(entity);
         world.remove<engine_api::RemoveNetEntity>(entity);
         if (world.has<RetiredEntity>(entity)) {

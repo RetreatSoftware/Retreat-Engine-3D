@@ -88,6 +88,8 @@ namespace {
 
 // The same bits on every preset (native and wasm, debug and release): boxes colliding, a character climbing a step,
 // a teleport, a retirement. Re-record only for an intended change to the simulation, with the reason.
+// Re-recorded in N3: CharacterStepping, CharacterGround and Intangible are replicated values, which the hash
+// includes (as Rust's state.hash does).
 TEST(Determinism, TheSceneHashIsTheSameOnEveryPreset) {
     Harness h;
     h.ok("physics.spawn_wall step_1 0.25 0.1 0 0.5 0.2 2");
@@ -101,7 +103,7 @@ TEST(Determinism, TheSceneHashIsTheSameOnEveryPreset) {
     h.ok("physics.teleport hero -3 0.91 0");
     h.ok("physics.remove b");
     walk(h, 0.0F, 100);
-    EXPECT_EQ(h.hash(), 0xfe39eda179f242a4ULL);
+    EXPECT_EQ(h.hash(), 0xbf638ed63ea8f775ULL);
 }
 
 }  // namespace

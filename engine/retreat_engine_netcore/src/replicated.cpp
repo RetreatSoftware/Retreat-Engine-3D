@@ -1,0 +1,277 @@
+#include "retreat_engine_netcore/replicated.hpp"
+
+#include <algorithm>
+#include <format>
+#include <map>
+#include <utility>
+#include <vector>
+
+#include "retreat_engine_api/physics_contract.hpp"
+#include "retreat_engine_api/retired.hpp"
+#include "retreat_engine_api/transform.hpp"
+#include "retreat_engine_core/engine_log.hpp"
+#include "retreat_engine_physics_app/physics_app.hpp"
+
+namespace retreat::engine_netcore {
+namespace {
+
+using engine_api::Entity;
+using engine_api::NetValue;
+using engine_api::PhysicsBody;
+using engine_api::PhysicsBodyKind;
+using engine_api::Replicated;
+using engine_api::RetiredEntity;
+using engine_api::SyncedKind;
+using engine_api::Transform;
+using engine_api::World;
+using engine_physics_app::PhysicsLink;
+using engine_physics_app::PhysicsScene;
+
+// An entity a client made from component values alone.
+struct MadeFromState {};
+
+bool is_replicated_body(World& world, Entity entity) {
+    const auto* body = world.try_get<const PhysicsBody>(entity);
+    const auto* replicated = world.try_get<const Replicated>(entity);
+    return body != nullptr && body->kind != PhysicsBodyKind::Fixed &&
+           (replicated == nullptr || replicated->is_replicated());
+}
+
+// Writes the server's synced kinds onto a body; the others keep this machine's prediction.
+void move_body(World& world, Entity entity, const BodyState& server) {
+    const auto* link = world.try_get<const PhysicsLink>(entity);
+    if (link == nullptr) {
+        // Made but not yet in the physics world: place the entity, the body is made from it.
+        if (server.synced.syncs(SyncedKind::Pose)) {
+            world.add<Transform>(entity, Transform{.translation = server.translation, .rotation = server.rotation});
+        }
+        return;
+    }
+    if (link->body.is_static()) {
+        return;
+    }
+    auto& physics = world.resource<PhysicsScene>().world;
+    const auto& body = physics.bodies().moving(link->body);
+    engine_physics::Motion motion{.position = body.position,
+                                  .rotation = body.rotation,
+                                  .linear = body.linear,
+                                  .angular = body.angular,
+                                  .sleep_time = body.sleep_time,
+                                  .asleep = body.asleep};
+    if (server.synced.syncs(SyncedKind::Pose)) {
+        motion.position = server.translation;
+        motion.rotation = server.rotation;
+    }
+    if (server.synced.syncs(SyncedKind::Velocity)) {
+        motion.linear = server.linear_velocity;
+        motion.angular = server.angular_velocity;
+    }
+    if (server.synced.syncs(SyncedKind::Sleeping)) {
+        motion.asleep = server.sleeping;
+    }
+    if (const auto applied = physics.apply_motion(link->body, motion); !applied.has_value()) {
+        engine_core::log_error(world, std::format("net client: cannot apply the server's state of `{}`: {}",
+                                                  server.name, engine_physics::describe(applied.error())));
+    }
+}
+
+void apply_bodies(World& world, const std::vector<BodyState>& server) {
+    std::map<std::string, Entity, std::less<>> live;
+    std::set<std::string, std::less<>> retired;
+    world.for_each_named_in_name_order<const PhysicsBody>([&](Entity entity, const PhysicsBody&) {
+        const std::string name(*world.name_of(entity));
+        if (world.has<RetiredEntity>(entity)) {
+            retired.insert(name);
+        } else {
+            live.emplace(name, entity);
+        }
+    });
+    std::vector<std::pair<Entity, const BodyState*>> made;
+    for (const BodyState& state : server) {
+        // A retired body is not part of the shared state: not matched and never made again.
+        if (retired.contains(state.name)) {
+            continue;
+        }
+        if (const auto found = live.find(state.name); found != live.end()) {
+            move_body(world, found->second, state);
+            continue;
+        }
+        // A body is added with its entity, never to an older one: a stand-in made from values goes.
+        if (const auto stand_in = world.find_by_name(state.name);
+            stand_in.has_value() && world.has<MadeFromState>(*stand_in)) {
+            static_cast<void>(world.despawn(*stand_in));
+        }
+        const auto entity = world.spawn_named(state.name);
+        if (!entity.has_value()) {
+            engine_core::log_error(
+                world, std::format("net client: cannot create the server's body `{}`: the name is taken", state.name));
+            continue;
+        }
+        world.add<Transform>(*entity, Transform{.translation = state.translation, .rotation = state.rotation});
+        world.add<PhysicsBody>(*entity, state.description);
+        world.add<Replicated>(*entity, state.synced);
+        engine_physics_app::add_body_mesh(world, *entity, state.description);
+        made.emplace_back(*entity, &state);
+    }
+    if (!made.empty()) {
+        engine_physics_app::create_pending_bodies(world);
+        for (const auto& [entity, state] : made) {
+            move_body(world, entity, *state);
+        }
+    }
+    for (const auto& [name, entity] : live) {
+        const bool listed = std::ranges::binary_search(server, name, {}, &BodyState::name);
+        if (!listed && world.is_alive(entity) && is_replicated_body(world, entity)) {
+            static_cast<void>(world.despawn(entity));
+        }
+    }
+}
+
+void apply_values(World& world, const std::vector<NetValue>& server, const std::set<std::string>& keep) {
+    const auto* registry = world.try_resource<engine_api::NetStateRegistry>();
+    if (registry == nullptr) {
+        return;
+    }
+    // The entity of each name that can take values; one that already has some wins.
+    std::map<std::string, Entity, std::less<>> by_name;
+    world.for_each_named_in_name_order<>([&](Entity entity) {
+        if (!world.has<RetiredEntity>(entity)) {
+            by_name.emplace(std::string(*world.name_of(entity)), entity);
+        }
+    });
+    const std::vector<Entity> holders = engine_api::net_state_holders(world);
+    for (const Entity entity : holders) {
+        if (const auto name = world.name_of(entity); name && !world.has<RetiredEntity>(entity)) {
+            by_name.insert_or_assign(std::string(*name), entity);
+        }
+    }
+    std::set<std::pair<std::string, std::string>> wanted;
+    std::set<std::string, std::less<>> listed;
+    for (const NetValue& value : server) {
+        wanted.emplace(value.entity, value.id);
+        listed.insert(value.entity);
+    }
+    for (const Entity entity : holders) {
+        const auto name_view = world.name_of(entity);
+        if (!name_view || world.has<RetiredEntity>(entity) || keep.contains(std::string(*name_view))) {
+            continue;
+        }
+        const std::string name(*name_view);
+        for (const auto& [id, type] : registry->by_id) {
+            if (!wanted.contains({name, id})) {
+                type.remove(world, entity);
+            }
+        }
+        // An entity without a body exists through its values (a body is removed only by the body list).
+        if (!listed.contains(name) && !world.has<PhysicsBody>(entity)) {
+            static_cast<void>(world.despawn(entity));
+        }
+    }
+    for (const NetValue& value : server) {
+        const engine_api::NetStateType* type = registry->find(value.id);
+        if (type == nullptr) {
+            continue;
+        }
+        auto found = by_name.find(value.entity);
+        if (found == by_name.end() || !world.is_alive(found->second)) {
+            // Retired with a body: the server has not removed it yet, this client has.
+            if (world.find_by_name(value.entity).has_value()) {
+                continue;
+            }
+            const auto made = world.spawn_named(value.entity);
+            if (!made.has_value()) {
+                continue;
+            }
+            world.add<MadeFromState>(*made);
+            found = by_name.insert_or_assign(value.entity, *made).first;
+        }
+        type->write(world, found->second, value.data);
+    }
+}
+
+// An entity the server still lists is alive, even if this client removed it (bodies are only brought back by a
+// rewind: a disabled body fell through its contacts).
+void revive_retired(World& world, const std::vector<NetValue>& server) {
+    for (const NetValue& value : server) {
+        const auto found = world.find_by_name(value.entity);
+        if (found.has_value() && world.has<RetiredEntity>(*found) && !world.has<PhysicsBody>(*found)) {
+            world.remove<RetiredEntity>(*found);
+        }
+    }
+}
+
+}  // namespace
+
+ReplicatedState read_replicated_state(World& world, std::size_t* oversized) {
+    ReplicatedState state;
+    const auto& physics = world.resource<PhysicsScene>().world;
+    world.for_each_named_in_name_order<const PhysicsBody, const PhysicsLink>(
+        [&](Entity entity, const PhysicsBody& description, const PhysicsLink& link) {
+            if (world.has<RetiredEntity>(entity) || link.body.is_static() || !is_replicated_body(world, entity)) {
+                return;
+            }
+            const auto* replicated = world.try_get<const Replicated>(entity);
+            const Replicated synced = replicated == nullptr ? Replicated::full() : *replicated;
+            const auto& body = physics.bodies().moving(link.body);
+            BodyState one;
+            one.name = std::string(*world.name_of(entity));
+            one.description = description;
+            one.synced = synced;
+            if (synced.syncs(SyncedKind::Pose)) {
+                one.translation = body.position;
+                one.rotation = body.rotation;
+            }
+            if (synced.syncs(SyncedKind::Velocity)) {
+                one.linear_velocity = body.linear;
+                one.angular_velocity = body.angular;
+            }
+            if (synced.syncs(SyncedKind::Sleeping)) {
+                one.sleeping = body.asleep;
+            }
+            engine_api::ByteWriter encoded;
+            write_sent_body(encoded, {.state = one, .with_shape = true});
+            if (encoded.bytes().size() > max_state_payload_bytes) {
+                if (oversized != nullptr) {
+                    ++*oversized;
+                }
+                return;
+            }
+            state.bodies.push_back(std::move(one));
+        });
+    for (NetValue& value : engine_api::read_net_values(world)) {
+        // Too large to send: the data itself, or with its names more than one message holds.
+        engine_api::ByteWriter encoded;
+        write_net_value(encoded, value);
+        if (value.data.size() > engine_api::max_module_state_bytes ||
+            encoded.bytes().size() > max_state_payload_bytes) {
+            if (oversized != nullptr) {
+                ++*oversized;
+            }
+            continue;
+        }
+        const auto found = world.find_by_name(value.entity);
+        if (found.has_value() && world.has<PhysicsBody>(*found) && !world.has<PhysicsLink>(*found)) {
+            continue;
+        }
+        state.values.push_back(std::move(value));
+    }
+    return state;
+}
+
+std::size_t drop_unusable_values(World& world, ReplicatedState& state) {
+    const auto* registry = world.try_resource<engine_api::NetStateRegistry>();
+    return std::erase_if(state.values, [registry](const NetValue& value) {
+        const engine_api::NetStateType* type = registry == nullptr ? nullptr : registry->find(value.id);
+        return type == nullptr || type->version != value.version || !type->decodes(value.data);
+    });
+}
+
+void apply_server_state(World& world, const ReplicatedState& server, const std::set<std::string>& keep) {
+    revive_retired(world, server.values);
+    // Bodies first, so a body made here gets its values.
+    apply_bodies(world, server.bodies);
+    apply_values(world, server.values, keep);
+    engine_physics_app::sync_body_readouts(world);
+}
+
+}  // namespace retreat::engine_netcore

@@ -8,6 +8,7 @@
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/net.hpp"
+#include "retreat_engine_api/net_state.hpp"
 
 namespace retreat::sandbox {
 namespace {
@@ -19,6 +20,11 @@ using engine_api::World;
 
 struct Tally {
     std::int64_t total = 0;
+
+    static constexpr engine_api::NetStateInfo net{.id = "sandbox.tally"};
+    static void net_fields(auto& self, auto&& field) {
+        field("total", self.total);
+    }
 };
 
 Tally* find_tally(World& world, const std::string& name) {
@@ -101,6 +107,7 @@ CommandResult assert_absent_command(World& world, const CommandArgs& args) {
 }  // namespace
 
 void install_tally(engine_api::App& app) {
+    engine_api::register_net_state<Tally>(app.world());
     engine_api::register_command(app, "sandbox.tally_add", "sandbox.tally_add <name> <amount>", &add_command);
     engine_api::allow_client_command(app, "sandbox.tally_add");
     engine_api::register_command(app, "assert.tally", "assert.tally <name> <total>", &assert_command);

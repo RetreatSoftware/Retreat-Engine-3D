@@ -12,6 +12,7 @@
 #include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/input_actions.hpp"
 #include "retreat_engine_api/light.hpp"
+#include "retreat_engine_api/net.hpp"
 #include "retreat_engine_api/physics_body.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_assets/shapes.hpp"
@@ -92,6 +93,9 @@ void add_sandbox_plugins(api::App& app) {
     retreat::sandbox::install_tally(app);
     retreat::sandbox::install_walker(app);
     sandbox::install_ui_demo(app);
+    // What a client may ask a server to run (Rust: the sandbox's NetAllowedCommands).
+    api::allow_client_command(app, "physics.spawn_box");
+    api::allow_client_command(app, "physics.push");
     app.insert_resource(InputHits{});
     api::register_command(app, "sandbox.input_hit", "sandbox.input_hit", &input_hit_command);
     api::register_command(app, "assert.sandbox_input_hits", "assert.sandbox_input_hits <n>",

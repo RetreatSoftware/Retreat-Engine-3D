@@ -45,7 +45,7 @@ std::vector<std::uint8_t> encode(const Sample& sample) {
 
 std::expected<Sample, WireError> decode(const std::vector<std::uint8_t>& bytes) {
     ByteReader reader(bytes);
-    reader.read_header();
+    retreat::engine_net::read_header(reader);
     Sample sample;
     sample.tag = reader.read_u8("tag");
     sample.flag = reader.read_bool("flag");
@@ -84,7 +84,7 @@ TEST(Wire, TheEncodingIsFixed) {
     writer.write_i32(-2);
     writer.write_f32(1.0F);
     writer.write_string("ab");
-    const std::vector<std::uint8_t> expected{14, 0xAC, 0x02, 0x03, 0x00, 0x00, 0x80, 0x3F, 2, 'a', 'b'};
+    const std::vector<std::uint8_t> expected{15, 0xAC, 0x02, 0x03, 0x00, 0x00, 0x80, 0x3F, 2, 'a', 'b'};
     EXPECT_EQ(writer.take(), expected);
 }
 
@@ -94,8 +94,8 @@ TEST(Wire, AnotherVersionIsRefusedWithBothVersionsNamed) {
     const auto back = decode(bytes);
     ASSERT_FALSE(back.has_value());
     EXPECT_EQ(back.error().code, WireErrorCode::VersionMismatch);
-    EXPECT_NE(back.error().message.find("wire version 15"), std::string::npos) << back.error().message;
-    EXPECT_NE(back.error().message.find("speaks 14"), std::string::npos) << back.error().message;
+    EXPECT_NE(back.error().message.find("wire version 16"), std::string::npos) << back.error().message;
+    EXPECT_NE(back.error().message.find("speaks 15"), std::string::npos) << back.error().message;
 }
 
 TEST(Wire, EmptyInputIsAnError) {

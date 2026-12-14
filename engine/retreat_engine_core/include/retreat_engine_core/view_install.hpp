@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <map>
+#include <string>
 
 #include "retreat_coresdk_math/vec3.hpp"
 #include "retreat_engine_api/app.hpp"
@@ -42,9 +43,9 @@ void install_view(engine_api::App& app);
 /// Part of install_view.
 void install_render_smoothing(engine_api::App& app);
 
-/// Where every smoothed entity is (by Entity bits, only looked up), to take before a client rewinds (task N3).
-[[nodiscard]] std::map<std::uint32_t, coresdk_math::Vec3> poses_before_correction(engine_api::World& world);
+/// Where every smoothed, named entity is (by name: a rewind may give it another Entity), to take before a rewind.
+[[nodiscard]] std::map<std::string, coresdk_math::Vec3> poses_before_correction(engine_api::World& world);
 /// After the replay: turns each entity's jump into an offset that fades out.
-void absorb_correction(engine_api::World& world, const std::map<std::uint32_t, coresdk_math::Vec3>& before);
+void absorb_correction(engine_api::World& world, const std::map<std::string, coresdk_math::Vec3>& before);
 
 }  // namespace retreat::engine_core
