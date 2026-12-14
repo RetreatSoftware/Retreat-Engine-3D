@@ -40,8 +40,9 @@ TEST(NetState, NestedStructsAndPairsRoundTrip) {
     const std::vector<std::uint8_t> bytes = encode_net_state(board);
     const std::optional<Board> back = decode_net_state<Board>(bytes);
     ASSERT_TRUE(back.has_value());
-    EXPECT_EQ(back->entries, board.entries);
-    EXPECT_EQ(back->cooldowns, board.cooldowns);
+    const Board decoded = back.value_or(Board{});
+    EXPECT_EQ(decoded.entries, board.entries);
+    EXPECT_EQ(decoded.cooldowns, board.cooldowns);
 }
 
 TEST(NetState, ADamagedNestedValueIsRefused) {
