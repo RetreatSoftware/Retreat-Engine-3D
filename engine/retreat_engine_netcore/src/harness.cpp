@@ -5,6 +5,7 @@
 #include "retreat_engine_core/engine_install.hpp"
 #include "retreat_engine_core/engine_log.hpp"
 #include "retreat_engine_netcore/commands.hpp"
+#include "retreat_engine_physics_app/physics_app.hpp"
 
 namespace retreat::engine_netcore {
 namespace {
@@ -27,6 +28,7 @@ std::unique_ptr<engine_api::App> NetHarness::make_machine(HarnessGame game) cons
     auto app = std::make_unique<engine_api::App>();
     engine_core::install_engine_commands(*app, 0);
     app->world().resource<engine_core::EngineLog>().echo_to_stderr = false;
+    engine_physics_app::install_physics_app(*app);
     install_net_commands(*app);
     game(*app);
     return app;

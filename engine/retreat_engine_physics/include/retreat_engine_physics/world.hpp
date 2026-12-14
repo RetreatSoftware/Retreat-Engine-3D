@@ -37,6 +37,9 @@ struct StepError {
 
 class World {
 public:
+    // A corrected pose further than this from the predicted one drops the body's contacts and wakes what it touched.
+    static constexpr float correction_jump = 0.02F;
+
     // Adds a body (errors as `BodyStore::add`). A static body wakes the sleepers it touches.
     [[nodiscard]] std::expected<BodyId, PhysicsError> add(const BodyDesc& desc);
     // Removes a moving body and wakes what it touched. Errors: UnknownBody, StaticBody.
@@ -46,6 +49,11 @@ public:
 
     // Moves a moving body and wakes it, keeping its velocity and contacts (a character climbing a step).
     [[nodiscard]] std::expected<void, PhysicsError> set_position(BodyId id, coresdk_math::Vec3 position);
+
+    // Writes a server's pose, velocity and sleeping flag (a client correction). Keeps the cached impulses unless
+    // the body moved further than correction_jump, so a resting pile is not disturbed by every correction.
+    // `motion.sleep_time` is ignored: an asleep body is at rest, an awake one keeps its own count.
+    [[nodiscard]] std::expected<void, PhysicsError> apply_motion(BodyId id, const Motion& motion);
 
     // Velocity writes wake the body. Errors as `BodyStore`.
     [[nodiscard]] std::expected<void, PhysicsError> set_linear_velocity(BodyId id, coresdk_math::Vec3 linear);

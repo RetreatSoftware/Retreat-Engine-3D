@@ -22,6 +22,7 @@
 #include "retreat_engine_net/transport.hpp"
 #include "retreat_engine_netcore/input_resend.hpp"
 #include "retreat_engine_netcore/limits.hpp"
+#include "retreat_engine_netcore/state_delta.hpp"
 
 namespace retreat::engine_netcore {
 
@@ -62,6 +63,8 @@ struct ServerStats {
     std::uint64_t connections_replaced = 0;
     std::uint64_t bytes_received = 0;
     std::uint64_t bytes_sent = 0;
+    // Module values too large to send (max_module_state_bytes); no refusal of a client.
+    std::uint64_t oversized_values = 0;
 
     // Every refusal counter that is not zero, as `name=count, ...`; `none` when all are.
     [[nodiscard]] std::string refusal_breakdown() const;
@@ -96,7 +99,7 @@ public:
 
     // The two systems.
     void before_tick(engine_api::World& world);
-    void after_tick();
+    void after_tick(engine_api::World& world);
 
 private:
     struct Connection {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
@@ -107,6 +110,8 @@ private:
         std::uint64_t ran_input = 0;   // the highest input tick run, sent back with every state
         ReceivedInputs received;
         bool joined = false;
+        DeltaEncoder encoder;
+        std::uint64_t full_served = 0;  // the newest full-state request answered
     };
     struct BufferedInput {
         std::uint32_t client_id = 0;

@@ -351,9 +351,9 @@ CommandResult assert_grounded_command(World& world, const CommandArgs& args) {
 
 void register_rollback_state(World& world) {
     using engine_api::register_rollback_component;
-    register_rollback_component<engine_api::CharacterStepping>(world, "physics.character_stepping");
-    register_rollback_component<engine_api::CharacterGround>(world, "physics.character_ground");
-    register_rollback_component<engine_api::Intangible>(world, "physics.intangible");
+    engine_api::register_net_state<engine_api::CharacterStepping>(world);
+    engine_api::register_net_state<engine_api::CharacterGround>(world);
+    engine_api::register_net_state<engine_api::Intangible>(world);
     register_rollback_component<engine_api::RetiredEntity>(world, "physics.retired");
     register_rollback_component<engine_api::PhysicsVelocitySet>(world, "physics.velocity_set");
     register_rollback_component<engine_api::PhysicsVelocityChange>(world, "physics.velocity_change");

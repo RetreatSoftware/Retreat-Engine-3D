@@ -1,0 +1,17 @@
+# The browser client of scenario "boxes": its own box, pushed the other way, and the counter.
+wait_until 3000 assert.net_joined
+net.send physics.spawn_box net_b 2 4 -2 1
+net.send sandbox.tally_add tally 3
+wait 40
+net.send physics.push net_b -2 0 0
+wait 420
+net.bodies
+assert.tally tally 5
+net.states
+net.stats
+assert.net_bytes_below sent 60000
+assert.net_bytes_below received 200000
+assert.net_corrections_at_most 200
+snapshot cpp_net_boxes_browser
+wait_until 6000 assert.tally printed 1
+quit

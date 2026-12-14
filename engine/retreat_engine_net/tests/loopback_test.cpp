@@ -199,7 +199,7 @@ TEST(Loopback, AfterAnOutageStaleStateIsNeverApplied) {
         backlogged_while_down = backlogged_while_down || server->unreliable_backlogged(0);
         for (const auto& packet : only<ClientPacket>(client->poll())) {
             ByteReader reader(packet.bytes);
-            reader.read_header();
+            retreat::engine_net::read_header(reader);
             const std::uint64_t state_tick = reader.read_u64("tick");
             ASSERT_TRUE(reader.finish().has_value());
             if (gate.is_stale(state_tick)) {

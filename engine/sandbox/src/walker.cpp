@@ -15,9 +15,11 @@
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/input_actions.hpp"
 #include "retreat_engine_api/net.hpp"
+#include "retreat_engine_api/net_state.hpp"
 #include "retreat_engine_api/number_text.hpp"
 #include "retreat_engine_api/physics_body.hpp"
 #include "retreat_engine_api/physics_contract.hpp"
+#include "retreat_engine_api/render_smoothing.hpp"
 #include "retreat_engine_api/retired.hpp"
 #include "retreat_engine_api/rollback.hpp"
 #include "retreat_engine_api/time.hpp"
@@ -48,6 +50,15 @@ struct Walker {
     float move_z = 0.0F;
     float yaw = 0.0F;
     bool jump = false;
+
+    static constexpr api::NetStateInfo net{.id = "sandbox.walker"};
+    static void net_fields(auto& self, auto&& field) {
+        field("owner", self.owner);
+        field("move_x", self.move_x);
+        field("move_z", self.move_z);
+        field("yaw", self.yaw);
+        field("jump", self.jump);
+    }
 };
 
 // This machine's view angle (it travels with every input).
@@ -154,6 +165,21 @@ void send_input(api::World& world) {
     });
 }
 
+// How each walker is drawn: this machine's own one is predicted and smoothed over corrections, the others are
+// drawn from the server's past.
+void smooth_walkers(api::World& world) {
+    const auto local = world.resource<const api::NetLocalClient>().client_id;
+    world.for_each_named_in_name_order<Walker>([&](api::Entity entity, Walker& walker) {
+        if (walker.owner == local) {
+            if (!world.has<api::RenderSmoothing>(entity)) {
+                world.add<api::RenderSmoothing>(entity);
+            }
+        } else if (!world.has<api::RemoteInterpolation>(entity)) {
+            world.add<api::RemoteInterpolation>(entity);
+        }
+    });
+}
+
 // The module sets the velocity it wants, with its own gravity; the engine's stepping lays it along the ground.
 void move_walkers(api::World& world) {
     const float dt = world.resource<const api::FixedTime>().timestep_seconds();
@@ -186,7 +212,8 @@ void install_walker(api::App& app) {
     api::add_physics_contract(app);
     api::add_net_contract(app);
     app.insert_resource(WalkerAim{});
-    api::register_rollback_component<Walker>(app.world(), "sandbox.walker");
+    api::register_net_state<Walker>(app.world());
+    app.add_system(api::Schedule::Update, api::system_desc("sandbox.walker_look", &smooth_walkers));
     api::register_command(app, "sandbox.walker_spawn", "sandbox.walker_spawn <x> <z>", &spawn_command);
     api::register_command(app, "sandbox.walker_input", "sandbox.walker_input <move_x> <move_z> <yaw> <jump>",
                           &input_command);

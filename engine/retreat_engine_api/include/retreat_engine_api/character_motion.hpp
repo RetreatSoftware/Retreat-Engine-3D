@@ -10,18 +10,33 @@
 #pragma once
 
 #include "retreat_coresdk_math/vec3.hpp"
+#include "retreat_engine_api/net_state.hpp"
 
 namespace retreat::engine_api {
 
 struct CharacterStepping {
     float max_step_height = 0.0F;    // the highest step (world units) it climbs and walks down
     float max_slope_degrees = 0.0F;  // the steepest ground it stands and walks on, below 90
+
+    static constexpr NetStateInfo net{.id = "engine.character_stepping"};
+    static void net_fields(auto& self, auto&& field) {
+        field("max_step_height", self.max_step_height);
+        field("max_slope_degrees", self.max_slope_degrees);
+    }
 };
 
 // What the character stands on, written by the engine each tick.
 struct CharacterGround {
     bool grounded = false;
     coresdk_math::Vec3 normal{0.0F, 1.0F, 0.0F};  // straight up when not grounded
+
+    static constexpr NetStateInfo net{.id = "engine.character_ground"};
+    static void net_fields(auto& self, auto&& field) {
+        field("grounded", self.grounded);
+        field("normal", self.normal);
+    }
+    // The normal comes from casts against the predicted pose, so it differs in its low bits (Rust: within 0.01).
+    [[nodiscard]] bool net_matches(const CharacterGround& server) const;
 };
 
 }  // namespace retreat::engine_api

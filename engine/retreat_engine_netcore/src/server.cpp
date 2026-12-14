@@ -8,7 +8,9 @@
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/net.hpp"
+#include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_log.hpp"
+#include "retreat_engine_netcore/replicated.hpp"
 
 namespace retreat::engine_netcore {
 namespace {
@@ -105,7 +107,7 @@ void server_before_tick(World& world) {
 }
 
 void server_after_tick(World& world) {
-    world.resource<NetServer>().after_tick();
+    world.resource<NetServer>().after_tick(world);
 }
 
 }  // namespace
@@ -218,7 +220,7 @@ void NetServer::before_tick(World& world) {
             } else {
                 connections_.insert_or_assign(
                     connected->connection,
-                    Connection{.guard = ConnectionGuard(next), .connected_at = next, .received = {}});
+                    Connection{.guard = ConnectionGuard(next), .connected_at = next, .received = {}, .encoder = {}});
             }
         } else if (const auto* gone = std::get_if<engine_net::ServerDisconnected>(&event)) {
             forget(world, gone->connection);
@@ -258,15 +260,15 @@ void NetServer::before_tick(World& world) {
             continue;
         }
         found->second.ran_input = std::max(found->second.ran_input, input.tick);
-        world.resource<NetInputTick>().tick = input.tick;
+        world.resource<NetInputTick>().begin(input.tick);
         for (const std::string& line : input.lines) {
             run_line(world, input.client_id, line);
         }
-        world.resource<NetInputTick>().tick = 0;
+        world.resource<NetInputTick>().begin(0);
     }
 }
 
-void NetServer::after_tick() {
+void NetServer::after_tick(World& world) {
     ++tick_;
     std::erase_if(closing_, [&](const Closing& closing) {
         if (closing.at_tick > tick_) {
@@ -275,15 +277,43 @@ void NetServer::after_tick() {
         transport_->disconnect(closing.id);
         return true;
     });
-    if (tick_ % state_interval_ != 0) {
+    if (tick_ % state_interval_ != 0 || client_count() == 0) {
         return;
     }
-    for (const auto& [id, connection] : connections_) {
-        if (connection.joined && !transport_->unreliable_backlogged(id)) {
+    std::size_t oversized = 0;
+    const ReplicatedState state = read_replicated_state(world, &oversized);
+    if (oversized > 0) {
+        stats_.oversized_values += oversized;
+        const std::string message = std::format(
+            "net server: {} replicated values or bodies are too large to send (a value's data over {} bytes, or "
+            "with its names over {}) and are not sent; make them smaller or their names shorter",
+            oversized, engine_api::max_module_state_bytes, max_state_payload_bytes);
+        engine_core::fail_running_script(world, message);
+    }
+    for (auto& [id, connection] : connections_) {
+        if (!connection.joined || transport_->unreliable_backlogged(id)) {
+            continue;
+        }
+        EncodedState encoded = connection.encoder.encode(state);
+        const bool full = encoded.full;
+        const std::uint32_t roster = encoded.roster;
+        std::vector<StateLists> chunks = split_into_chunks(std::move(encoded));
+        if (chunks.size() > max_state_chunks) {
+            engine_core::fail_running_script(
+                world, std::format("net server: a state needs {} messages, at most {} fit; replicate less",
+                                   chunks.size(), max_state_chunks));
+            continue;
+        }
+        for (std::size_t index = 0; index < chunks.size(); ++index) {
             send(id, Channel::Unreliable,
                  State{.tick = tick_,
                        .input_tick = connection.ran_input,
-                       .inputs_received = connection.received.through()});
+                       .inputs_received = connection.received.through(),
+                       .full = full,
+                       .roster = roster,
+                       .chunk = static_cast<std::uint32_t>(index),
+                       .chunks = static_cast<std::uint32_t>(chunks.size()),
+                       .lists = std::move(chunks[index])});
         }
     }
 }
@@ -396,6 +426,11 @@ void NetServer::handle_input(World& world, std::uint64_t next, ConnectionId from
         ++late_inputs_;
     }
     Connection& connection = found->second;
+    // A client out of step asks for a full state; each request is answered once.
+    if (input.full_wanted > connection.full_served) {
+        connection.full_served = input.full_wanted;
+        connection.encoder.request_full_state();
+    }
     // Each input once, in number order, however many messages repeat it.
     TakenInputs taken = connection.received.take_new(input.tick, std::move(input.entries));
     stats_.inputs_recovered += taken.recovered;

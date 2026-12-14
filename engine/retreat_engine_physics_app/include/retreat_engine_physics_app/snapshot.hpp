@@ -25,6 +25,13 @@ struct PendingPose {
     std::optional<engine_api::PhysicsVelocity> velocity;
 };
 
+// An entity with replicated state at the capture (`NetState`), so a restore can tell the ones made or lost since.
+struct StateEntity {
+    engine_api::Entity entity;
+    std::string name;
+    bool retired = false;  // already retired then: it may be purged since
+};
+
 struct PhysicsSnapshot {  // NOLINT(bugprone-exception-escape): the implicit move of its vectors may allocate
     engine_physics::World world;
     std::shared_ptr<const std::vector<BodyEntry>> bodies;
@@ -33,6 +40,10 @@ struct PhysicsSnapshot {  // NOLINT(bugprone-exception-escape): the implicit mov
     engine_api::SimulationRng rng;
     std::uint64_t tick = 0;
     engine_api::ComponentsSnapshot components;
+    std::vector<StateEntity> states;  // sorted by entity bits
+    // Every named entity then, sorted: tells "spawned since" (despawned by a restore) from "got its first
+    // replicated component since" (only the component goes).
+    std::vector<std::uint32_t> named;
 };
 
 struct RollbackError {  // NOLINT(bugprone-exception-escape): the implicit move of its strings may allocate
@@ -43,9 +54,10 @@ struct RollbackError {  // NOLINT(bugprone-exception-escape): the implicit move 
 
 [[nodiscard]] PhysicsSnapshot capture_physics(engine_api::World& world);
 
-// Puts the world back. Bodies spawned since are despawned and retired ones come back. Refused, changing nothing,
-// when a body of the snapshot was despawned or lost its PhysicsBody since. A static body that was already retired
-// at the capture may be gone (purged).
+// Puts the world back. Bodies and replicated entities spawned since are despawned (a predicted spawn is retired
+// instead, so the replay takes the same entity again) and retired ones come back. Refused, changing nothing, when a
+// body or replicated entity of the snapshot was despawned (or a body lost its PhysicsBody) since. A static body that
+// was already retired at the capture may be gone (purged).
 [[nodiscard]] std::expected<void, RollbackError> restore_physics(engine_api::World& world,
                                                                  const PhysicsSnapshot& snapshot);
 

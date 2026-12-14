@@ -145,7 +145,7 @@ TEST(Join, BandwidthOfAQuietSessionIsSmall) {
     const std::uint64_t before_received = harness.server().stats().bytes_received;
     harness.run(640);
     // Ten seconds, two clients: a state every second tick, an input every tick.
-    EXPECT_LT(harness.server().stats().bytes_sent - before_sent, 2U * 320U * 12U);
+    EXPECT_LT(harness.server().stats().bytes_sent - before_sent, 2U * 320U * 20U);
     EXPECT_LT(harness.server().stats().bytes_received - before_received, 2U * 640U * 16U);
 }
 

@@ -7,6 +7,10 @@
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/net.hpp"
+#include "retreat_engine_api/net_state.hpp"
+#include "retreat_engine_api/physics_body.hpp"
+#include "retreat_engine_api/retired.hpp"
+#include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/engine_log.hpp"
 #include "retreat_engine_netcore/client.hpp"
 #include "retreat_engine_netcore/server.hpp"
@@ -161,10 +165,57 @@ CommandResult assert_clients_command(World& world, const CommandArgs& args) {
     return CommandOutcome::proceed();
 }
 
+CommandResult bodies_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(0); !count) {
+        return std::unexpected(count.error());
+    }
+    world.for_each_named_in_name_order<const engine_api::PhysicsBody, const engine_api::Transform>(
+        [&world](engine_api::Entity entity, const engine_api::PhysicsBody&, const engine_api::Transform& transform) {
+            if (!world.has<engine_api::RetiredEntity>(entity)) {
+                engine_core::log_info(
+                    world, std::format("net-body {} {:.4f} {:.4f} {:.4f}", *world.name_of(entity),
+                                       transform.translation.x, transform.translation.y, transform.translation.z));
+            }
+        });
+    return CommandOutcome::proceed();
+}
+
+CommandResult states_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(0); !count) {
+        return std::unexpected(count.error());
+    }
+    for (const engine_api::NetValue& value : engine_api::read_net_values(world)) {
+        std::string data;
+        for (const std::uint8_t byte : value.data) {
+            data += std::format("{:02x}", byte);
+        }
+        engine_core::log_info(world, std::format("net-state {} {} v{} {}", value.entity, value.id,
+                                                 static_cast<unsigned>(value.version), data));
+    }
+    return CommandOutcome::proceed();
+}
+
+CommandResult remove_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(1); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto name = args.parse<std::string>(0, "name");
+    if (!name) {
+        return std::unexpected(name.error());
+    }
+    const auto entity = world.find_by_name(*name);
+    if (!entity.has_value() || world.has<engine_api::RetiredEntity>(*entity)) {
+        return fail(args, std::format("there is no entity named `{}`", *name));
+    }
+    world.add<engine_api::RemoveNetEntity>(*entity);
+    return CommandOutcome::proceed();
+}
+
 struct NetCounters {
     const char* role = "";
     std::uint64_t bytes_sent = 0;
     std::uint64_t bytes_received = 0;
+    std::optional<std::uint64_t> corrections;
     std::optional<std::uint64_t> late_inputs;
     std::optional<std::uint64_t> refusals;
 };
@@ -174,6 +225,7 @@ std::optional<NetCounters> read_counters(World& world) {
         return NetCounters{.role = "server",
                            .bytes_sent = server->stats().bytes_sent,
                            .bytes_received = server->stats().bytes_received,
+                           .corrections = std::nullopt,
                            .late_inputs = server->late_inputs(),
                            .refusals = server->stats().refusals()};
     }
@@ -181,6 +233,7 @@ std::optional<NetCounters> read_counters(World& world) {
         return NetCounters{.role = "client",
                            .bytes_sent = client->stats().bytes_sent,
                            .bytes_received = client->stats().bytes_received,
+                           .corrections = client->stats().corrections,
                            .late_inputs = std::nullopt,
                            .refusals = std::nullopt};
     }
@@ -195,10 +248,12 @@ CommandResult stats_command(World& world, const CommandArgs& args) {
     if (!counters) {
         return fail(args, not_networked);
     }
-    engine_core::log_info(world,
-                          std::format("net-stats role={} bytes_sent={} bytes_received={} late_inputs={} refusals={}",
-                                      counters->role, counters->bytes_sent, counters->bytes_received,
-                                      counters->late_inputs.value_or(0), counters->refusals.value_or(0)));
+    engine_core::log_info(
+        world,
+        std::format("net-stats role={} bytes_sent={} bytes_received={} corrections={} late_inputs={} "
+                    "refusals={}",
+                    counters->role, counters->bytes_sent, counters->bytes_received, counters->corrections.value_or(0),
+                    counters->late_inputs.value_or(0), counters->refusals.value_or(0)));
     if (const auto* server = world.try_resource<NetServer>()) {
         const ServerStats& stats = server->stats();
         engine_core::log_info(
@@ -253,8 +308,8 @@ CommandResult check_at_most(World& world, const CommandArgs& args, const char* w
     }
     const std::optional<std::uint64_t> actual = (*counters).*counter;
     if (!actual) {
-        return fail(args,
-                    std::format("{} only exists on a network server, this app is a network {}", what, counters->role));
+        return fail(args, std::format("{} only exists on a network {}, this app is a network {}", what,
+                                      counter == &NetCounters::corrections ? "client" : "server", counters->role));
     }
     if (*actual > *limit) {
         std::string message = std::format("{} is {}, at most {} allowed", what, *actual, *limit);
@@ -270,6 +325,10 @@ CommandResult assert_late_inputs_command(World& world, const CommandArgs& args) 
     return check_at_most(world, args, "the late input count", &NetCounters::late_inputs);
 }
 
+CommandResult assert_corrections_command(World& world, const CommandArgs& args) {
+    return check_at_most(world, args, "the correction count", &NetCounters::corrections);
+}
+
 CommandResult assert_refusals_command(World& world, const CommandArgs& args) {
     return check_at_most(world, args, "the refusal count", &NetCounters::refusals);
 }
@@ -279,6 +338,11 @@ CommandResult assert_refusals_command(World& world, const CommandArgs& args) {
 void install_net_commands(engine_api::App& app) {
     engine_api::add_net_contract(app);
     using engine_api::register_command;
+    register_command(app, "net.bodies", "net.bodies", &bodies_command);
+    register_command(app, "net.states", "net.states", &states_command);
+    register_command(app, "net.remove", "net.remove <name>", &remove_command);
+    register_command(app, "assert.net_corrections_at_most", "assert.net_corrections_at_most <count>",
+                     &assert_corrections_command);
     register_command(app, "net.send", "net.send <command line...>", &send_command);
     register_command(app, "net.drop_link", "net.drop_link", &drop_link_command);
     register_command(app, "net.identify", "net.identify <token>", &identify_command);

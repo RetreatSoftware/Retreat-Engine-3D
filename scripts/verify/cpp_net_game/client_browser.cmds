@@ -1,8 +1,8 @@
 # The browser client (the page the game server serves).
 wait_until 3000 assert.net_joined
 net.send sandbox.tally_add shared 4
-wait 64
-assert.tally shared 4
+# The counter is replicated: both clients add to it, so every machine ends with 7.
+wait_until 2000 assert.tally shared 7
 wait 320
 assert.net_joined
 net.status

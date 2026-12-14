@@ -61,6 +61,28 @@ std::expected<void, PhysicsError> World::teleport(BodyId id, Vec3 position) {
                                      .asleep = false});
 }
 
+std::expected<void, PhysicsError> World::apply_motion(BodyId id, const Motion& motion) {
+    if (id.is_static()) {
+        return std::unexpected(PhysicsError::StaticBody);
+    }
+    if (!bodies_.is_live(id)) {
+        return std::unexpected(PhysicsError::UnknownBody);
+    }
+    const MovingBody& body = bodies_.moving(id);
+    const Vec3 jump = motion.position - body.position;
+    const bool jumped = coresdk_math::dot(jump, jump) > correction_jump * correction_jump;
+    Motion applied = motion;
+    applied.sleep_time = body.asleep ? 0.0F : body.sleep_time;
+    if (motion.asleep) {
+        applied.linear = {};
+        applied.angular = {};
+    }
+    if (jumped) {
+        wake_touching(id);
+    }
+    return bodies_.write_motion(id, applied);
+}
+
 std::expected<void, PhysicsError> World::set_position(BodyId id, Vec3 position) {
     return bodies_.set_position(id, position);
 }

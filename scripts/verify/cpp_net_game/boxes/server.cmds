@@ -1,0 +1,17 @@
+# Scenario "boxes" of cpp_net_game.mjs (port of scripts/verify/network/server.cmds): two clients spawn and push
+# boxes, add to one counter and drive a walker. Once the world rests every process prints its bodies, which the
+# runner compares. The clients quit only after the server printed (the `printed` counter).
+wait_until 6000 assert.net_clients 2
+wait_until 6000 assert.tally tally 5
+wait 480
+assert.net_clients 2
+net.bodies
+assert.tally tally 5
+net.states
+net.stats
+sandbox.tally_add printed 1
+wait_until 6000 assert.net_clients 0
+assert.net_bytes_below sent 400000
+assert.net_bytes_below received 100000
+assert.net_refusals_at_most 0
+quit

@@ -80,7 +80,7 @@ void LoadClient::send(engine_net::Channel channel, std::uint32_t sequence, doubl
 
 void LoadClient::receive(const engine_net::ClientPacket& packet, double now_ms) {
     engine_net::ByteReader reader(packet.bytes);
-    reader.read_header();
+    retreat::engine_net::read_header(reader);
     const std::uint32_t sequence = reader.read_u32("sequence");
     const double sent_ms = static_cast<double>(reader.read_u64("sent_us")) / 1000.0;
     if (!reader.ok()) {

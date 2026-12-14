@@ -1,8 +1,14 @@
-// The network client, as a resource plus systems inside the simulation's own World (port of net/client.rs; no
-// prediction history or correction yet, task N3):
+// The network client, as a resource plus systems inside the simulation's own World (port of net/client.rs; the
+// server's time pacing is task N5):
 // - "net.client_receive" (PreUpdate, outside the ticks so a replay can run from there): reads the transport;
 // - "net.client_before_tick" (FixedFirst): connects, says hello, and runs the lines of this tick's input;
-// - "net.client_after_tick" (FixedLast): counts the tick and sends the input.
+// - "net.client_after_tick" (FixedLast): counts the tick, records its history and sends the input.
+//
+// Prediction: a tick's commands run at once, and a snapshot and the replicated state of every tick are kept
+// (history_ticks). The newest server state the client has reached is compared with the history; a difference
+// restores that tick, applies the server's state and replays the recorded inputs (TickKind::Replay, NetReplaying),
+// and render smoothing hides the jump. A restore that is refused (something was despawned directly) takes the
+// server's state as it is. The app needs the physics app.
 //
 // Join: Hello every hello_resend_ticks until the Welcome, then the client starts at
 // welcome.tick + round trip + margin_ticks, where the server will be when its inputs arrive.
@@ -17,20 +23,33 @@
 
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "retreat_engine_api/app.hpp"
+#include "retreat_engine_api/render_smoothing.hpp"
 #include "retreat_engine_net/transport.hpp"
 #include "retreat_engine_netcore/input_resend.hpp"
+#include "retreat_engine_netcore/messages.hpp"
+#include "retreat_engine_netcore/state_delta.hpp"
+#include "retreat_engine_physics_app/snapshot.hpp"
 
 namespace retreat::engine_netcore {
 
 inline constexpr std::uint64_t hello_resend_ticks = 16;
 // The longest frame a client simulates in full: a client that ticks slower than the server falls behind it.
 inline constexpr std::int64_t client_max_frame_ns = 1'000'000'000;
+
+// Ticks of history a client keeps: the most it can rewind.
+inline constexpr std::uint64_t history_ticks = 512;
+// Whole states a client far behind keeps waiting for its clock.
+inline constexpr std::size_t max_waiting_states = 64;
+// How long a client out of step waits before asking for a full state again.
+inline constexpr std::uint64_t full_request_retry_ticks = 32;
 
 struct ClientConfig {
     // Ticks added to the measured round trip when choosing how far ahead of the server to run.
@@ -48,6 +67,15 @@ struct ClientStats {
     std::uint64_t bytes_received = 0;
     std::uint64_t bytes_sent = 0;
     std::uint64_t reconnects = 0;  // connections opened after a lost one
+    std::uint64_t states_matching = 0;
+    std::uint64_t corrections = 0;
+    std::uint64_t replayed_ticks = 0;
+    std::uint64_t states_without_history = 0;
+    std::uint64_t states_superseded = 0;
+    std::uint64_t states_discarded = 0;
+    std::uint64_t refused_rollbacks = 0;
+    std::uint64_t unusable_values = 0;
+    std::uint64_t full_requests = 0;
 };
 
 class NetClient {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
@@ -96,6 +124,10 @@ public:
 
     // The three systems.
     void receive(engine_api::World& world);
+    // Set by install_client: replays run ticks of the app that owns this resource.
+    void set_app(engine_api::App& app) {
+        app_ = &app;
+    }
     void before_tick(engine_api::World& world);
     void after_tick(engine_api::World& world);
 
@@ -108,6 +140,27 @@ private:
     void reconnect_later(std::uint64_t at_step);
     void give_up(engine_api::World& world, std::string why);
     void send_hello(engine_api::World& world);
+    void add_state_chunk(engine_api::World& world, const State& chunk);
+    void process_states(engine_api::World& world);
+    void receive_state(engine_api::World& world, std::uint64_t server_tick, std::uint64_t input_tick,
+                       const ReplicatedState& server);
+    void correct(engine_api::World& world, std::uint64_t server_tick, const ReplicatedState& server,
+                 const std::set<std::string>& awaited);
+    void record_poses(std::uint64_t tick, const ReplicatedState& state);
+    void advance_view(engine_api::World& world);
+    void run_lines(engine_api::World& world, const std::vector<std::string>& lines);
+    void reset_replication();
+
+    struct HistoryEntry {
+        engine_physics_app::PhysicsSnapshot snapshot;
+        ReplicatedState state;
+        std::vector<std::string> inputs;
+    };
+    struct PendingState {
+        std::uint64_t tick = 0;
+        std::uint64_t input_tick = 0;
+        ReplicatedState state;
+    };
 
     ClientConfig config_;
     engine_net::ConnectClientTransport connect_;
@@ -129,6 +182,18 @@ private:
     std::vector<std::string> current_inputs_;
     std::deque<std::string> rejected_lines_;
     ClientStats stats_;
+    engine_api::App* app_ = nullptr;  // owns the World that owns this resource
+    std::map<std::uint64_t, HistoryEntry> history_;
+    std::map<std::uint64_t, std::vector<std::optional<State>>> partial_states_;
+    std::vector<PendingState> pending_states_;
+    StateAssembler assembler_;
+    std::uint64_t full_wanted_ = 0;
+    std::optional<std::uint64_t> full_asked_at_;
+    bool replaying_ = false;
+    std::vector<std::string> replay_lines_;
+    // The server's poses by state tick, and the past one other players are drawn at.
+    std::map<std::uint64_t, std::map<std::string, engine_api::DrawnPose>> poses_;
+    std::optional<double> view_;
 };
 
 // Adds the client to `app`: the net contract, the NetClient resource and its systems, closes the connection on

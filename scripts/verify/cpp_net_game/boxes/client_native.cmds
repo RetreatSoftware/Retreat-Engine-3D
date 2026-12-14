@@ -1,0 +1,21 @@
+# The native client of scenario "boxes": a box, a push, the counter and a walker it drives with the keyboard.
+wait_until 3000 assert.net_joined
+net.send physics.spawn_box net_a 0 3 2 1
+net.send sandbox.tally_add tally 2
+net.send sandbox.walker_spawn -3 2
+wait 40
+net.send physics.push net_a 3 0 0
+input.key_down W
+wait 48
+input.key_up W
+wait 420
+net.bodies
+assert.tally tally 5
+net.states
+net.stats
+assert.net_bytes_below sent 60000
+assert.net_bytes_below received 200000
+assert.net_corrections_at_most 200
+snapshot cpp_net_boxes_native
+wait_until 6000 assert.tally printed 1
+quit
