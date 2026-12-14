@@ -17,7 +17,8 @@ if(RETREAT_ENGINE_BUILD_TESTS)
         tests/app_test.cpp tests/time_test.cpp tests/transform_test.cpp
         tests/command_line_test.cpp tests/command_args_test.cpp tests/command_registry_test.cpp
         tests/simulation_rng_test.cpp tests/sound_test.cpp tests/net_test.cpp tests/input_contract_test.cpp
-        tests/ui_golden_test.cpp tests/ui_grid_test.cpp tests/ui_rules_test.cpp tests/visuals_test.cpp)
+        tests/ui_golden_test.cpp tests/ui_grid_test.cpp tests/ui_rules_test.cpp tests/visuals_test.cpp
+        tests/net_state_test.cpp)
     target_link_libraries(retreat_engine_api_test PRIVATE nlohmann_json::nlohmann_json)
     # Golden files captured from the frozen Rust build (task G); the tests name them.
     set(golden_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../migration/reference/values")

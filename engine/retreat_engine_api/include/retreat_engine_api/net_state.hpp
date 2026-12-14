@@ -27,8 +27,9 @@
 //  - Add a PhysicsBody in the same spawn as the entity, not to an older entity.
 //  - Keep each component small: with the entity name it must stay under max_module_state_bytes.
 //
-// Field types: bool, fixed-width integers, float, enums, std::string, Vec3, Quat, std::optional and std::vector of
-// these. A tag (empty struct) needs no net_fields. The default comparison is exact (the encoded bits); give
+// Field types: bool, fixed-width integers, float, enums, std::string, Vec3, Quat, a struct with its own net_fields
+// (no `net` needed: a value nested in a component), and std::optional, std::pair and std::vector of these. A tag
+// (empty struct) needs no net_fields. The default comparison is exact (the encoded bits); give
 // `bool net_matches(const T& server) const` for floats derived from physics.
 #pragma once
 
@@ -42,6 +43,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "retreat_coresdk_math/quat.hpp"
@@ -72,6 +74,14 @@ template <class T>
 struct IsVector : std::false_type {};
 template <class T>
 struct IsVector<std::vector<T>> : std::true_type {};
+template <class T>
+struct IsPair : std::false_type {};
+template <class A, class B>
+struct IsPair<std::pair<A, B>> : std::true_type {};
+
+// A struct that lists its fields: a whole component, or a value nested inside one.
+template <class T>
+concept HasNetFields = requires(T& value) { T::net_fields(value, [](std::string_view, auto&) {}); };
 
 template <class T>
 void write_field(ByteWriter& writer, const T& value) {
@@ -101,6 +111,11 @@ void write_field(ByteWriter& writer, const T& value) {
         if (value.has_value()) {
             write_field(writer, *value);
         }
+    } else if constexpr (IsPair<T>::value) {
+        write_field(writer, value.first);
+        write_field(writer, value.second);
+    } else if constexpr (HasNetFields<T>) {
+        T::net_fields(value, [&writer](std::string_view, const auto& field) { write_field(writer, field); });
     } else {
         static_assert(IsVector<T>::value, "this field type cannot be replicated: see net_state.hpp");
         writer.write_u64(value.size());
@@ -150,6 +165,11 @@ void read_field(ByteReader& reader, std::string_view name, T& value) {
             read_field(reader, name, item);
             value = std::move(item);
         }
+    } else if constexpr (IsPair<T>::value) {
+        read_field(reader, name, value.first);
+        read_field(reader, name, value.second);
+    } else if constexpr (HasNetFields<T>) {
+        T::net_fields(value, [&reader](std::string_view nested, auto& field) { read_field(reader, nested, field); });
     } else {
         static_assert(IsVector<T>::value, "this field type cannot be replicated: see net_state.hpp");
         const std::size_t count = reader.read_count(name, max_module_state_bytes);
