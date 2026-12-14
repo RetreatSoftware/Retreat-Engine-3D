@@ -43,7 +43,8 @@ std::pair<std::uint32_t, std::uint32_t> lamp_atlas_tiles(std::size_t lamps) {
 }
 
 ShadowMaps::ShadowMaps(engine_gpu::GpuDevice& device, const std::vector<engine_gpu::VertexBufferLayout>& vertices,
-                       engine_gpu::BindGroupLayoutId material_layout, engine_gpu::BindGroupLayoutId texture_layout)
+                       const engine_gpu::VertexBufferLayout& skin, engine_gpu::BindGroupLayoutId material_layout,
+                       engine_gpu::BindGroupLayoutId texture_layout, engine_gpu::BindGroupLayoutId joint_layout)
     : device_(device) {
     tiles_ = device.create_buffer(BufferUsage::Uniform, max_tiles * tile_stride);
     const engine_gpu::BindGroupLayoutId tile_layout =
@@ -54,11 +55,20 @@ ShadowMaps::ShadowMaps(engine_gpu::GpuDevice& device, const std::vector<engine_g
     const std::array<engine_gpu::BindGroupEntry, 1> entries{engine_gpu::BindGroupEntry{.binding = 0, .buffer = tiles_}};
     tile_group_ = device.create_bind_group(tile_layout, entries);
     constexpr std::array<CullMode, 3> culls{CullMode::Back, CullMode::None, CullMode::Front};
+    std::vector<engine_gpu::VertexBufferLayout> skinned_vertices = vertices;
+    skinned_vertices.push_back(skin);
     for (std::size_t cull = 0; cull < culls.size(); ++cull) {
         pipelines_.at(cull) = device.create_pipeline(
             {.shader = shadow_mesh_shader(),
              .vertex_buffers = vertices,
              .layouts = {tile_layout, material_layout, texture_layout},
+             .depth = engine_gpu::DepthState{.format = shadow_map_format,
+                                             .compare = engine_gpu::CompareFunction::GreaterEqual},
+             .cull = culls.at(cull)});
+        skinned_pipelines_.at(cull) = device.create_pipeline(
+            {.shader = skinned_shadow_mesh_shader(),
+             .vertex_buffers = skinned_vertices,
+             .layouts = {tile_layout, material_layout, texture_layout, joint_layout},
              .depth = engine_gpu::DepthState{.format = shadow_map_format,
                                              .compare = engine_gpu::CompareFunction::GreaterEqual},
              .cull = culls.at(cull)});

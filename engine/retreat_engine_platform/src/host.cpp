@@ -5,6 +5,7 @@
 
 #include "bridge.hpp"
 #include "network.hpp"
+#include "retreat_engine_animation/animation.hpp"
 #include "retreat_engine_api/art_zones.hpp"
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_assets/asset_commands.hpp"
@@ -68,6 +69,7 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
             engine_assets::folder_reader(options.assets_folder.value_or("assets")));
     }
     engine_assets::install_asset_commands(app, std::move(backend), has_file_system);
+    engine_animation::install_animation(app, !options.no_render);
     engine_core::install_view(app);
     // A machine that never draws loads no art; `--lean-scene` is the game's to read.
     if (device == nullptr) {

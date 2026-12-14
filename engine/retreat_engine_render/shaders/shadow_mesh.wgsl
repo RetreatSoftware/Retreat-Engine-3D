@@ -26,12 +26,18 @@ struct VertexOutput {
     @location(2) depth: f32,
 }
 
-@vertex
-fn vs_main(@location(0) position: vec3<f32>, @location(2) uv: vec2<f32>,
-           @location(3) color: vec4<f32>, @location(4) model_0: vec4<f32>, @location(5) model_1: vec4<f32>,
-           @location(6) model_2: vec4<f32>, @location(7) model_3: vec4<f32>) -> VertexOutput {
+// Per instance: the model matrix (locations 4 to 7).
+struct Instance {
+    @location(4) model_0: vec4<f32>,
+    @location(5) model_1: vec4<f32>,
+    @location(6) model_2: vec4<f32>,
+    @location(7) model_3: vec4<f32>,
+}
+
+// `vs_main` is in the vertex part appended to this file (static_shadow.wgsl or skinned_shadow.wgsl).
+fn vertex_output(position: vec3<f32>, uv: vec2<f32>, color: vec4<f32>, instance: Instance) -> VertexOutput {
     var out: VertexOutput;
-    let world = (mat4x4<f32>(model_0, model_1, model_2, model_3) * vec4<f32>(position, 1.0)).xyz;
+    let world = (mat4x4<f32>(instance.model_0, instance.model_1, instance.model_2, instance.model_3) * vec4<f32>(position, 1.0)).xyz;
     if (tile.mode.x > 0.5) {
         let d = world - tile.light.xyz;
         out.clip = vec4<f32>(dot(d, tile.right.xyz), dot(d, tile.up.xyz), tile.forward.w, dot(d, tile.forward.xyz));

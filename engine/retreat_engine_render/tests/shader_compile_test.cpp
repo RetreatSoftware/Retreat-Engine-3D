@@ -18,8 +18,8 @@ namespace retreat::engine_render {
 namespace {
 
 std::vector<engine_gpu::ShaderSource> engine_shaders() {
-    return {engine_gpu::present_shader(), mesh_shader(),       shadow_depth_shader(),
-            instanced_shader(),           scene_mesh_shader(), shadow_mesh_shader()};
+    return {engine_gpu::present_shader(), mesh_shader(),        shadow_depth_shader(), instanced_shader(),
+            scene_mesh_shader(),          shadow_mesh_shader(), skinned_mesh_shader(), skinned_shadow_mesh_shader()};
 }
 
 std::string compile_glsl(EShLanguage stage, const std::string& source) {

@@ -14,7 +14,7 @@ if(NOT EMSCRIPTEN)
     set(site_library retreat_engine_site)
 endif()
 target_link_libraries(retreat_engine_platform
-    PUBLIC retreat_engine_core retreat_engine_gpu retreat_engine_render retreat_engine_netcore retreat_engine_input retreat_engine_ui retreat_engine_assets PRIVATE retreat_engine_audio SDL3::SDL3 ${site_library})
+    PUBLIC retreat_engine_core retreat_engine_gpu retreat_engine_render retreat_engine_netcore retreat_engine_input retreat_engine_ui retreat_engine_assets retreat_engine_animation PRIVATE retreat_engine_audio SDL3::SDL3 ${site_library})
 
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_platform tests/snapshot_name_test.cpp tests/host_test.cpp tests/sdl_input_test.cpp)

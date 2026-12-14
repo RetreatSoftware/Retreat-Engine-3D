@@ -13,13 +13,25 @@ function(retreat_embed_shaders target)
                  NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
     find_program(RETREAT_NODE node NO_CMAKE_FIND_ROOT_PATH REQUIRED)
     set(generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    # An entry is `file.wgsl`, or `name=first.wgsl+second.wgsl`: one shader `name` made of those files in order.
     set(inputs "")
+    set(shaders "")
     foreach(shader ${ARG_SHADERS})
-        list(APPEND inputs "${CMAKE_CURRENT_SOURCE_DIR}/${shader}")
+        set(prefix "")
+        if(shader MATCHES "^([a-z_]+=)(.*)$")
+            set(prefix "${CMAKE_MATCH_1}")
+            set(shader "${CMAKE_MATCH_2}")
+        endif()
+        string(REPLACE "+" ";" parts "${shader}")
+        list(TRANSFORM parts PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+        list(APPEND inputs ${parts})
+        list(JOIN parts "+" joined)
+        list(APPEND shaders "${prefix}${joined}")
     endforeach()
+    list(REMOVE_DUPLICATES inputs)
     execute_process(
         COMMAND "${RETREAT_NODE}" "${RETREAT_SHADER_TOOLS}/gen_shaders.mjs" --tint "${RETREAT_TINT}"
-                --namespace "${ARG_NAMESPACE}" --out "${generated_dir}/${ARG_HEADER}" ${inputs}
+                --namespace "${ARG_NAMESPACE}" --out "${generated_dir}/${ARG_HEADER}" ${shaders}
         COMMAND_ERROR_IS_FATAL ANY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${inputs}
                  "${RETREAT_SHADER_TOOLS}/gen_shaders.mjs" "${RETREAT_SHADER_TOOLS}/glsl_bindings.mjs" "${RETREAT_TINT}")

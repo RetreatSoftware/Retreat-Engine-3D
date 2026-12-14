@@ -48,12 +48,8 @@ const SQRT_2 = 1.41421356;
 const SUN_TILE = 2048.0;
 const LAMP_TILE = 1024.0;
 
-struct VertexInput {
-    @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) color: vec4<f32>,
-    // Per instance.
+// Per instance (locations 4 to 11).
+struct Instance {
     @location(4) model_0: vec4<f32>,
     @location(5) model_1: vec4<f32>,
     @location(6) model_2: vec4<f32>,
@@ -72,17 +68,18 @@ struct VertexOutput {
     @location(4) flags: vec2<f32>,
 }
 
-@vertex
-fn vs_main(in: VertexInput) -> VertexOutput {
+// `vs_main` is in the vertex part appended to this file (static_vertex.wgsl or skinned_vertex.wgsl).
+fn vertex_output(position: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, color: vec4<f32>,
+                 instance: Instance) -> VertexOutput {
     var out: VertexOutput;
-    let model = mat4x4<f32>(in.model_0, in.model_1, in.model_2, in.model_3);
-    let world = model * vec4<f32>(in.position, 1.0);
+    let model = mat4x4<f32>(instance.model_0, instance.model_1, instance.model_2, instance.model_3);
+    let world = model * vec4<f32>(position, 1.0);
     out.clip = frame.view_proj * world;
     out.world = world.xyz;
-    out.normal = mat3x3<f32>(in.normal_0.xyz, in.normal_1.xyz, in.normal_2.xyz) * in.normal;
-    out.flags = in.flags.xy;
-    out.uv = in.uv;
-    out.color = in.color;
+    out.normal = mat3x3<f32>(instance.normal_0.xyz, instance.normal_1.xyz, instance.normal_2.xyz) * normal;
+    out.flags = instance.flags.xy;
+    out.uv = uv;
+    out.color = color;
     return out;
 }
 

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 
 #include "retreat_engine_assets/asset_path.hpp"
 #include "retreat_engine_assets/loading.hpp"
@@ -257,43 +258,6 @@ void flatten(MeshAsset& mesh) {
     }
 }
 
-std::expected<void, std::string> pose(Vertex& vertex, const SkinWeights& weights, const ModelSkin& skin,
-                                      const std::vector<engine_api::GlobalTransform>& globals,
-                                      const std::string& path) {
-    const Vec3 position{vertex.position[0], vertex.position[1], vertex.position[2]};
-    const Vec3 normal{vertex.normal[0], vertex.normal[1], vertex.normal[2]};
-    Vec3 out_position;
-    Vec3 out_normal;
-    float total = 0.0F;
-    for (std::size_t i = 0; i < 4; ++i) {
-        const float weight = weights.weights[i];
-        if (weight == 0.0F) {
-            continue;
-        }
-        if (weights.joints[i] >= skin.joints.size()) {
-            return fail(path, "a vertex names a joint its skin does not have");
-        }
-        const std::array<float, 16>& b = skin.inverse_bind[weights.joints[i]];
-        const Vec3 bound{(b[0] * position.x) + (b[4] * position.y) + (b[8] * position.z) + b[12],
-                         (b[1] * position.x) + (b[5] * position.y) + (b[9] * position.z) + b[13],
-                         (b[2] * position.x) + (b[6] * position.y) + (b[10] * position.z) + b[14]};
-        const Vec3 turned{(b[0] * normal.x) + (b[4] * normal.y) + (b[8] * normal.z),
-                          (b[1] * normal.x) + (b[5] * normal.y) + (b[9] * normal.z),
-                          (b[2] * normal.x) + (b[6] * normal.y) + (b[10] * normal.z)};
-        const engine_api::GlobalTransform& joint = globals[skin.joints[weights.joints[i]]];
-        out_position += engine_api::apply(joint, bound) * weight;
-        out_normal += (joint.linear * turned) * weight;
-        total += weight;
-    }
-    if (total > 0.0F) {
-        out_position = out_position * (1.0F / total);
-        out_normal = coresdk_math::normalize_or(out_normal, normal);
-        vertex.position = {out_position.x, out_position.y, out_position.z};
-        vertex.normal = {out_normal.x, out_normal.y, out_normal.z};
-    }
-    return {};
-}
-
 class Importer {
 public:
     Importer(cgltf_data& data, const std::string& path, ImportedModel& out)
@@ -325,7 +289,10 @@ public:
         if (auto done = skins(); !done) {
             return done;
         }
-        return rest_pose();
+        if (auto done = check_skinned(); !done) {
+            return done;
+        }
+        return animations();
     }
 
 private:
@@ -608,41 +575,110 @@ private:
         return {};
     }
 
-    /// Skinned meshes are drawn in the file's rest pose until animation exists (task R4): each vertex is the
-    /// weighted sum of joint-global times inverse-bind. The mesh node's own transform plays no part (glTF rule).
-    std::expected<void, std::string> rest_pose() {
+    /// Every vertex of a skinned mesh names joints its skin has, with weights that sum to 1.
+    std::expected<void, std::string> check_skinned() {
         ModelData& model = *out_.model;
-        std::vector<engine_api::GlobalTransform> globals(model.nodes.size());
-        std::vector<std::uint32_t> pending = model.roots;
-        for (const std::uint32_t root : model.roots) {
-            globals[root] = engine_api::global_from(model.nodes[root].local);
-        }
-        while (!pending.empty()) {
-            const std::uint32_t parent = pending.back();
-            pending.pop_back();
-            for (const std::uint32_t child : model.nodes[parent].children) {
-                globals[child] = engine_api::compose(globals[parent], model.nodes[child].local);
-                pending.push_back(child);
-            }
-        }
         for (ModelNode& node : model.nodes) {
             for (ModelPrimitive& primitive : node.primitives) {
                 if (primitive.skin < 0) {
                     continue;
                 }
                 const ModelSkin& skin = model.skins[static_cast<std::size_t>(primitive.skin)];
-                auto posed = std::make_shared<MeshAsset>(*primitive.mesh);
-                posed->id = next_asset_id();
-                posed->bind_vertices = posed->vertices;
-                for (std::size_t v = 0; v < posed->vertices.size(); ++v) {
-                    if (auto done = pose(posed->vertices[v], posed->skin[v], skin, globals, path_); !done) {
-                        return done;
+                if (skin.joints.size() > max_skin_joints) {
+                    return fail(path_, "a skin has " + std::to_string(skin.joints.size()) + " joints; at most " +
+                                           std::to_string(max_skin_joints) + " can be drawn");
+                }
+                auto checked = std::make_shared<MeshAsset>(*primitive.mesh);
+                checked->id = next_asset_id();
+                for (SkinWeights& weights : checked->skin) {
+                    float total = 0.0F;
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        if (weights.weights[i] == 0.0F) {
+                            weights.joints[i] = 0;
+                        } else if (weights.joints[i] >= skin.joints.size()) {
+                            return fail(path_, "a vertex names a joint its skin does not have");
+                        }
+                        total += weights.weights[i];
+                    }
+                    if (total > 0.0F) {
+                        for (float& weight : weights.weights) {
+                            weight /= total;
+                        }
+                    } else {
+                        weights.weights = {1.0F, 0.0F, 0.0F, 0.0F};
                     }
                 }
-                primitive.mesh = std::move(posed);
+                primitive.mesh = std::move(checked);
             }
         }
         return {};
+    }
+
+    std::expected<void, std::string> animations() {
+        std::map<std::string, ModelAnimation> named;
+        for (cgltf_size i = 0; i < data_.animations_count; ++i) {
+            const cgltf_animation& source = data_.animations[i];
+            if (source.name == nullptr) {
+                continue;  // only named clips can be asked for
+            }
+            auto made = animation(source);
+            if (!made) {
+                return std::unexpected(made.error());
+            }
+            named.insert_or_assign(source.name, std::move(*made));
+        }
+        for (auto& [name, clip] : named) {
+            out_.model->animations.push_back(std::move(clip));
+        }
+        return {};
+    }
+
+    std::expected<ModelAnimation, std::string> animation(const cgltf_animation& source) {
+        ModelAnimation out{.name = source.name};
+        const std::string what = "animation `" + out.name + "`";
+        for (cgltf_size i = 0; i < source.channels_count; ++i) {
+            const cgltf_animation_channel& channel = source.channels[i];
+            if (channel.target_node == nullptr || channel.target_path == cgltf_animation_path_type_weights ||
+                channel.target_path == cgltf_animation_path_type_invalid) {
+                continue;  // morph weights (targets are refused with the mesh) and paths glTF does not define
+            }
+            const cgltf_animation_sampler& sampler = *channel.sampler;
+            AnimationChannel made{.node = static_cast<std::uint32_t>(cgltf_node_index(&data_, channel.target_node))};
+            const bool rotation = channel.target_path == cgltf_animation_path_type_rotation;
+            made.path = rotation                                                 ? AnimationPath::Rotation
+                        : channel.target_path == cgltf_animation_path_type_scale ? AnimationPath::Scale
+                                                                                 : AnimationPath::Translation;
+            made.interpolation = sampler.interpolation == cgltf_interpolation_type_step ? Interpolation::Step
+                                 : sampler.interpolation == cgltf_interpolation_type_cubic_spline
+                                     ? Interpolation::CubicSpline
+                                     : Interpolation::Linear;
+            const auto times = floats(*sampler.input, 1, path_, what + " times");
+            if (!times) {
+                return std::unexpected(times.error());
+            }
+            made.times = *times;
+            const std::size_t width = rotation ? 4 : 3;
+            // Quaternions may be stored as normalized integers; unpacking turns them into floats.
+            const auto values = floats(*sampler.output, width, path_, what + " values");
+            if (!values) {
+                return std::unexpected(values.error());
+            }
+            const std::size_t per_key = made.interpolation == Interpolation::CubicSpline ? 3 : 1;
+            if (made.times.empty() || values->size() != made.times.size() * per_key * width ||
+                !std::ranges::is_sorted(made.times)) {
+                return fail(path_, what + " has keys that do not match its times");
+            }
+            made.values.resize(made.times.size() * per_key);
+            for (std::size_t v = 0; v < made.values.size(); ++v) {
+                std::copy_n(&(*values)[v * width], width, made.values[v].begin());
+            }
+            // A curve of one key is a constant over all time (Bevy's), so it does not lengthen the clip.
+            if (made.times.size() > 1) {
+                out.duration = std::max(out.duration, made.times.back());
+            }
+            out.channels.push_back(std::move(made));
+        }
+        return out;
     }
 
     cgltf_data& data_;

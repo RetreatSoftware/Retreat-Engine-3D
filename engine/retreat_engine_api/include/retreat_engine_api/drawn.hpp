@@ -1,12 +1,14 @@
 // Whether an entity is drawn. The one rule, for meshes and lights: it and every parent of it carries none of
-// RetiredEntity (a removed body waiting out the rollback window), HiddenByMapZone (a switched-off map zone) or
-// HiddenByPrefab (replaced by a prefab). A new reason to hide is added here and nowhere else.
+// RetiredEntity (a removed body waiting out the rollback window), HiddenByMapZone (a switched-off map zone),
+// HiddenByPrefab (replaced by a prefab) or HiddenByOutfit (a replaced part, an outfit piece not yet bound). A new
+// reason to hide is added here and nowhere else.
 #pragma once
 
 #include <cstdint>
 #include <map>
 
 #include "retreat_engine_api/art_zones.hpp"
+#include "retreat_engine_api/character_visual.hpp"
 #include "retreat_engine_api/map_zones.hpp"
 #include "retreat_engine_api/retired.hpp"
 #include "retreat_engine_api/world.hpp"
@@ -20,8 +22,8 @@ using DrawnCache = std::map<std::uint32_t, bool>;
     if (const auto known = cache.find(entity.bits); known != cache.end()) {
         return known->second;
     }
-    bool drawn =
-        !world.has<RetiredEntity>(entity) && !world.has<HiddenByMapZone>(entity) && !world.has<HiddenByPrefab>(entity);
+    bool drawn = !world.has<RetiredEntity>(entity) && !world.has<HiddenByMapZone>(entity) &&
+                 !world.has<HiddenByPrefab>(entity) && !world.has<HiddenByOutfit>(entity);
     if (drawn) {
         const Entity parent = world.parent_of(entity);
         drawn = parent == Entity{} || is_drawn(world, parent, cache);

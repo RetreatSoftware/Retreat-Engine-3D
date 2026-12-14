@@ -85,27 +85,11 @@ CommandResult model_spawn_command(World& world, const CommandArgs& args) {
     if (const auto free = engine_api::ensure_name_is_free_for_command(world, args, *name); !free) {
         return std::unexpected(free.error());
     }
-    auto& server = world.resource<AssetServer>();
-    const auto location =
-        engine_core::resolve_asset_location(*path, "glTF model", model_extensions, server.has_file_system());
-    if (!location) {
-        return std::unexpected(args.failure(location.error().message));
+    const auto spawned =
+        spawn_model(world, *name, *path, Transform{.translation = {*x, *y, *z}, .scale = {*scale, *scale, *scale}});
+    if (!spawned) {
+        return std::unexpected(args.failure(spawned.error()));
     }
-    const auto entity = world.spawn_named(*name);
-    if (!entity) {
-        return std::unexpected(args.failure(entity.error().message));
-    }
-    world.add<Transform>(*entity, Transform{.translation = {*x, *y, *z}, .scale = {*scale, *scale, *scale}});
-    auto ticket = std::make_shared<bool>(true);
-    world.add<LoadingModel>(*entity, LoadingModel{.ticket = ticket});
-    auto& pending = world.resource<PendingCommandWork>();
-    pending.start();
-    world.resource<PendingAssets>().models.push_back({.ticket = ticket,
-                                                      .entity = *entity,
-                                                      .name = *name,
-                                                      .slot = server.request_model(location->path),
-                                                      .written_path = *path,
-                                                      .epoch = pending.epoch()});
     return CommandOutcome::proceed();
 }
 
@@ -279,9 +263,11 @@ void name_entity(World& world, Entity entity, const std::string& name) {
 }
 
 void spawn_node(World& world, const ModelData& model, std::uint32_t index, Entity parent, Entity root,
-                const std::string& prefix) {
+                const std::string& prefix, std::vector<Entity>& nodes,
+                std::vector<std::pair<Entity, std::size_t>>& skinned) {
     const ModelNode& node = model.nodes[index];
     const Entity entity = world.spawn();
+    nodes[index] = entity;
     name_entity(world, entity, prefix.empty() ? prefix : prefix + node.name);
     world.add<Transform>(entity, node.local);
     world.add<GltfNode>(entity, GltfNode{.model = root, .index = index, .original_name = node.name});
@@ -294,9 +280,12 @@ void spawn_node(World& world, const ModelData& model, std::uint32_t index, Entit
                                                    .material = primitive.material,
                                                    .placed_by = primitive.skin >= 0 ? root : Entity{}});
         world.set_parent(mesh, entity);
+        if (primitive.skin >= 0) {
+            skinned.emplace_back(mesh, static_cast<std::size_t>(primitive.skin));
+        }
     }
     for (const std::uint32_t child : node.children) {
-        spawn_node(world, model, child, entity, root, prefix);
+        spawn_node(world, model, child, entity, root, prefix, nodes, skinned);
     }
 }
 
@@ -318,6 +307,36 @@ void install_once(engine_api::App& app, std::unique_ptr<AssetBackend> backend, b
 
 }  // namespace
 
+std::expected<Entity, std::string> spawn_model(World& world, std::string_view name, const std::string& path,
+                                               const Transform& transform) {
+    auto& server = world.resource<AssetServer>();
+    const auto location =
+        engine_core::resolve_asset_location(path, "glTF model", model_extensions, server.has_file_system());
+    if (!location) {
+        return std::unexpected(location.error().message);
+    }
+    const auto entity = world.spawn_named(name);
+    if (!entity) {
+        return std::unexpected(entity.error().message);
+    }
+    world.add<Transform>(*entity, transform);
+    auto ticket = std::make_shared<bool>(true);
+    world.add<LoadingModel>(*entity, LoadingModel{.ticket = ticket});
+    auto& pending = world.resource<PendingCommandWork>();
+    pending.start();
+    world.resource<PendingAssets>().models.push_back({.ticket = ticket,
+                                                      .entity = *entity,
+                                                      .name = std::string(name),
+                                                      .slot = server.request_model(location->path),
+                                                      .written_path = path,
+                                                      .epoch = pending.epoch()});
+    return *entity;
+}
+
+bool is_model_loading(World& world, Entity entity) {
+    return world.has<LoadingModel>(entity);
+}
+
 void instantiate_model(World& world, Entity root, std::string_view name,
                        const std::shared_ptr<const ModelData>& model) {
     const std::string prefix = name.empty() ? std::string() : std::string(name) + "/";
@@ -325,8 +344,19 @@ void instantiate_model(World& world, Entity root, std::string_view name,
     name_entity(world, scene, prefix.empty() ? prefix : prefix + model->scene_name);
     world.add<Transform>(scene);
     world.set_parent(scene, root);
+    std::vector<Entity> nodes(model->nodes.size());
+    std::vector<std::pair<Entity, std::size_t>> skinned;  // mesh entity, skin
     for (const std::uint32_t node : model->roots) {
-        spawn_node(world, *model, node, scene, root, prefix);
+        spawn_node(world, *model, node, scene, root, prefix, nodes, skinned);
+    }
+    // Once every node has its entity: a skin's joints may be anywhere in the tree.
+    for (const auto& [mesh, index] : skinned) {
+        const std::shared_ptr<const ModelSkin> skin(model, &model->skins[index]);
+        SkinnedMesh component{.skin = skin};
+        for (const std::uint32_t joint : skin->joints) {
+            component.joints.push_back(nodes[joint]);
+        }
+        world.add<SkinnedMesh>(mesh, std::move(component));
     }
     world.add<ModelInstance>(root, ModelInstance{.data = model});
 }
