@@ -9,17 +9,21 @@
 #include <vector>
 
 #include "gpu_shaders_generated.hpp"
+#include "material_shader_generated.hpp"
 #include "render_shaders_generated.hpp"
 #include "retreat_engine_render/mesh_scene.hpp"
 #include "retreat_engine_render/renderer.hpp"
 #include "retreat_engine_render/test_scene.hpp"
+#include "scene_shader_generated.hpp"
 
 namespace retreat::engine_render {
 namespace {
 
 std::vector<engine_gpu::ShaderSource> engine_shaders() {
-    return {engine_gpu::present_shader(), mesh_shader(),        shadow_depth_shader(), instanced_shader(),
-            scene_mesh_shader(),          shadow_mesh_shader(), skinned_mesh_shader(), skinned_shadow_mesh_shader()};
+    return {engine_gpu::present_shader(), mesh_shader(),           shadow_depth_shader(),
+            instanced_shader(),           scene_mesh_shader(),     shadow_mesh_shader(),
+            skinned_mesh_shader(),        material_plain_shader(), material_plain_skinned_shader(),
+            skinned_shadow_mesh_shader()};
 }
 
 std::string compile_glsl(EShLanguage stage, const std::string& source) {

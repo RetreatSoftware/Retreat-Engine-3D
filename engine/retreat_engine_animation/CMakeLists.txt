@@ -1,7 +1,8 @@
 # Animation playback and blending, and what a character wears (task R4). No GPU objects and no platform code: it
 # writes the local transforms of a model's nodes; the renderer skins by them.
 retreat_add_library(retreat_engine_animation src/pose.cpp src/animation.cpp src/character.cpp)
-target_link_libraries(retreat_engine_animation PUBLIC retreat_engine_assets retreat_engine_core retreat_coresdk_math)
+target_link_libraries(retreat_engine_animation PUBLIC retreat_engine_assets retreat_engine_core retreat_coresdk_math
+    PRIVATE retreat_engine_visuals)
 
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_animation tests/pose_test.cpp tests/animation_test.cpp)

@@ -128,6 +128,16 @@ struct GlslUniform {
 
 /// Made by `retreat_embed_shaders` (cmake/shaders.cmake) from one WGSL file. Entry points are `vs_main` and
 /// `fs_main`; a source without `fs_main` is depth-only.
+/// A pipeline made with `create_checked_pipeline`: it is compiled without failing the device, and drawn only when
+/// Ready.
+enum class PipelineState : std::uint8_t { Pending, Ready, Failed };
+
+struct PipelineStatus {
+    PipelineState state = PipelineState::Ready;
+    /// Why it failed: one `line:column: message` per compile error where the backend knows them.
+    std::string message{};
+};
+
 struct ShaderSource {
     std::string name{};
     std::string wgsl{};

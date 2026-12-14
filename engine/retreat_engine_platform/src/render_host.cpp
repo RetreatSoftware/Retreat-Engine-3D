@@ -27,6 +27,7 @@
 #include "retreat_engine_platform/platform.hpp"
 #include "retreat_engine_platform/snapshot.hpp"
 #include "retreat_engine_ui/ui.hpp"
+#include "shader_host.hpp"
 
 namespace retreat::engine_platform {
 
@@ -250,7 +251,8 @@ std::vector<engine_render::SceneItem> mesh_items(World& world, engine_api::Drawn
                              .material = drawn.material,
                              .transform = *transform,
                              .casts_shadow = drawn.casts_shadow,
-                             .receives_shadow = drawn.receives_shadow});
+                             .receives_shadow = drawn.receives_shadow,
+                             .shader = drawn.shader});
             if (const auto* skinned = world.try_get<engine_assets::SkinnedMesh>(entity); skinned != nullptr) {
                 items.back().joints = palettes.of(world, *skinned, placed, *transform);
             }
@@ -268,7 +270,9 @@ void add_world_meshes(World& world, RenderHost& host) {
     }
     engine_api::DrawnCache drawn_cache;
     const std::vector<engine_render::SceneItem> items = mesh_items(world, drawn_cache);
-    host.meshes->add_to(*host.renderer, scene_camera(*active.camera), lights_of(world, drawn_cache), items);
+    define_shaders(world, *host.meshes);
+    host.meshes->add_to(*host.renderer, scene_camera(*active.camera), lights_of(world, drawn_cache), items,
+                        shader_seconds(world));
 }
 
 void add_scene(World& world, RenderHost& host) {
@@ -390,6 +394,12 @@ void draw_frame(World& world) {
     }
 }
 
+void update_shader_materials(World& world) {
+    if (auto& host = world.resource<RenderHost>(); host.meshes != nullptr) {
+        update_shaders(world, *host.meshes);
+    }
+}
+
 void finish_snapshots(World& world) {
     const auto done = std::exchange(world.resource<RenderHost>().inbox->done, {});
     for (const ReadbackInbox::Entry& entry : done) {
@@ -405,6 +415,9 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
         host.renderer = std::make_unique<engine_render::Renderer>(*device, default_render_width, default_render_height);
         host.scene = std::make_unique<engine_render::TestScene>(*device);
         host.meshes = std::make_unique<engine_render::MeshScene>(*device);
+        world.init_resource<engine_assets::ShaderMaterialRegistry>();
+        world.resource<engine_assets::ShaderMaterialRegistry>().draws = true;
+        world.init_resource<ShaderWatch>();
     }
     host.device = std::move(device);
     world.insert_resource(std::move(host));
@@ -425,6 +438,8 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
                                                                              {std::string(render_systems_set)}));
     app.add_system(engine_api::Schedule::PreUpdate,
                    engine_api::system_desc("render.finish_snapshots", &finish_snapshots));
+    app.add_system(engine_api::Schedule::PreUpdate,
+                   engine_api::system_desc("render.shader_materials", &update_shader_materials));
 }
 
 }  // namespace

@@ -35,6 +35,13 @@ public:
     virtual void create_bind_group(std::uint32_t slot, std::uint32_t layout_slot,
                                    std::span<const BindGroupEntry> entries) = 0;
     virtual void create_pipeline(std::uint32_t slot, const PipelineDesc& desc) = 0;
+    /// As create_pipeline, but a compile error is kept for `pipeline_status` instead of `error`.
+    virtual void create_checked_pipeline(std::uint32_t slot, const PipelineDesc& desc) {
+        create_pipeline(slot, desc);
+    }
+    [[nodiscard]] virtual PipelineStatus pipeline_status(std::uint32_t /*slot*/) {
+        return {};
+    }
 
     virtual void release_buffer(std::uint32_t slot) = 0;
     virtual void release_texture(std::uint32_t slot) = 0;

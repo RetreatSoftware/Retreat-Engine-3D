@@ -70,6 +70,9 @@ struct MaterialAsset {
     AlphaMode alpha_mode = AlphaMode::Opaque;
     float alpha_cutoff = 0.5F;
     bool double_sided = false;
+    /// Drawn in `base_color` (and texture) alone: no light, shadow or emissive (flat warnings on the ground, hit
+    /// flash).
+    bool unlit = false;
 };
 
 /// The GPU vertex: keep in step with the mesh pipeline's layout.
@@ -166,6 +169,8 @@ struct MeshRenderer {
     engine_api::Entity placed_by{};
     bool casts_shadow = true;
     bool receives_shadow = true;
+    /// The shader material drawn instead of `material` (`shader.apply`); empty: none.
+    std::string shader{};
 };
 
 /// On the entity of a glTF node: which node of which file it came from (names lose this under `<model>/`).

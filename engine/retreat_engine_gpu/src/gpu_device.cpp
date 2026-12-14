@@ -29,6 +29,7 @@ struct PipelineInfo {
     std::vector<TextureFormat> color_formats{};
     std::optional<DepthState> depth{};
     std::uint32_t samples = 1;
+    bool checked = false;
 };
 
 std::size_t round_up(std::size_t value, std::size_t to) {
@@ -57,6 +58,8 @@ bool visible(ShaderStages stages, ShaderStages one) {
 }  // namespace
 
 struct GpuDevice::State {
+    /// The backend of the device this state belongs to.
+    GpuBackend* backend = nullptr;
     SlotTable<BufferId, BufferInfo> buffers;
     SlotTable<TextureId, TextureDesc> textures;
     SlotTable<SamplerId, SamplerDesc> samplers;
@@ -316,6 +319,10 @@ struct GpuDevice::State {
         if (targets_match && pass.depth) {
             targets_match = textures.find(pass.depth->texture)->format == pipeline->depth->format;
         }
+        if (pipeline->checked && backend->pipeline_status(draw.pipeline.index).state != PipelineState::Ready) {
+            fail("render: a draw uses a checked pipeline that is not ready");
+            return false;
+        }
         if (!targets_match) {
             fail("render: the pipeline's color formats, depth format or sample count differ from the pass's targets");
             return false;
@@ -400,7 +407,9 @@ struct GpuDevice::State {
 };
 
 GpuDevice::GpuDevice(std::unique_ptr<GpuBackend> backend)
-    : backend_(std::move(backend)), state_(std::make_unique<State>()) {}
+    : backend_(std::move(backend)), state_(std::make_unique<State>()) {
+    state_->backend = backend_.get();
+}
 
 GpuDevice::~GpuDevice() = default;
 
@@ -538,6 +547,28 @@ PipelineId GpuDevice::create_pipeline(const PipelineDesc& desc) {
                                                     .samples = desc.samples});
     backend_->create_pipeline(id.index, desc);
     return id;
+}
+
+PipelineId GpuDevice::create_checked_pipeline(const PipelineDesc& desc) {
+    if (!state_->check_pipeline(desc)) {
+        return {};
+    }
+    const PipelineId id = state_->pipelines.insert({.vertex_buffers = desc.vertex_buffers,
+                                                    .layouts = desc.layouts,
+                                                    .color_formats = desc.color_formats,
+                                                    .depth = desc.depth,
+                                                    .samples = desc.samples,
+                                                    .checked = true});
+    backend_->create_checked_pipeline(id.index, desc);
+    return id;
+}
+
+PipelineStatus GpuDevice::pipeline_status(PipelineId id) {
+    const auto* pipeline = state_->pipelines.find(id);
+    if (pipeline == nullptr) {
+        return {.state = PipelineState::Failed, .message = "the pipeline was destroyed"};
+    }
+    return pipeline->checked ? backend_->pipeline_status(id.index) : PipelineStatus{};
 }
 
 void GpuDevice::destroy(BufferId id) {

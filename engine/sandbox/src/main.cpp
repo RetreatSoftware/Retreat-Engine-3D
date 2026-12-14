@@ -18,6 +18,7 @@
 #include "retreat_engine_assets/shapes.hpp"
 #include "retreat_engine_physics_app/physics_app.hpp"
 #include "retreat_engine_platform/platform.hpp"
+#include "stripes.hpp"
 #include "tally.hpp"
 #include "ui_demo.hpp"
 #include "walker.hpp"
@@ -91,6 +92,7 @@ void add_sandbox_plugins(api::App& app) {
     app.add_system(api::Schedule::Startup, api::system_desc("sandbox.spawn_scene", &spawn_scene));
     retreat::engine_physics_app::install_physics_app(app);
     retreat::sandbox::install_tally(app);
+    retreat::sandbox::register_stripes(app);
     retreat::sandbox::install_walker(app);
     sandbox::install_ui_demo(app);
     // What a client may ask a server to run (Rust: the sandbox's NetAllowedCommands).

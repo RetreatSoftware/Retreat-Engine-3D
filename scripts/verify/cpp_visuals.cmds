@@ -1,0 +1,33 @@
+# The C++ visual primitives (task R6): box, sphere, crystal, entity color, motion, hide/show and one-shot effects.
+# The Rust visuals.cmds needs character visuals (task R4); the disc, ground rect and hit flash scripts run unchanged.
+model.spawn fox models/Fox.glb -2.5 0 0 0.02
+visual.spawn_prop box_prop -0.5 0.6 1.5
+visual.set_box box_prop 0.8 1.2 0.8 0.2 0.5 1 0
+visual.spawn_prop sphere_prop 1 0.6 1.5
+visual.set_sphere sphere_prop 0.5 1 0.3 0.2 0
+visual.spawn_prop glow_prop 2.5 0.6 1.5
+visual.set_sphere glow_prop 0.4 1 0.8 0.2 3
+visual.spawn_prop shard 2.5 0.9 -0.5
+visual.set_crystal shard 0.6 1.8 0.6 0.4 0.9 1 1
+visual.set_color fox 0.2 0.8 0.3
+camera.set_position sandbox_camera 0 5 9
+camera.look_at sandbox_camera 0 0 0.5
+wait 4
+snapshot cpp_visuals_shapes
+visual.hide fox
+visual.hide shard
+visual.set_color box_prop 1 1 0.2
+visual.set_motion sphere_prop 0 0.5 1
+effect.play burst 0 1.5 0 1.2 1 0.6 0.1 64
+wait 16
+assert.effects_played 1
+assert.effect_visible burst
+snapshot cpp_visuals_changed
+visual.show fox
+visual.set_color_flat fox 0.9 0.2 0.2
+wait 64
+effect.play burst 0 1.5 0 1.2 1 0.6 0.1 64
+wait 2
+assert.effects_played 1
+snapshot cpp_visuals_restored
+quit

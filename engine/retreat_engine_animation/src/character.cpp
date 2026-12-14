@@ -19,6 +19,7 @@
 #include "retreat_engine_assets/shapes.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_log.hpp"
+#include "retreat_engine_visuals/visuals.hpp"
 
 namespace retreat::engine_animation {
 
@@ -161,6 +162,7 @@ void build_shape(World& world, Entity owner, Entity child, const std::string& ch
         *nose, assets::MeshRenderer{.mesh = assets::box_mesh(front * 0.8F, front * 0.4F, front * 0.5F),
                                     .material = assets::plain_material(0.15F, 0.15F, 0.18F)});
     world.set_parent(*nose, child);
+    world.add<engine_visuals::KeepsColor>(*nose);
 }
 
 /// Spawns the visual child; a bad model path is reported and gives an empty child.
@@ -189,6 +191,7 @@ Entity build_child(World& world, Entity owner, const std::string& name, const Ch
         }
     }
     world.set_parent(child, owner);
+    world.add<engine_visuals::VisualBase>(child, engine_visuals::VisualBase{.transform = transform});
     return child;
 }
 
@@ -228,7 +231,9 @@ void build_visuals(World& world) {
         if (!world.is_alive(child)) {
             continue;
         }
-        world.add<Transform>(child, visual_transform(visual));
+        const Transform placed = visual_transform(visual);
+        world.add<Transform>(child, placed);
+        world.add<engine_visuals::VisualBase>(child, engine_visuals::VisualBase{.transform = placed});
         if (visual.model) {
             // Where the model's clips come from and its masks (a change rebuilds its rig).
             const AnimationSetup* setup = world.try_get<AnimationSetup>(child);

@@ -14,7 +14,9 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "retreat_coresdk_math/vec3.hpp"
@@ -42,6 +44,8 @@ struct SceneItem {
     bool receives_shadow = true;
     /// Set for a skinned mesh that is posed; items of one skin share one. None: the mesh is drawn as it is.
     std::shared_ptr<const JointPalette> joints{};
+    /// The material shader that replaces the standard look; empty: none. Until it is compiled, the standard look.
+    std::string shader{};
 };
 
 /// What the last `add_to` drew.
@@ -69,7 +73,25 @@ public:
     /// Renders the shadow maps, writes this frame's uniforms and adds the draws to "main": opaque and masked items in
     /// the order given, then blended ones from far to near (equal distances keep the order given).
     void add_to(Renderer& renderer, const SceneCamera& camera, const SceneLights& lights,
-                std::span<const SceneItem> items);
+                std::span<const SceneItem> items, float seconds = 0.0F);
+
+    /// Adds the material shader `name`: `source` as translated at build time (its `name` names it in errors) and the
+    /// bytes of its `@group(2) @binding(0)` uniform. It is compiled when first asked for.
+    void define_shader(const std::string& name, engine_gpu::ShaderSource source, engine_gpu::ShaderSource skinned,
+                       std::span<const std::byte> uniforms);
+    [[nodiscard]] bool has_shader(const std::string& name) const {
+        return shaders_.contains(name);
+    }
+    /// Whether anything has asked for `name` to be compiled.
+    [[nodiscard]] bool shader_started(const std::string& name) const {
+        const auto found = shaders_.find(name);
+        return found != shaders_.end() && found->second.started;
+    }
+    /// Compiles the material again from `wgsl`, the text of its file (WebGPU only). The old look is drawn until the
+    /// new one is ready, and stays when it fails.
+    void reload_shader(const std::string& name, const std::string& wgsl);
+    /// Where the newest compile of `name` stands; starts it when nothing has asked yet. Failed for an unknown name.
+    [[nodiscard]] engine_gpu::PipelineStatus shader_status(const std::string& name);
 
     /// How many of the items are inside the camera's view (what `add_to` would draw), without drawing.
     [[nodiscard]] std::size_t count_visible(const Renderer& renderer, const SceneCamera& camera,
@@ -122,6 +144,24 @@ private:
         engine_gpu::TextureId emissive{};
     };
 
+    /// [cull: back, none, front], then the same for skinned meshes
+    using ShaderPipelines = std::array<engine_gpu::PipelineId, 6>;
+    struct Shader {
+        engine_gpu::ShaderSource source{};
+        engine_gpu::ShaderSource skinned{};
+        engine_gpu::BindGroupLayoutId layout{};
+        engine_gpu::BufferId uniforms{};
+        engine_gpu::BindGroupId group{};
+        std::optional<ShaderPipelines> ready{};
+        std::optional<ShaderPipelines> building{};
+        engine_gpu::PipelineStatus status{};
+        bool started = false;
+    };
+
+    void build(Shader& shader);
+    void advance(Shader& shader);
+    void discard(const ShaderPipelines& pipelines);
+
     const Mesh& mesh_of(const std::shared_ptr<const engine_assets::MeshAsset>& asset);
     engine_gpu::TextureId texture_of(const engine_assets::TextureRef& ref);
     std::uint32_t sampler_of(const engine_assets::SamplerSpec& spec);
@@ -143,6 +183,8 @@ private:
     engine_gpu::BufferId joint_uniforms_{};
     std::size_t joint_capacity_ = 0;  // bytes
     engine_gpu::BindGroupLayoutId joint_layout_{};
+    engine_gpu::VertexBufferLayout skin_layout_{};
+    engine_gpu::VertexBufferLayout instance_layout_{};
     engine_gpu::BindGroupId joint_group_{};
     engine_gpu::BindGroupLayoutId frame_layout_{};
     engine_gpu::BindGroupLayoutId material_layout_{};
@@ -164,6 +206,8 @@ private:
     std::map<std::uint64_t, Material> materials_;
     std::map<std::uint64_t, Texture> textures_;
     std::map<GroupKey, Group> groups_;
+    std::map<std::string, Shader> shaders_;
+    engine_gpu::VertexBufferLayout vertex_layout_{};
     std::unique_ptr<ShadowMaps> shadows_;
     MeshSceneStats stats_{};
 };

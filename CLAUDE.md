@@ -526,7 +526,7 @@ a second shadowed sun; caster and cascade culling when a game's scene shows the 
 ## C++ animation, skinning and outfits
 
 Migration task R4, 2026-12-14. Ports "Animation" and "Outfits" above (same command ids, messages, contract names);
-`animation`, `skinned_layers` and `cpp_outfit` pictures match the Rust references to the eye on D3D12, WARP, WebGPU
+`animation`, `skinned_layers` and `outfit` pictures match the Rust references to the eye on D3D12, WARP, WebGPU
 and WebGL2. Two Opus advisor reviews.
 
 **Where.** Contract: `animation_playback.hpp` (`AnimationPlayback`, `ClipPlayback`, `AnimationSetup`, `BoneMask`),
@@ -598,6 +598,33 @@ How measured: Bevy `target/release/retreat_sandbox --headless --commands <script
 - The browser runner needs separate SwiftShader flags for a WebGPU adapter (`--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader`); they do not combine with ANGLE's SwiftShader flags. Once, with the shared launcher's tree kill, Chrome processes survived and kept profiles locked (not investigated); closing through DevTools (`Browser.close`) did not leave any.
 - CI builds Dawn on a cold vcpkg cache (long; not yet seen run). vcpkg's own builds do not go through sccache; its binary cache is what avoids rebuilds.
 - vcpkg holds one lock per PC, and every reconfigure runs `vcpkg install`: parallel sessions wait for each other.
+
+## C++ visual primitives and shader materials
+
+Task R6, 2026-12-14. The Rust visuals ("Looks and smoothing", "Hit flash", "Ground discs", "Ground rectangles", "Crystal shards",
+"Shader materials", "Shader hot reload") with the same component names, command ids and messages. An Opus advisor reviewed the design.
+
+- **Contract** (`retreat_engine_api`): `visuals.hpp`, `visual_effects.hpp`. **Engine:** `retreat_engine_visuals` (`install_visuals(app, draws)`;
+  systems in set `visuals.apply`). Character visuals, outfits and their commands are R4's.
+- **Hiding** (`HideVisuals`) never writes anything on the entity: it is one of the reasons in `engine_api::is_drawn` (drawn.hpp), so the
+  entity, its descendants and their lights are left out.
+- **Instancing:** a material shader draw is batched like the others, per shader; it gets the same vertex, instance and skin buffers.
+- **Shader material** = one WGSL file under `assets/shaders/` defining `fn material_color(in: VertexOutput) -> vec4<f32>` (linear, drawn
+  as is: not tonemapped or lit, as in Rust) plus its own uniforms in group 2. The build appends `mesh_common.wgsl` (frame with `time`,
+  object, `VertexOutput`), a vertex part and `material_prelude.wgsl` (`fs_main`) after the file, so compiler line numbers are its own, and
+  builds it twice (static and skinned). An app embeds it with `retreat_embed_material_shader(target namespace header name file)` and
+  registers it with `register_shader_material(app, name, ShaderMaterialDesc{path, source, skinned, uniforms})` (see
+  `sandbox/src/stripes.cpp`). Opaque only. A new shader feature must run on WebGL2 too.
+- **`shader.apply`** holds the script until the pipelines are ready. A compile error fails it naming `shaders/<file>:<line>:` and what to do,
+  and the rest of the scene keeps drawing. Pipelines are compiled with `create_checked_pipeline` / `pipeline_status`; a pipeline that is not
+  ready is never recorded in a pass.
+- **Hot reload** (native only, as in Rust; a browser build needs a rebuild): shader files and textures beside the executable are polled every
+  15 frames and reloaded once their size and time are the same in two polls. A broken edit keeps the last good picture. A new or changed
+  uniform or binding needs a rebuild (no runtime reflection). `texture.wait_for_reload <path>` as in Rust.
+- **Not here:** `visual.spawn_prop` makes a named entity with `Transform` and `NetPose` (synced on a server). Custom materials
+  have no textures.
+- **Cost** (RX 7600, release, against the commit before): `render.benchmark 2000` with 60 foxes 1.3 to 1.6 ms a frame both
+  before and after (noise); web-release +34 KB Brotli wasm (1.51 to 1.54 MB), +0.5 KB JS.
 
 ## C++ network transport
 

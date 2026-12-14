@@ -167,6 +167,35 @@ std::shared_ptr<TextureAsset> AssetServer::request_texture(const std::string& pa
     return texture;
 }
 
+std::vector<std::string> AssetServer::texture_paths() const {
+    std::vector<std::string> paths;
+    for (const auto& [path, texture] : textures_) {
+        if (!texture.expired()) {
+            paths.push_back(path);
+        }
+    }
+    return paths;
+}
+
+std::shared_ptr<TextureAsset> AssetServer::held_texture(const std::string& path) const {
+    const auto found = textures_.find(path);
+    return found != textures_.end() ? found->second.lock() : nullptr;
+}
+
+void AssetServer::reload_texture(const std::string& path) {
+    const std::shared_ptr<TextureAsset> texture = held_texture(path);
+    if (texture == nullptr) {
+        return;
+    }
+    if (texture->state == AssetState::Loading) {
+        reload_after_load_.insert(path);
+        return;
+    }
+    const std::uint64_t ticket = ++last_ticket_;
+    loading_.emplace(ticket, texture);
+    backend_->start({.ticket = ticket, .kind = AssetKind::Texture, .path = path});
+}
+
 void AssetServer::finish_model(ModelSlot& slot, AssetResult& result) {
     const std::string key = slot.use == ModelUse::PrefabPart ? "prefab\x1f" + slot.path : slot.path;
     loading_models_.erase(key);
@@ -214,6 +243,9 @@ void AssetServer::finish_model(ModelSlot& slot, AssetResult& result) {
 
 std::vector<std::string> AssetServer::update() {
     std::vector<std::string> warnings;
+    for (const std::string& path : std::exchange(reload_after_load_, {})) {
+        reload_texture(path);
+    }
     for (AssetResult& result : backend_->poll()) {
         const auto found = loading_.find(result.ticket);
         if (found == loading_.end()) {
@@ -239,6 +271,8 @@ std::vector<std::string> AssetServer::update() {
                 texture.levels = std::move(decoded->levels);
                 texture.state = AssetState::Ready;
                 ++texture.version;
+            } else if (texture.state == AssetState::Ready) {
+                warnings.push_back(result.loaded.error() + " (the texture already loaded stays)");
             } else {
                 texture.state = AssetState::Failed;
                 texture.error = result.loaded.error();

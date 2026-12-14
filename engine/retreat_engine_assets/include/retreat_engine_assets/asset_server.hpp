@@ -7,6 +7,7 @@
 #include <expected>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <variant>
 #include <vector>
@@ -108,6 +109,14 @@ public:
     /// The texture of a PNG or JPEG file; `state` turns Ready or Failed on a later `update`.
     [[nodiscard]] std::shared_ptr<TextureAsset> request_texture(const std::string& path);
 
+    /// The files of the textures somebody holds.
+    [[nodiscard]] std::vector<std::string> texture_paths() const;
+    /// Reads a held texture's file again: its `version` rises when the new pixels are in. A file that cannot be read
+    /// keeps the old pixels (the reason is a warning of `update`).
+    void reload_texture(const std::string& path);
+    /// The held texture of `path`, or null.
+    [[nodiscard]] std::shared_ptr<TextureAsset> held_texture(const std::string& path) const;
+
     /// Takes what finished. Returns the warnings to log.
     [[nodiscard]] std::vector<std::string> update();
 
@@ -117,6 +126,8 @@ private:
     std::unique_ptr<AssetBackend> backend_;
     bool has_file_system_;
     std::uint64_t last_ticket_ = 0;
+    /// Textures that changed on disk while they were still loading.
+    std::set<std::string> reload_after_load_{};
     using Loading =
         std::variant<std::shared_ptr<ModelSlot>, std::shared_ptr<TextureAsset>, std::shared_ptr<PrefabSlot>>;
     std::map<std::uint64_t, Loading> loading_;

@@ -17,6 +17,11 @@ namespace retreat::engine_assets {
 [[nodiscard]] std::shared_ptr<const MeshAsset> sphere_mesh(float radius);
 /// An upright capsule around the origin; `half_height` is half the straight part.
 [[nodiscard]] std::shared_ptr<const MeshAsset> capsule_mesh(float half_height, float radius);
+/// A level (XZ, facing +Y) disc of `radius`, or a ring from `inner_radius` to `radius`.
+[[nodiscard]] std::shared_ptr<const MeshAsset> disc_mesh(float radius, float inner_radius = 0.0F);
+/// One pointed, faceted crystal shard fitting a unit box around the origin (base -0.5, tip 0.5): an uneven six-sided
+/// prism under a pyramid, flat shaded.
+[[nodiscard]] std::shared_ptr<const MeshAsset> crystal_mesh();
 /// A rough non-metal of an sRGB color (0-1).
 [[nodiscard]] std::shared_ptr<const MaterialAsset> plain_material(float red, float green, float blue);
 

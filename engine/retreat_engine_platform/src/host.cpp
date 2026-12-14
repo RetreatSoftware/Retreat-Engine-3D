@@ -24,6 +24,7 @@
 #include "retreat_engine_netcore/commands.hpp"
 #include "retreat_engine_platform/render_host.hpp"
 #include "retreat_engine_ui/ui.hpp"
+#include "retreat_engine_visuals/visuals.hpp"
 
 namespace retreat::engine_platform {
 
@@ -78,6 +79,7 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     if (options.lean_scene) {
         app.insert_resource(engine_api::LeanScene{});
     }
+    engine_visuals::install_visuals(app, device != nullptr);
     install_render_host(app, std::move(device), presents);
     install_perf(app);
     engine_input::install_input(app);

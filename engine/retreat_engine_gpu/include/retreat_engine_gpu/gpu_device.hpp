@@ -56,6 +56,11 @@ public:
     BindGroupLayoutId create_bind_group_layout(const BindGroupLayoutDesc& desc);
     BindGroupId create_bind_group(BindGroupLayoutId layout, std::span<const BindGroupEntry> entries);
     PipelineId create_pipeline(const PipelineDesc& desc);
+    /// For a shader the engine does not vouch for (a material file): a compile error does not reach `error()`, it is
+    /// reported by `pipeline_status`. Drawing with it before it is Ready is a programming error.
+    PipelineId create_checked_pipeline(const PipelineDesc& desc);
+    /// Where a checked pipeline stands (others are Ready). A destroyed handle is Failed.
+    [[nodiscard]] PipelineStatus pipeline_status(PipelineId id);
 
     void destroy(BufferId id);
     void destroy(TextureId id);

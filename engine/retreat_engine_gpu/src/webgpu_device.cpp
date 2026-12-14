@@ -153,11 +153,22 @@ struct Layout {
     BindGroupLayoutDesc desc{};
 };
 
+/// What the callbacks of one checked pipeline fill in; they can run after the pipeline was destroyed.
+struct PipelineCheck {
+    bool compiled = false;
+    bool built = false;
+    bool abandoned = false;
+    WGPURenderPipeline pipeline = nullptr;
+    std::string compile_errors;
+    std::string build_error;
+};
+
 struct Pipeline {
     WGPURenderPipeline pipeline = nullptr;
     std::vector<std::uint32_t> dynamic;  // per group: 1 when the layout has a dynamic binding
     std::uint32_t groups = 0;
     std::uint32_t vertex_buffers = 0;
+    std::shared_ptr<PipelineCheck> check{};
 };
 
 struct PresentState {
@@ -392,6 +403,38 @@ public:
     }
 
     void create_pipeline(std::uint32_t slot, const PipelineDesc& desc) override {
+        make_pipeline(slot, desc, nullptr);
+    }
+
+    void create_checked_pipeline(std::uint32_t slot, const PipelineDesc& desc) override {
+        make_pipeline(slot, desc, std::make_shared<PipelineCheck>());
+    }
+
+    [[nodiscard]] PipelineStatus pipeline_status(std::uint32_t slot) override {
+        Pipeline& pipeline = pipelines_[slot];
+        // Ready ones are asked about on every draw: no events are processed for them.
+        if (pipeline.check == nullptr || pipeline.pipeline != nullptr) {
+            return {};
+        }
+#ifndef __EMSCRIPTEN__
+        wgpuInstanceProcessEvents(instance_);
+#endif
+        PipelineCheck& check = *pipeline.check;
+        if (!check.compiled || !check.built) {
+            return {.state = PipelineState::Pending};
+        }
+        if (check.pipeline != nullptr) {
+            pipeline.pipeline = std::exchange(check.pipeline, nullptr);
+        }
+        if (pipeline.pipeline != nullptr) {
+            return {};
+        }
+        return {.state = PipelineState::Failed,
+                .message = check.compile_errors.empty() ? check.build_error : check.compile_errors};
+    }
+
+    /// `check` null: a shader the engine vouches for, whose errors go to the device's log.
+    void make_pipeline(std::uint32_t slot, const PipelineDesc& desc, const std::shared_ptr<PipelineCheck>& check) {
         std::vector<WGPUBindGroupLayout> group_layouts;
         Pipeline out;
         for (const BindGroupLayoutId id : desc.layouts) {
@@ -430,7 +473,8 @@ public:
         for (const TextureFormat format : desc.color_formats) {
             formats.push_back(format_of(format));
         }
-        out.pipeline = build_pipeline(desc.shader, layout, buffers, formats, desc);
+        out.check = check;
+        out.pipeline = build_pipeline(desc.shader, layout, buffers, formats, desc, check);
         wgpuPipelineLayoutRelease(layout);
         at_slot(pipelines_, slot) = std::move(out);
     }
@@ -464,7 +508,16 @@ public:
         }
     }
     void release_pipeline(std::uint32_t slot) override {
-        if (slot < pipelines_.size() && pipelines_[slot].pipeline != nullptr) {
+        if (slot >= pipelines_.size()) {
+            return;
+        }
+        if (const auto check = std::exchange(pipelines_[slot].check, nullptr)) {
+            check->abandoned = true;
+            if (check->pipeline != nullptr) {
+                wgpuRenderPipelineRelease(std::exchange(check->pipeline, nullptr));
+            }
+        }
+        if (pipelines_[slot].pipeline != nullptr) {
             wgpuRenderPipelineRelease(std::exchange(pipelines_[slot].pipeline, nullptr));
         }
     }
@@ -691,15 +744,84 @@ public:
     }
 
 private:
+    static WGPUCallbackMode check_callback_mode() {
+#ifdef __EMSCRIPTEN__
+        return WGPUCallbackMode_AllowSpontaneous;
+#else
+        return WGPUCallbackMode_AllowProcessEvents;
+#endif
+    }
+
+    /// A shared_ptr on the heap for a callback's userdata; `take_check` takes it back, once.
+    static void* give_check(const std::shared_ptr<PipelineCheck>& check) {
+        return std::make_unique<std::shared_ptr<PipelineCheck>>(check).release();  // NOLINT: owned by the callback
+    }
+    static std::shared_ptr<PipelineCheck> take_check(void* data) {
+        const std::unique_ptr<std::shared_ptr<PipelineCheck>> owned(static_cast<std::shared_ptr<PipelineCheck>*>(data));
+        return *owned;
+    }
+
+    /// The module inside an error scope (so a broken shader does not fail the device), with its errors collected.
+    WGPUShaderModule checked_module(const WGPUShaderModuleDescriptor& desc,
+                                    const std::shared_ptr<PipelineCheck>& check) {
+        wgpuDevicePushErrorScope(device_, WGPUErrorFilter_Validation);
+        WGPUShaderModule module = wgpuDeviceCreateShaderModule(device_, &desc);
+        WGPUPopErrorScopeCallbackInfo scope = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+        scope.mode = check_callback_mode();
+        scope.callback = [](WGPUPopErrorScopeStatus, WGPUErrorType, WGPUStringView, void*, void*) {};
+        wgpuDevicePopErrorScope(device_, scope);
+
+        WGPUCompilationInfoCallbackInfo info = WGPU_COMPILATION_INFO_CALLBACK_INFO_INIT;
+        info.mode = check_callback_mode();
+        info.callback = [](WGPUCompilationInfoRequestStatus status, const WGPUCompilationInfo* result, void* data,
+                           void*) {
+            const std::shared_ptr<PipelineCheck> found = take_check(data);
+            found->compiled = true;
+            if (status != WGPUCompilationInfoRequestStatus_Success || result == nullptr) {
+                return;
+            }
+            for (const WGPUCompilationMessage& message : std::span(result->messages, result->messageCount)) {
+                if (message.type == WGPUCompilationMessageType_Error) {
+                    found->compile_errors +=
+                        std::format("{}:{}: {}\n", message.lineNum, message.linePos, string_of(message.message));
+                }
+            }
+        };
+        info.userdata1 = give_check(check);
+        wgpuShaderModuleGetCompilationInfo(module, info);
+        return module;
+    }
+
+    void build_checked(const WGPURenderPipelineDescriptor& desc, const std::shared_ptr<PipelineCheck>& check) {
+        WGPUCreateRenderPipelineAsyncCallbackInfo info = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+        info.mode = check_callback_mode();
+        info.callback = [](WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline, WGPUStringView message,
+                           void* data, void*) {
+            const std::shared_ptr<PipelineCheck> found = take_check(data);
+            found->built = true;
+            if (status != WGPUCreatePipelineAsyncStatus_Success) {
+                found->build_error = string_of(message);
+            } else if (found->abandoned) {
+                wgpuRenderPipelineRelease(pipeline);
+            } else {
+                found->pipeline = pipeline;
+            }
+        };
+        info.userdata1 = give_check(check);
+        wgpuDeviceCreateRenderPipelineAsync(device_, &desc, info);
+    }
+
     WGPURenderPipeline build_pipeline(const ShaderSource& shader, WGPUPipelineLayout layout,
                                       const std::vector<WGPUVertexBufferLayout>& buffers,
-                                      const std::vector<WGPUTextureFormat>& formats, const PipelineDesc& desc) {
+                                      const std::vector<WGPUTextureFormat>& formats, const PipelineDesc& desc,
+                                      const std::shared_ptr<PipelineCheck>& check) {
         WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
         wgsl.code = view_of(shader.wgsl);
         WGPUShaderModuleDescriptor module_desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
         module_desc.nextInChain = &wgsl.chain;
         module_desc.label = view_of(shader.name);
-        WGPUShaderModule module = wgpuDeviceCreateShaderModule(device_, &module_desc);
+        WGPUShaderModule module =
+            check == nullptr ? wgpuDeviceCreateShaderModule(device_, &module_desc) : checked_module(module_desc, check);
 
         const std::optional<WGPUBlendState> blend = blend_of(desc.blend);
         std::vector<WGPUColorTargetState> targets;
@@ -739,7 +861,12 @@ private:
         pipeline.multisample.count = desc.samples;
         pipeline.depthStencil = desc.depth ? &depth : nullptr;
         pipeline.fragment = shader.has_fragment ? &fragment : nullptr;
-        WGPURenderPipeline created = wgpuDeviceCreateRenderPipeline(device_, &pipeline);
+        WGPURenderPipeline created = nullptr;
+        if (check == nullptr) {
+            created = wgpuDeviceCreateRenderPipeline(device_, &pipeline);
+        } else {
+            build_checked(pipeline, check);
+        }
         wgpuShaderModuleRelease(module);
         return created;
     }
@@ -748,7 +875,7 @@ private:
         PipelineDesc desc;
         desc.cull = CullMode::None;
         desc.shader = present_shader();
-        present_.pipeline = build_pipeline(desc.shader, nullptr, {}, {surface_format_}, desc);
+        present_.pipeline = build_pipeline(desc.shader, nullptr, {}, {surface_format_}, desc, nullptr);
         WGPUSamplerDescriptor sampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
         sampler.magFilter = WGPUFilterMode_Linear;
         sampler.minFilter = WGPUFilterMode_Linear;

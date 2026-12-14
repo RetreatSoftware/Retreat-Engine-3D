@@ -7,7 +7,10 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <set>
+#include <string_view>
 
+#include "material_shader_generated.hpp"
 #include "render_shaders_generated.hpp"
 #include "retreat_engine_render/culling.hpp"
 #include "shadows.hpp"
@@ -58,6 +61,7 @@ struct FrameData {
     glm::vec4 ambient;
     glm::vec4 counts;
     glm::vec4 atlas;
+    glm::vec4 time;
     std::array<SunData, max_suns> suns;
     std::array<CascadeData, max_cascades> cascades;
     std::array<LampData, max_lamps> lamps;
@@ -164,7 +168,7 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
     constexpr std::array<std::uint8_t, 4> white{255, 255, 255, 255};
     device.write_texture(white_, 0, white);
 
-    const VertexBufferLayout vertices{
+    const VertexBufferLayout& vertices = vertex_layout_ = {
         .stride = sizeof(Vertex),
         .attributes = {{.location = 0, .format = VertexFormat::Float32x3, .offset = offsetof(Vertex, position)},
                        {.location = 1, .format = VertexFormat::Float32x3, .offset = offsetof(Vertex, normal)},
@@ -176,7 +180,8 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                                         .format = VertexFormat::Float32x4,
                                         .offset = i * static_cast<std::uint32_t>(sizeof(glm::vec4))});
     }
-    const VertexBufferLayout skin{
+    instance_layout_ = instances;
+    const VertexBufferLayout& skin = skin_layout_ = {
         .stride = sizeof(SkinVertex),
         .attributes = {{.location = 12, .format = VertexFormat::Uint8x4, .offset = offsetof(SkinVertex, joints)},
                        {.location = 13, .format = VertexFormat::Float32x4, .offset = offsetof(SkinVertex, weights)}}};
@@ -384,7 +389,7 @@ std::uint32_t MeshScene::material_offset(const std::shared_ptr<const engine_asse
     const bool blend = asset->alpha_mode == AlphaMode::Blend;
     const MaterialData data{
         .color = {asset->base_color[0], asset->base_color[1], asset->base_color[2], asset->base_color[3]},
-        .emissive = {asset->emissive[0], asset->emissive[1], asset->emissive[2], 0.0F},
+        .emissive = {asset->emissive[0], asset->emissive[1], asset->emissive[2], asset->unlit ? 1.0F : 0.0F},
         .params = {asset->metallic, asset->roughness,
                    asset->alpha_mode == AlphaMode::Mask ? asset->alpha_cutoff : -1.0F, blend ? 1.0F : 0.0F}};
     std::uint32_t slot = 0;
@@ -479,7 +484,7 @@ std::map<const JointPalette*, std::uint32_t> MeshScene::write_palettes(std::span
 }
 
 void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const SceneLights& lights,
-                       std::span<const SceneItem> items) {
+                       std::span<const SceneItem> items, float seconds) {
     release_dead();
     stats_ = {};
     if (items.empty()) {
@@ -538,8 +543,17 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
     const auto [lamp_columns, lamp_rows] = lamp_atlas_tiles(shadowed.size());
     frame.atlas = {static_cast<float>(sun_columns), static_cast<float>(lamp_columns), static_cast<float>(lamp_rows),
                    0.0F};
+    frame.time = {seconds, 0.0F, 0.0F, 0.0F};
     device_.write_buffer(frame_uniform_, std::as_bytes(std::span<const FrameData, 1>(&frame, 1)));
     const std::map<const JointPalette*, std::uint32_t> palettes = write_palettes(items);
+
+    // Before the draws: taking over rebuilt pipelines destroys the old ones, which no draw may point at.
+    std::set<std::string_view> used;
+    for (const SceneItem& item : items) {
+        if (const auto found = shaders_.find(item.shader); found != shaders_.end() && used.insert(item.shader).second) {
+            advance(found->second);
+        }
+    }
 
     // One batch is one draw call: every item in it shares the mesh, the material and the pipeline.
     struct Batch {
@@ -612,6 +626,20 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
         if (!visible) {
             continue;
         }
+        // A material shader replaces the look once compiled (opaque only); the shadow stays that of the mesh.
+        if (const auto found = shaders_.find(item.shader); !item.shader.empty() && found != shaders_.end()) {
+            const Shader& shader = found->second;
+            if (shader.ready) {
+                Draw custom = draw;
+                custom.pipeline = shader.ready->at(skinned ? cull + 3 : cull);
+                custom.groups[2] = {.group = shader.group};
+                const auto number = static_cast<std::uint64_t>(std::distance(shaders_.begin(), found)) + 1;
+                opaque.at({cull + (number * 8), item.mesh->id, material.id, pose}, custom)
+                    .instances.push_back(instance);
+                ++stats_.visible;
+                continue;
+            }
+        }
         ++stats_.visible;
         if (!blend) {
             opaque.at({cull, item.mesh->id, material.id, pose}, draw).instances.push_back(instance);
@@ -661,6 +689,120 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
     for (const auto& [distance, index] : blended) {
         add(blended_batches[index].draw);
     }
+}
+
+void MeshScene::define_shader(const std::string& name, engine_gpu::ShaderSource source,
+                              engine_gpu::ShaderSource skinned, std::span<const std::byte> uniforms) {
+    Shader shader{.source = std::move(source), .skinned = std::move(skinned)};
+    // A uniform binding is a multiple of 16 bytes.
+    std::vector<std::byte> data(uniforms.begin(), uniforms.end());
+    data.resize(std::max<std::size_t>((data.size() + 15) / 16 * 16, 16));
+    shader.layout = device_.create_bind_group_layout(
+        {.bindings = {{.binding = 0, .type = BindingType::Uniform, .size = static_cast<std::uint32_t>(data.size())}}});
+    shader.uniforms = device_.create_buffer(BufferUsage::Uniform, std::span<const std::byte>(data));
+    const std::array<BindGroupEntry, 1> entries{BindGroupEntry{.binding = 0, .buffer = shader.uniforms}};
+    shader.group = device_.create_bind_group(shader.layout, entries);
+    shaders_.insert_or_assign(name, std::move(shader));
+}
+
+void MeshScene::build(Shader& shader) {
+    constexpr std::array<CullMode, 3> culls{CullMode::Back, CullMode::None, CullMode::Front};
+    if (shader.building) {
+        discard(*shader.building);
+    }
+    ShaderPipelines pipelines{};
+    for (std::size_t i = 0; i < pipelines.size(); ++i) {
+        const bool skinned = i >= culls.size();
+        engine_gpu::PipelineDesc desc{.shader = skinned ? shader.skinned : shader.source,
+                                      .vertex_buffers = {vertex_layout_, instance_layout_},
+                                      .layouts = {frame_layout_, material_layout_, shader.layout},
+                                      .color_formats = {scene_color_format},
+                                      .depth = DepthState{.format = scene_depth_format, .write = true},
+                                      .blend = BlendMode::Opaque,
+                                      .cull = culls.at(i % culls.size()),
+                                      .samples = scene_samples};
+        if (skinned) {
+            desc.vertex_buffers.push_back(skin_layout_);
+            desc.layouts.push_back(joint_layout_);
+        }
+        pipelines.at(i) = device_.create_checked_pipeline(desc);
+    }
+    shader.building = pipelines;
+    shader.started = true;
+    shader.status = {.state = engine_gpu::PipelineState::Pending};
+}
+
+void MeshScene::discard(const ShaderPipelines& pipelines) {
+    for (const engine_gpu::PipelineId id : pipelines) {
+        if (id) {
+            device_.destroy(id);
+        }
+    }
+}
+
+// Takes over the pipelines being built once all are ready, or drops them on the first failure.
+void MeshScene::advance(Shader& shader) {
+    if (!shader.started) {
+        build(shader);
+    }
+    if (!shader.building) {
+        return;
+    }
+    bool pending = false;
+    for (const engine_gpu::PipelineId id : *shader.building) {
+        const engine_gpu::PipelineStatus status = device_.pipeline_status(id);
+        if (status.state == engine_gpu::PipelineState::Failed) {
+            shader.status = status;
+            discard(*shader.building);
+            shader.building.reset();
+            return;
+        }
+        pending = pending || status.state == engine_gpu::PipelineState::Pending;
+    }
+    if (pending) {
+        return;
+    }
+    if (shader.ready) {
+        discard(*shader.ready);
+    }
+    shader.ready = std::exchange(shader.building, std::nullopt);
+    shader.status = {};
+}
+
+namespace {
+
+/// A material's file followed by what the build appended to it, taken from the plain material built the same way.
+std::string with_engine_code(const std::string& wgsl, const engine_gpu::ShaderSource& built) {
+    return wgsl + "\n" + built.wgsl.substr(built.wgsl.find("// What the mesh shaders share"));
+}
+
+}  // namespace
+
+void MeshScene::reload_shader(const std::string& name, const std::string& wgsl) {
+    const auto found = shaders_.find(name);
+    if (found == shaders_.end()) {
+        return;
+    }
+    Shader& shader = found->second;
+    std::string composed = with_engine_code(wgsl, material_plain_shader());
+    if (composed == shader.source.wgsl) {
+        return;
+    }
+    shader.source.wgsl = std::move(composed);
+    shader.skinned.wgsl = with_engine_code(wgsl, material_plain_skinned_shader());
+    // A material nobody has used yet is compiled when somebody does.
+    if (found->second.started) {
+        build(found->second);
+    }
+}
+
+engine_gpu::PipelineStatus MeshScene::shader_status(const std::string& name) {
+    const auto found = shaders_.find(name);
+    if (found == shaders_.end()) {
+        return {.state = engine_gpu::PipelineState::Failed, .message = "no material shader `" + name + "`"};
+    }
+    advance(found->second);
+    return found->second.status;
 }
 
 }  // namespace retreat::engine_render

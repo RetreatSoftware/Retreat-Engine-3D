@@ -24,6 +24,7 @@
 
 #include "bridge.hpp"
 #include "host.hpp"
+#include "retreat_engine_assets/hot_reload.hpp"
 #include "retreat_engine_core/launch_options.hpp"
 #include "retreat_engine_input/input.hpp"
 #include "retreat_engine_platform/platform.hpp"
@@ -290,6 +291,8 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
             if (!host) {
                 code = fail(1, "launch: " + host.error());
             } else {
+                // Watched for hot reload (textures and material shaders).
+                (*host)->app().world().insert_resource(engine_assets::AssetFolder{.path = utf8_text(folder)});
                 const auto wait = engine_core::LaunchOptions::headless_frame_wait(options->commands_file.has_value(),
                                                                                   options->real_time);
                 if (window != nullptr) {

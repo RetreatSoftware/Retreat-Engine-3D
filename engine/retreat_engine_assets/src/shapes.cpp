@@ -1,5 +1,6 @@
 #include "retreat_engine_assets/shapes.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
@@ -103,6 +104,84 @@ std::shared_ptr<const MeshAsset> sphere_mesh(float radius) {
 
 std::shared_ptr<const MeshAsset> capsule_mesh(float half_height, float radius) {
     return round_mesh(half_height, radius);
+}
+
+std::shared_ptr<const MeshAsset> disc_mesh(float radius, float inner_radius) {
+    constexpr std::uint32_t segments = 32;  // Bevy's Circle and Annulus
+    auto mesh = std::make_shared<MeshAsset>();
+    const bool ring = inner_radius > 0.0F;
+    const auto add = [&mesh](float x, float z) {
+        mesh->vertices.push_back(
+            {.position = {x, 0.0F, z}, .normal = {0.0F, 1.0F, 0.0F}, .uv = {}, .color = {1.0F, 1.0F, 1.0F, 1.0F}});
+    };
+    if (!ring) {
+        add(0.0F, 0.0F);
+    }
+    for (std::uint32_t i = 0; i < segments; ++i) {
+        const float angle = 2.0F * std::numbers::pi_v<float> * static_cast<float>(i) / segments;
+        const float x = std::cos(angle);
+        const float z = -std::sin(angle);  // counterclockwise seen from above
+        add(x * radius, z * radius);
+        if (ring) {
+            add(x * inner_radius, z * inner_radius);
+        }
+    }
+    for (std::uint32_t i = 0; i < segments; ++i) {
+        const std::uint32_t next = (i + 1) % segments;
+        if (ring) {
+            for (const std::uint32_t index : {i * 2, next * 2, next * 2 + 1, i * 2, next * 2 + 1, i * 2 + 1}) {
+                mesh->indices.push_back(index);
+            }
+        } else {
+            for (const std::uint32_t index : {0U, i + 1, next + 1}) {
+                mesh->indices.push_back(index);
+            }
+        }
+    }
+    return mesh;
+}
+
+std::shared_ptr<const MeshAsset> crystal_mesh() {
+    // How far out each of the six corners sits, uneven on purpose, so the facets catch the light differently.
+    constexpr std::array<float, 6> reach{1.0F, 0.84F, 0.96F, 0.8F, 1.0F, 0.88F};
+    constexpr float base_share = 0.82F;  // the base ring's width as a share of the shoulder ring's
+    constexpr float shoulder_y = 0.12F;  // where the straight sides end and the tip starts
+    const Vec3 tip{0.05F, 0.5F, -0.04F};
+    const auto corner = [&reach](std::size_t i, float y, float share) {
+        const float angle = static_cast<float>(i) * 2.0F * std::numbers::pi_v<float> / 6.0F;
+        const float out = 0.5F * share * reach[i];
+        return Vec3{std::cos(angle) * out, y, std::sin(angle) * out};
+    };
+    auto mesh = std::make_shared<MeshAsset>();
+    const auto triangle = [&mesh](Vec3 a, Vec3 b, Vec3 c) {
+        const Vec3 centre = (a + b + c) * (1.0F / 3.0F);
+        // Out of the shard: away from its axis, and down for the bottom cap.
+        const Vec3 inside{0.0F, std::clamp(centre.y, -0.45F, 0.45F), 0.0F};
+        Vec3 normal = coresdk_math::normalize_or(coresdk_math::cross(b - a, c - a), {0.0F, 1.0F, 0.0F});
+        if (coresdk_math::dot(normal, centre - inside) < 0.0F) {
+            std::swap(b, c);
+            normal = -normal;
+        }
+        for (const Vec3 point : {a, b, c}) {
+            mesh->indices.push_back(static_cast<std::uint32_t>(mesh->vertices.size()));
+            mesh->vertices.push_back({.position = {point.x, point.y, point.z},
+                                      .normal = {normal.x, normal.y, normal.z},
+                                      .uv = {},
+                                      .color = {1.0F, 1.0F, 1.0F, 1.0F}});
+        }
+    };
+    for (std::size_t i = 0; i < 6; ++i) {
+        const std::size_t next = (i + 1) % 6;
+        const Vec3 base = corner(i, -0.5F, base_share);
+        const Vec3 base_next = corner(next, -0.5F, base_share);
+        const Vec3 shoulder = corner(i, shoulder_y, 1.0F);
+        const Vec3 shoulder_next = corner(next, shoulder_y, 1.0F);
+        triangle(base, base_next, shoulder_next);
+        triangle(base, shoulder_next, shoulder);
+        triangle(shoulder, shoulder_next, tip);
+        triangle(base_next, base, {0.0F, -0.5F, 0.0F});
+    }
+    return mesh;
 }
 
 std::shared_ptr<const MaterialAsset> plain_material(float red, float green, float blue) {

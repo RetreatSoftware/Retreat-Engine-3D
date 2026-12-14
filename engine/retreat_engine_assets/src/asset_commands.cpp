@@ -10,7 +10,9 @@
 #include "retreat_engine_api/float_text.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_assets/art_zones.hpp"
+#include "retreat_engine_assets/hot_reload.hpp"
 #include "retreat_engine_assets/prefab.hpp"
+#include "retreat_engine_assets/shader_materials.hpp"
 #include "retreat_engine_core/asset_paths.hpp"
 #include "retreat_engine_core/engine_log.hpp"
 #include "retreat_engine_core/pending_work.hpp"
@@ -52,10 +54,18 @@ struct PendingTexture {
     std::uint64_t epoch = 0;
 };
 
+struct PendingReload {
+    std::shared_ptr<TextureAsset> texture{};
+    /// The texture's version when the wait began.
+    std::uint32_t version = 0;
+    std::uint64_t epoch = 0;
+};
+
 /// A resource.
 struct PendingAssets {
     std::vector<PendingModel> models{};
     std::vector<PendingTexture> textures{};
+    std::vector<PendingReload> reloads{};
 };
 
 CommandResult model_spawn_command(World& world, const CommandArgs& args) {
@@ -105,7 +115,8 @@ std::expected<std::vector<Entity>, engine_api::CommandError> material_targets(Wo
     while (!to_visit.empty()) {
         const Entity entity = to_visit.back();
         to_visit.pop_back();
-        if (world.has<MeshRenderer>(entity)) {
+        const auto* renderer = world.try_get<const MeshRenderer>(entity);
+        if (renderer != nullptr && renderer->shader.empty()) {
             targets.push_back(entity);
         }
         const std::vector<Entity> children = world.children_of(entity);
@@ -198,6 +209,118 @@ CommandResult set_texture_command(World& world, const CommandArgs& args) {
     return CommandOutcome::proceed();
 }
 
+/// Every mesh entity at or below `name`, shader materials included.
+std::expected<std::vector<Entity>, engine_api::CommandError> shader_targets(World& world, const CommandArgs& args,
+                                                                            const std::string& name) {
+    const auto root = engine_api::find_unique_entity_by_name(world, args, name);
+    if (!root) {
+        return std::unexpected(root.error());
+    }
+    std::vector<Entity> targets;
+    std::vector<Entity> to_visit{*root};
+    while (!to_visit.empty()) {
+        const Entity entity = to_visit.back();
+        to_visit.pop_back();
+        if (world.has<MeshRenderer>(entity)) {
+            targets.push_back(entity);
+        }
+        const std::vector<Entity> children = world.children_of(entity);
+        to_visit.insert(to_visit.end(), children.rbegin(), children.rend());
+    }
+    if (targets.empty()) {
+        return std::unexpected(args.failure("entity `" + name + "` and its children have no mesh to put a shader on"));
+    }
+    return targets;
+}
+
+CommandResult shader_apply_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(2); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto name = args.parse<std::string>(0, "name");
+    if (!name) {
+        return std::unexpected(name.error());
+    }
+    const auto material = args.parse<std::string>(1, "material");
+    if (!material) {
+        return std::unexpected(material.error());
+    }
+    auto& registry = world.resource<ShaderMaterialRegistry>();
+    if (!registry.materials.contains(*material)) {
+        std::string known;
+        for (const auto& [registered, desc] : registry.materials) {
+            known += (known.empty() ? "" : ", ") + registered;
+        }
+        return std::unexpected(args.failure("unknown shader material `" + *material + "`; registered: " + known));
+    }
+    const auto targets = shader_targets(world, args, *name);
+    if (!targets) {
+        return std::unexpected(targets.error());
+    }
+    for (const Entity target : *targets) {
+        world.get<MeshRenderer>(target).shader = *material;
+    }
+    if (registry.draws) {
+        auto& pending = world.resource<PendingCommandWork>();
+        pending.start();
+        registry.awaiting.push_back({.material = *material, .epoch = pending.epoch()});
+    }
+    return CommandOutcome::proceed();
+}
+
+CommandResult wait_for_reload_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(1); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto path = args.parse<std::string>(0, "path");
+    if (!path) {
+        return std::unexpected(path.error());
+    }
+    const auto& server = world.resource<AssetServer>();
+    const auto location =
+        engine_core::resolve_asset_location(*path, "PNG texture", texture_extensions, server.has_file_system());
+    if (!location) {
+        return std::unexpected(args.failure(location.error().message));
+    }
+    const std::shared_ptr<TextureAsset> texture = server.held_texture(location->path);
+    if (texture == nullptr) {
+        return std::unexpected(args.failure("texture `" + *path +
+                                            "` is not loaded, so it cannot be reloaded; use it first (e.g. "
+                                            "material.set_texture)"));
+    }
+    auto& pending = world.resource<PendingCommandWork>();
+    pending.start();
+    world.resource<PendingAssets>().reloads.push_back(
+        {.texture = texture, .version = texture->version, .epoch = pending.epoch()});
+    return CommandOutcome::proceed();
+}
+
+/// Frames between two looks at the watched files.
+constexpr std::uint32_t watch_interval = 15;
+
+struct TextureWatch {  // NOLINT(bugprone-exception-escape): MSVC's std::map and std::set allocate when moved
+    FileStamps stamps;
+    std::uint32_t frame = 0;
+};
+
+void watch_textures(World& world) {
+    const auto* folder = world.try_resource<const AssetFolder>();
+    if (folder == nullptr) {
+        return;
+    }
+    auto& watch = world.resource<TextureWatch>();
+    if (++watch.frame < watch_interval) {
+        return;
+    }
+    watch.frame = 0;
+    auto& server = world.resource<AssetServer>();
+    for (const std::string& path : server.texture_paths()) {
+        if (watch.stamps.changed(asset_file(*folder, path))) {
+            server.reload_texture(path);
+        }
+    }
+}
+
 std::string load_failure(const std::string& subject, std::string_view error) {
     return subject + " (relative paths start in the app's assets folder): " + std::string(error);
 }
@@ -250,6 +373,15 @@ void apply_loads(World& world) {
         }
         return true;
     });
+    std::erase_if(waiting.reloads, [&](const PendingReload& reload) {
+        if (reload.texture->version == reload.version) {
+            return false;
+        }
+        if (current(reload.epoch)) {
+            pending.finish();
+        }
+        return true;
+    });
 }
 
 // Only an empty name is refused, and these all start with the model's.
@@ -293,6 +425,12 @@ void install_once(engine_api::App& app, std::unique_ptr<AssetBackend> backend, b
     World& world = app.world();
     world.insert_resource(AssetServer(std::move(backend), has_file_system));
     world.init_resource<PendingAssets>();
+    world.init_resource<ShaderMaterialRegistry>();
+    world.init_resource<TextureWatch>();
+    engine_api::register_command(app, "shader.apply", "shader.apply <name> <material>", &shader_apply_command);
+    engine_api::register_command(app, "texture.wait_for_reload", "texture.wait_for_reload <path>",
+                                 &wait_for_reload_command);
+    app.add_system(engine_api::Schedule::PreUpdate, engine_api::system_desc("assets.watch_textures", &watch_textures));
     engine_api::register_command(app, "model.spawn", "model.spawn <name> <path> <x> <y> <z> <scale>",
                                  &model_spawn_command);
     engine_api::register_command(app, "material.set_color", "material.set_color <name> <red> <green> <blue>",
@@ -335,6 +473,14 @@ std::expected<Entity, std::string> spawn_model(World& world, std::string_view na
 
 bool is_model_loading(World& world, Entity entity) {
     return world.has<LoadingModel>(entity);
+}
+
+void register_shader_material(engine_api::App& app, const std::string& name, ShaderMaterialDesc desc) {
+    World& world = app.world();
+    world.init_resource<ShaderMaterialRegistry>();
+    if (!world.resource<ShaderMaterialRegistry>().materials.emplace(name, std::move(desc)).second) {
+        throw engine_api::FatalError("shader material `" + name + "` is registered twice; give each its own name");
+    }
 }
 
 void instantiate_model(World& world, Entity root, std::string_view name,

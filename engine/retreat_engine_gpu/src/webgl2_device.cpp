@@ -61,6 +61,8 @@ struct Pipeline {
     std::optional<DepthState> depth{};
     BlendMode blend = BlendMode::Opaque;
     CullMode cull = CullMode::Back;
+    /// A checked pipeline that did not compile; empty when it did.
+    std::string failure{};
 };
 
 template <typename T>
@@ -254,12 +256,38 @@ public:
     }
 
     void create_pipeline(std::uint32_t slot, const PipelineDesc& desc) override {
+        std::string problems;
+        make_pipeline(slot, desc, problems);
+        if (!problems.empty()) {
+            fail(problems);
+        }
+    }
+
+    void create_checked_pipeline(std::uint32_t slot, const PipelineDesc& desc) override {
+        std::string problems;
+        make_pipeline(slot, desc, problems);
+        pipelines_[slot].failure = problems;
+    }
+
+    [[nodiscard]] PipelineStatus pipeline_status(std::uint32_t slot) override {
+        const std::string& failure = pipelines_[slot].failure;
+        if (failure.empty()) {
+            return {};
+        }
+        return {.state = PipelineState::Failed, .message = failure};
+    }
+
+    void make_pipeline(std::uint32_t slot, const PipelineDesc& desc, std::string& problems) {
         Pipeline pipeline;
         pipeline.vertex_buffers = desc.vertex_buffers;
         pipeline.depth = desc.depth;
         pipeline.blend = desc.blend;
         pipeline.cull = desc.cull;
-        pipeline.program = link(desc.shader);
+        pipeline.program = link(desc.shader, problems);
+        if (!problems.empty()) {
+            at_slot(pipelines_, slot) = std::move(pipeline);
+            return;
+        }
         glUseProgram(pipeline.program);
         for (const GlslUniform& uniform : desc.shader.glsl_uniforms) {
             const auto binding = std::ranges::find_if(desc.shader.bindings, [&](const ShaderBinding& candidate) {
@@ -422,7 +450,7 @@ private:
         }
     }
 
-    GLuint compile(GLenum stage, const std::string& source, const std::string& name) {
+    static GLuint compile(GLenum stage, const std::string& source, const std::string& name, std::string& problems) {
         const GLuint shader = glCreateShader(stage);
         const char* text = source.c_str();
         glShaderSource(shader, 1, &text, nullptr);
@@ -432,14 +460,14 @@ private:
         if (compiled != GL_TRUE) {
             std::array<char, 1024> log{};
             glGetShaderInfoLog(shader, log.size(), nullptr, log.data());
-            fail("shader `" + name + "` does not compile: " + log.data());
+            problems += "shader `" + name + "` does not compile (lines are of its GLSL translation): " + log.data();
         }
         return shader;
     }
 
-    GLuint link(const ShaderSource& source) {
-        const GLuint vertex = compile(GL_VERTEX_SHADER, source.glsl_vertex, source.name);
-        const GLuint fragment = compile(GL_FRAGMENT_SHADER, source.glsl_fragment, source.name);
+    static GLuint link(const ShaderSource& source, std::string& problems) {
+        const GLuint vertex = compile(GL_VERTEX_SHADER, source.glsl_vertex, source.name, problems);
+        const GLuint fragment = compile(GL_FRAGMENT_SHADER, source.glsl_fragment, source.name, problems);
         const GLuint program = glCreateProgram();
         glAttachShader(program, vertex);
         glAttachShader(program, fragment);
@@ -451,7 +479,7 @@ private:
         if (linked != GL_TRUE) {
             std::array<char, 1024> log{};
             glGetProgramInfoLog(program, log.size(), nullptr, log.data());
-            fail("shader `" + source.name + "` does not link: " + log.data());
+            problems += "shader `" + source.name + "` does not link: " + log.data();
         }
         return program;
     }
@@ -635,7 +663,11 @@ private:
 
     void create_present() {
         const ShaderSource source = present_shader();
-        present_program_ = link(source);
+        std::string problems;
+        present_program_ = link(source, problems);
+        if (!problems.empty()) {
+            fail(problems);
+        }
         glUseProgram(present_program_);
         for (const GlslUniform& uniform : source.glsl_uniforms) {
             const GLuint block = glGetUniformBlockIndex(present_program_, uniform.name.c_str());
