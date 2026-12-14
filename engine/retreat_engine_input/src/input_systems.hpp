@@ -15,12 +15,6 @@ struct PendingKeyReleases {  // NOLINT(bugprone-exception-escape): moving a std:
     std::set<engine_api::InputKey> keys;
 };
 
-// Mouse buttons whose press started on a UI element: not held until released, so clicking an inventory item never
-// also swings the weapon.
-struct MouseButtonsCapturedByUi {  // NOLINT(bugprone-exception-escape): moving a std::set or std::map may allocate
-    std::set<engine_api::InputKey> buttons;
-};
-
 // Where the scripted pointer last moved (the queued events apply a frame later).
 struct ScriptPointer {
     std::optional<std::pair<float, float>> position;

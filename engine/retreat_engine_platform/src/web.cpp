@@ -31,6 +31,7 @@
 #include "retreat_engine_input/input.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "retreat_engine_platform/render_host.hpp"
+#include "retreat_engine_ui/ui.hpp"
 #include "sdl_input.hpp"
 
 // NOLINTBEGIN: JavaScript bodies, not C++ (clang-format would split `!==` and `...` here)
@@ -124,6 +125,27 @@ EM_JS(char*, js_asset_error, (int id), { return stringToNewUTF8(Module.retreatAs
 EM_JS(void, js_asset_copy, (int id, unsigned char* target),
       { HEAPU8.set(Module.retreatAssets.get(id).bytes, target); });
 EM_JS(void, js_asset_forget, (int id), { Module.retreatAssets.delete(id); });
+// The page's <input> over each text field (window.__retreatText, index_cpp.html).
+EM_JS(void, js_text_begin, (), {
+    if (typeof window !== "undefined" && window.__retreatText) window.__retreatText.begin();
+});
+EM_JS(void, js_text_field,
+      (const char* key, float left, float top, float width, float height, const char* text, int max_chars,
+       int focused),
+      {
+          if (typeof window !== "undefined" && window.__retreatText) {
+              window.__retreatText.field(UTF8ToString(key), left, top, width, height, UTF8ToString(text), max_chars,
+                                         focused !== 0);
+          }
+      });
+EM_JS(void, js_text_end, (), {
+    if (typeof window !== "undefined" && window.__retreatText) window.__retreatText.end();
+});
+// The oldest thing the player did with an input, as "<kind 0-3><key>\n<text>"; null when there is none.
+EM_JS(char*, js_text_next, (), {
+    const event = typeof window !== "undefined" && window.__retreatText && window.__retreatText.next();
+    return event ? stringToNewUTF8(event) : 0;
+});
 // clang-format on
 // NOLINTEND
 
@@ -241,6 +263,29 @@ void fail_startup(const std::string& message) {
         .kind = engine_core::ScriptProgress::Kind::Failed, .last_line = 0, .failure = message}));
 }
 
+void read_page_fields(engine_api::World& world) {
+    for (char* raw = js_text_next(); raw != nullptr; raw = js_text_next()) {
+        const std::string event = take_string(raw);
+        const std::size_t line = event.find('\n');
+        if (event.empty() || line == std::string::npos || event[0] < '0' || event[0] > '3') {
+            continue;
+        }
+        const std::string_view all = event;
+        engine_ui::apply_page_field_event(world, static_cast<engine_ui::PageFieldEvent>(event[0] - '0'),
+                                          all.substr(1, line - 1), all.substr(line + 1));
+    }
+}
+
+// JavaScript cannot run between the events read above and this, so the page never gets text older than its own.
+void show_page_fields(engine_api::World& world) {
+    js_text_begin();
+    for (const engine_ui::PageTextField& field : engine_ui::page_text_fields(world)) {
+        js_text_field(field.key.c_str(), field.rect.left, field.rect.top, field.rect.width, field.rect.height,
+                      field.text.c_str(), static_cast<int>(field.max_chars), field.focused ? 1 : 0);
+    }
+    js_text_end();
+}
+
 void frame(void* /*unused*/) {
     WebApp& app = web_app();
     const double now = emscripten_get_now();
@@ -252,11 +297,13 @@ void frame(void* /*unused*/) {
         world.resource<engine_input::PointerFacts>() =
             engine_input::PointerFacts{.has_window = true, .locked = js_pointer_locked() != 0};
         static_cast<void>(poll_sdl_input(world));  // a page is closed by the browser, not by an event
+        read_page_fields(world);
         if (js_take_canvas_blur() != 0) {
             world.resource<engine_input::PendingInputEvents>().events.emplace_back(engine_input::FocusLostEvent{});
         }
         app.host->frame(static_cast<engine_api::DurationNs>(delta_ms * 1'000'000.0));
         apply_cursor_request(world, app.window);
+        show_page_fields(world);
     } catch (const std::exception& error) {
         // A fatal error ends the page's app, but the page keeps answering `status()` with the reason.
         emscripten_cancel_main_loop();
@@ -280,6 +327,7 @@ void start_if_ready() {
         return;
     }
     app.host = std::move(*host);
+    engine_ui::use_page_text_fields(app.host->app().world());
     // The canvas's size now; later changes arrive as SDL window events (poll_sdl_input).
     const auto [width, height] = window_size();
     resize_render(app.host->app().world(), width, height);

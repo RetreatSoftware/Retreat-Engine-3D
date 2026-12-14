@@ -50,6 +50,10 @@ struct UiButtonEntry {
     [[nodiscard]] bool operator==(const UiButtonEntry&) const = default;
 };
 
+// A text field's text and the space between its edge and the text, in logical pixels.
+inline constexpr float field_text_size = 16.0F;
+inline constexpr float field_padding = 8.0F;
+
 struct UiTextField {
     std::string id;
     std::string placeholder;

@@ -7,6 +7,11 @@
 #include <format>
 #include <utility>
 
+#include "grid_view.hpp"
+#include "retreat_engine_api/ui_grid.hpp"
+#include "text_edit.hpp"
+#include "view_parts.hpp"
+
 namespace retreat::engine_ui {
 namespace {
 
@@ -19,6 +24,10 @@ using engine_api::PanelLayout;
 using engine_api::SrgbColor;
 using engine_api::UiRect;
 using engine_api::UiTheme;
+using parts::at;
+using parts::background;
+using parts::element;
+using parts::text;
 
 constexpr float crosshair_thickness = 2.0F;
 
@@ -26,37 +35,37 @@ UiRect box_of(float left, float top, float width, float height) {
     return {.left = left, .top = top, .width = width, .height = height};
 }
 
-std::string at(const UiRect& rect) {
-    return std::format("position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;", rect.left, rect.top, rect.width,
-                       rect.height);
-}
-
 UiRect grown(const UiRect& rect, float by) {
     return box_of(rect.left - by, rect.top - by, rect.width + 2.0F * by, rect.height + 2.0F * by);
-}
-
-std::string background(const SrgbColor& color) {
-    return std::format("background-color:{};", css_color(color));
-}
-
-ViewNode element(std::string key, std::string classes, std::string style) {
-    ViewNode node;
-    node.key = std::move(key);
-    node.classes = std::move(classes);
-    node.style = std::move(style);
-    return node;
-}
-
-ViewNode text(std::string key, std::string classes, std::string style, std::string content) {
-    ViewNode span = element(std::move(key), std::move(classes), std::move(style));
-    span.text = std::move(content);
-    return span;
 }
 
 // A line just outside a positioned box of the parent: `around` is the box's border width.
 ViewNode outline_inside(std::string key, float around, float width) {
     const float out = -(around + width);
     return element(std::move(key), "boxline", std::format("left:{0}px;top:{0}px;right:{0}px;bottom:{0}px;", out));
+}
+
+// The field's box with its text (the hint while empty), and the caret between the text before and after it.
+ViewNode text_field(const ViewInput& input, const std::string& panel, const engine_api::UiTextField& field,
+                    const UiRect& rect) {
+    const bool focused = input.fields.focused == std::pair(panel, field.id);
+    const std::string content = input.fields.text(panel, field.id);
+    // Text too long for the box keeps its end, where typing happens, in view.
+    const bool long_text = focused && engine_api::ui_text_width(content, engine_api::field_text_size) >
+                                          rect.width - 2.0F * engine_api::field_padding;
+    ViewNode box = element("field/" + field.id,
+                           std::string("field") + (focused ? " focused" : "") + (long_text ? " long" : ""), at(rect));
+    const bool caret = focused && input.draw_caret;
+    const std::size_t split = caret ? clamp_caret(content, input.caret) : content.size();
+    box.children.push_back(text("before", "ftext", "", content.substr(0, split)));
+    if (caret) {
+        box.children.push_back(element("caret", "caret", ""));
+    }
+    box.children.push_back(text("after", "ftext", "", content.substr(split)));
+    if (content.empty()) {
+        box.children.push_back(text("hint", "ftext hint", "", field.placeholder));
+    }
+    return box;
 }
 
 void add_panel(const ViewInput& input, const std::string& id, const PanelLayout& layout, ViewNode& root) {
@@ -99,6 +108,11 @@ void add_panel(const ViewInput& input, const std::string& id, const PanelLayout&
         ViewNode box = element("title", plaque ? "plaque center" : "center", at(*layout.title));
         box.children.push_back(text("text", "title", std::format("font-size:{}px;", size), input.label(*panel->title)));
         group.children.push_back(std::move(box));
+    }
+    for (const engine_api::UiSlot& slot : layout.fields) {
+        if (const auto field = input.panels.text_field(id, slot.id)) {
+            group.children.push_back(text_field(input, id, *field, slot.rect));
+        }
     }
     const std::vector<engine_api::UiButtonEntry> entries = input.panels.visible_entries(id);
     for (std::size_t i = 0; i < entries.size() && i < layout.buttons.size(); ++i) {
@@ -328,6 +342,8 @@ ViewNode build_view(const ViewInput& input) {
             add_panel(input, id, layout, root);
         }
     }
+    // Item windows stay above everything.
+    add_grids(input, root);
     return root;
 }
 

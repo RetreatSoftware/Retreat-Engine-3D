@@ -192,10 +192,9 @@ std::expected<UiImage, std::string> decode_png(std::span<const std::uint8_t> byt
 }  // namespace
 
 struct UiRuntime::State {
-    State(engine_gpu::GpuDevice& device, AssetReader reader)
-        : assets(std::move(reader)), render(device, [this](std::string_view name) { return image(name); }) {}
+    explicit State(engine_gpu::GpuDevice& device)
+        : render(device, [this](std::string_view name) { return image(name); }) {}
 
-    AssetReader assets;
     SystemInterface system;
     NoFiles files;
     Clicks clicks;
@@ -205,6 +204,7 @@ struct UiRuntime::State {
     Live root;
     UiTheme theme;
     std::map<std::string, UiImage, std::less<>> images;           // by the name a stylesheet gives them
+    std::map<std::string, UiImage, std::less<>> icons;            // item images, kept across themes
     std::map<std::string, std::vector<std::uint8_t>> font_files;  // RmlUi reads them while it runs
     std::map<std::pair<std::string, int>, std::string> families;  // (path, weight) -> family
     std::uint32_t width = 1280;
@@ -213,12 +213,19 @@ struct UiRuntime::State {
 
     // The image a stylesheet or style names, made or already loaded.
     const UiImage* image(std::string_view name);
-    std::expected<std::string, std::string> family(const std::string& path, int weight);
+    std::expected<std::string, std::string> family(const std::string& path, int weight, const AssetReader& assets);
 };
 
 const UiImage* UiRuntime::State::image(std::string_view name) {
     if (const auto found = images.find(name); found != images.end()) {
         return &found->second;
+    }
+    if (const auto found = icons.find(name); found != icons.end()) {
+        return &found->second;
+    }
+    if (name == window_shadow_image_name && theme.window.shadow) {
+        ShadowImage shadow = box_shadow_image(*theme.window.shadow, theme.window.radius, shadow_blur, shadow_spread);
+        return &images.emplace(std::string(name), std::move(shadow.image)).first->second;
     }
     if (name == shadow_image_name && theme.menu.shadow) {
         ShadowImage shadow = box_shadow_image(*theme.menu.shadow, theme.menu.radius, shadow_blur, shadow_spread);
@@ -245,7 +252,8 @@ const UiImage* UiRuntime::State::image(std::string_view name) {
     return &images.emplace(std::string(name), diamond_image(size, diamond, art, slice)).first->second;
 }
 
-std::expected<std::string, std::string> UiRuntime::State::family(const std::string& path, int weight) {
+std::expected<std::string, std::string> UiRuntime::State::family(const std::string& path, int weight,
+                                                                 const AssetReader& assets) {
     if (path.empty()) {
         return std::string(default_font_family);
     }
@@ -274,12 +282,12 @@ std::expected<std::string, std::string> UiRuntime::State::family(const std::stri
     return name;
 }
 
-UiRuntime::UiRuntime(engine_gpu::GpuDevice& device, AssetReader assets) {
+UiRuntime::UiRuntime(engine_gpu::GpuDevice& device) {
     if (runtime_exists) {
         throw engine_api::FatalError(
             "engine.ui: only one app that draws UI may exist at a time (RmlUi is process-wide)");
     }
-    state_ = std::make_unique<State>(device, std::move(assets));
+    state_ = std::make_unique<State>(device);
     Rml::SetSystemInterface(&state_->system);
     Rml::SetFileInterface(&state_->files);
     Rml::SetRenderInterface(&state_->render);
@@ -310,7 +318,7 @@ UiRuntime::~UiRuntime() {
     runtime_exists = false;
 }
 
-std::expected<void, std::string> UiRuntime::apply_theme(const UiTheme& theme) {
+std::expected<void, std::string> UiRuntime::apply_theme(const UiTheme& theme, const AssetReader& files) {
     State& s = *state_;
     std::map<std::string, UiImage, std::less<>> images;
     ImageSizes sizes;
@@ -321,7 +329,7 @@ std::expected<void, std::string> UiRuntime::apply_theme(const UiTheme& theme) {
                             "the game's assets folder or fix UiTheme",
                             path, why));
         };
-        const auto bytes = s.assets(path);
+        const auto bytes = files(path);
         if (!bytes) {
             return failed(bytes.error());
         }
@@ -332,11 +340,11 @@ std::expected<void, std::string> UiRuntime::apply_theme(const UiTheme& theme) {
         sizes.emplace(path, std::pair(image->width, image->height));
         images.emplace(std::string(asset_image_prefix) + path, *std::move(image));
     }
-    const auto title = s.family(theme.title_font, static_cast<int>(std::lround(theme.title_weight)));
+    const auto title = s.family(theme.title_font, static_cast<int>(std::lround(theme.title_weight)), files);
     if (!title) {
         return std::unexpected(title.error());
     }
-    const auto body = s.family(theme.body_font, 400);
+    const auto body = s.family(theme.body_font, 400, files);
     if (!body) {
         return std::unexpected(body.error());
     }
@@ -376,6 +384,15 @@ void UiRuntime::sync(const ViewNode& view, std::uint32_t width, std::uint32_t he
     s.context->Update();
 }
 
+std::expected<void, std::string> UiRuntime::add_icon(const std::string& path, std::span<const std::uint8_t> png) {
+    auto image = decode_png(png);
+    if (!image) {
+        return std::unexpected(image.error());
+    }
+    state_->icons.insert_or_assign(std::string(asset_image_prefix) + path, *std::move(image));
+    return {};
+}
+
 void UiRuntime::draw(engine_render::Renderer& renderer) {
     State& s = *state_;
     s.render.begin_frame(s.width, s.height);
@@ -400,16 +417,6 @@ void UiRuntime::pointer_button(bool down) {
 void UiRuntime::pointer_leave() {
     state_->pointer.reset();
     state_->context->ProcessMouseLeave();
-}
-
-bool UiRuntime::pointer_over_ui() const {
-    for (const Rml::Element* element = state_->pointer ? state_->context->GetHoverElement() : nullptr;
-         element != nullptr; element = element->GetParentNode()) {
-        if (element->HasAttribute("data-entry")) {
-            return true;
-        }
-    }
-    return false;
 }
 
 std::vector<std::pair<std::string, std::string>> UiRuntime::take_clicks() {

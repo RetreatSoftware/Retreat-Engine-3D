@@ -30,7 +30,7 @@ std::string border(float width, const SrgbColor& color, float radius) {
 
 class Sheet {
 public:
-    Sheet(const UiTheme& theme, const ImageSizes& images) : theme_(theme), images_(images) {}
+    explicit Sheet(const ImageSizes& images) : images_(images) {}
 
     // The decorator function drawing `art`, registering its spritesheet; empty without art.
     std::string art(const std::string& name, const std::optional<UiFrameArt>& art) {
@@ -75,18 +75,19 @@ public:
         rules_ += std::format("{}{{{}}}", selector, body);
     }
 
-    std::string shadow() {
-        if (!theme_.menu.shadow) {
+    // The nine-patch of a frame's baked shadow; `name` is its image (runtime.cpp bakes it).
+    std::string shadow(const std::optional<SrgbColor>& color, float radius, std::string_view name,
+                       std::string_view image) {
+        if (!color) {
             return {};
         }
-        const ShadowImage shadow =
-            box_shadow_image(*theme_.menu.shadow, theme_.menu.radius, shadow_blur, shadow_spread);
+        const ShadowImage shadow = box_shadow_image(*color, radius, shadow_blur, shadow_spread);
         const float s = shadow.slice;
         const auto side = static_cast<float>(shadow.image.width);
-        sheets_ += std::format(
-            "@spritesheet sheet-shadow{{src:{};shadow:0px 0px {}px {}px;shadow-inner:{}px {}px {}px {}px;}}",
-            shadow_image_name, side, side, s, s, side - 2.0F * s, side - 2.0F * s);
-        return "decorator:ninepatch(shadow, shadow-inner);";
+        sheets_ +=
+            std::format("@spritesheet sheet-{0}{{src:{1};{0}:0px 0px {2}px {2}px;{0}-inner:{3}px {3}px {4}px {4}px;}}",
+                        name, image, side, s, side - 2.0F * s);
+        return std::format("decorator:ninepatch({0}, {0}-inner);", name);
     }
 
     [[nodiscard]] std::string text() const {
@@ -94,7 +95,6 @@ public:
     }
 
 private:
-    const UiTheme& theme_;
     const ImageSizes& images_;
     std::string sheets_;
     std::string rules_;
@@ -108,7 +108,7 @@ std::string css_color(const SrgbColor& color) {
 }
 
 std::string stylesheet(const UiTheme& theme, const ImageSizes& images, const FontFamilies& fonts) {
-    Sheet sheet(theme, images);
+    Sheet sheet(images);
     const int title_weight = theme.title_font.empty() ? 400 : static_cast<int>(std::lround(theme.title_weight));
     const std::string title_text = std::format("font-family:{};font-weight:{};", fonts.title, title_weight);
     const std::string shadow_text = theme.text_shadow
@@ -130,7 +130,7 @@ std::string stylesheet(const UiTheme& theme, const ImageSizes& images, const Fon
     sheet.rule(".menu", Sheet::fill(menu.fill, menu.fill_bottom, sheet.art("art-menu", theme.art.menu)) +
                             border(menu.border_width, menu.border, menu.radius));
     sheet.rule(".menu-line", border(menu.outline_width, menu.outline, menu.radius + menu.outline_width));
-    sheet.rule(".menu-shadow", sheet.shadow());
+    sheet.rule(".menu-shadow", sheet.shadow(menu.shadow, menu.radius, "shadow", shadow_image_name));
     const std::string header = sheet.art("art-header", theme.art.header);
     if (menu.header) {
         sheet.rule(".band", Sheet::fill(*menu.header, std::nullopt, header));
@@ -153,6 +153,51 @@ std::string stylesheet(const UiTheme& theme, const ImageSizes& images, const Fon
         button.border_width > 0.0F ? std::format("border-color:{};", css_color(button.border_hovered)) : "";
     sheet.rule(".btn:hover", Sheet::fill(button.hovered, std::nullopt, hovered) + edge);
     sheet.rule(".btn:active", Sheet::fill(button.pressed, std::nullopt, pressed) + edge);
+
+    // Text fields.
+    const auto& field = theme.field;
+    sheet.rule(".field", std::format("display:flex;align-items:center;overflow:hidden;padding:0px {}px;"
+                                     "background-color:{};color:{};font-size:{}px;",
+                                     engine_api::field_padding, css_color(field.fill), css_color(field.text),
+                                     engine_api::field_text_size) +
+                             border(field.border_width, field.border, field.radius));
+    sheet.rule(".focused",
+               std::format("background-color:{};", css_color(field.focused)) +
+                   (field.border_width > 0.0F ? std::format("border-color:{};", css_color(field.focused_border))
+                                              : std::string()));
+    sheet.rule(".long", "justify-content:flex-end;");
+    sheet.rule(".ftext", "white-space:pre;flex-shrink:0;");
+    sheet.rule(".hint", std::format("color:{};", css_color(field.placeholder)));
+    sheet.rule(".caret", std::format("width:1px;height:{}px;flex-shrink:0;background-color:{};",
+                                     engine_api::field_text_size + 2.0F, css_color(field.text)));
+
+    // Item windows and their tooltip.
+    const auto& window = theme.window;
+    sheet.rule(".gwindow", Sheet::fill(window.fill, window.fill_bottom, sheet.art("art-window", theme.art.window)) +
+                               border(window.border_width, window.border, window.radius));
+    sheet.rule(".gwindow-line", border(window.outline_width, window.outline, window.radius + window.outline_width));
+    sheet.rule(".gwindow-shadow", sheet.shadow(window.shadow, window.radius, "wshadow", window_shadow_image_name));
+    if (window.header) {
+        sheet.rule(".gband", Sheet::fill(*window.header, std::nullopt, {}));
+    }
+    sheet.rule(".gtitlebox", "display:flex;align-items:center;");
+    sheet.rule(".gtitle", title_text + std::format("font-size:{}px;color:{};", engine_api::grid_title_text_size,
+                                                   css_color(theme.title_color)));
+    sheet.rule(".gfooter", std::format("font-size:{}px;color:{};", engine_api::grid_footer_text_size,
+                                       css_color(theme.grid.footer)));
+    sheet.rule(".gcells", "overflow:hidden;");
+    const std::string cell_art = sheet.art("art-cell", theme.art.cell);
+    sheet.rule(".gcell", cell_art.empty() ? std::string() : "decorator:" + cell_art + " content-box;");
+    const std::string slot_art = sheet.art("art-slot", theme.art.slot);
+    sheet.rule(".gslot", (slot_art.empty() ? std::string() : "decorator:" + slot_art + " content-box;"));
+    sheet.rule(".gslotlabel", "font-size:13px;");
+    sheet.rule(".gitem", "");
+    sheet.rule(".glabel", "position:absolute;left:3px;bottom:1px;font-size:13px;");
+    const auto& tip = theme.tooltip;
+    sheet.rule(".gtooltip", Sheet::fill(tip.fill, tip.fill_bottom, sheet.art("art-tooltip", theme.art.tooltip)) +
+                                border(tip.border_width, tip.border, tip.radius));
+    sheet.rule(".gtiptitle", title_text + "font-size:15px;");
+    sheet.rule(".gtipline", "font-size:15px;");
 
     // HUD.
     const auto& hud = theme.hud;

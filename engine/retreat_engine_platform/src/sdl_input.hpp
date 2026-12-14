@@ -24,6 +24,9 @@ void append_input_events(const SDL_Event& event, std::vector<engine_input::Input
 void lay_out_to_window(engine_api::World& world, SDL_Window* window);
 
 // Applies the World's CursorRequest to the window: the cursor hidden and locked, or free.
+// Native: the window sends typed text only while a text field has the focus.
+void apply_text_input(engine_api::World& world, SDL_Window* window);
+
 void apply_cursor_request(engine_api::World& world, SDL_Window* window);
 
 }  // namespace retreat::engine_platform

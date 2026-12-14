@@ -1,7 +1,7 @@
 // Scripted mouse and keyboard as events (port of pointer_input.rs): `input.pointer_move|pointer_press|
 // pointer_release|type_keys|press_key` queue the same events a device does, so everything after the platform runs as
 // for a player. They need a window (headless there is nothing the pointer can be over). `input.pointer_move_to
-// <element>` comes with the UI (migration task U2).
+// <element>` is the UI's (retreat_engine_ui), through queue_script_pointer.
 #include <optional>
 #include <string>
 #include <utility>
@@ -49,9 +49,7 @@ CommandResult pointer_move_command(World& world, const CommandArgs& args) {
     if (const auto window = require_window(world, args); !window) {
         return std::unexpected(window.error());
     }
-    // No movement (dx/dy): mouse look is device motion only (`input.look` in scripts), as in the Rust build.
-    queue(world, PointerMoveEvent{.x = *x, .y = *y, .dx = 0.0F, .dy = 0.0F});
-    world.resource<ScriptPointer>().position = std::make_pair(*x, *y);
+    queue_script_pointer(world, *x, *y);
     return CommandOutcome::proceed();
 }
 
@@ -170,6 +168,12 @@ CommandResult press_key_command(World& world, const CommandArgs& args) {
 }
 
 }  // namespace
+
+void queue_script_pointer(World& world, float x, float y) {
+    // No movement (dx/dy): mouse look is device motion only (`input.look` in scripts), as in the Rust build.
+    queue(world, PointerMoveEvent{.x = x, .y = y, .dx = 0.0F, .dy = 0.0F});
+    world.resource<ScriptPointer>().position = std::make_pair(x, y);
+}
 
 void install_pointer_commands(engine_api::App& app) {
     using engine_api::register_command;

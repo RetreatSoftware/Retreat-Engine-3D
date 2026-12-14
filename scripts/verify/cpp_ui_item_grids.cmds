@@ -1,0 +1,68 @@
+# Item grid windows: icons, slots, drag and drop with rotation, a refused drop, scrolling and tooltips.
+# Run: retreat_sandbox --headless --commands scripts/verify/cpp_ui_item_grids.cmds
+# Expected pictures (as the Rust script of the same name):
+#   cpp_item_grids_shown.png:    "Equipment" (slots with a grey "helm"), "Bag" (sword with the checker icon, blue shield,
+#                                red potion, "Gold: 120"), "Chest" (4 rows and a scroll bar).
+#   cpp_item_grids_tooltip.png:  "shield" in gold and "2x2 cells" in a box right of the shield.
+#   cpp_item_grids_preview.png:  the sword turned flat over a green row of the bag; its own place faded.
+#   cpp_item_grids_blocked.png:  the flat sword over the shield, red.
+#   cpp_item_grids_moved.png:    the sword flat in the bottom row, the shield in the Hand slot.
+#   cpp_item_grids_scrolled.png: the chest at rows 6 to 9, the gem in its bottom row.
+
+sandbox.grids_show
+wait_until 60 assert.ui_grid_shown demo_bag
+wait_until 600 assert.ui_images_loaded
+# Every row shows its cell lines, whatever is behind the window.
+wait_until 60 assert.ui_grid_lines demo_bag
+wait 2
+assert.ui_grid_item demo_bag sword 0 0 upright
+assert.ui_grid_count demo_gear 1
+snapshot cpp_item_grids_shown
+
+ui.hover_item demo_bag shield
+wait 1
+assert.ui_tooltip 2x2 cells
+snapshot cpp_item_grids_tooltip
+ui.unhover
+
+# Take the sword, turn it, show where it would go.
+ui.drag_start demo_bag sword
+assert.ui_dragging sword
+ui.drag_rotate
+ui.drag_over demo_bag 1 3
+wait 2
+snapshot cpp_item_grids_preview
+# Over the shield it does not fit: red.
+ui.drag_over demo_bag 2 1
+wait 2
+snapshot cpp_item_grids_blocked
+ui.drag_drop demo_bag 1 3
+wait 2
+assert.ui_dragging nothing
+assert.ui_grid_item demo_bag sword 1 3 rotated
+
+# Into a slot.
+ui.drag_start demo_bag shield
+ui.drag_drop demo_gear 1 0
+wait 2
+assert.ui_grid_absent demo_bag shield
+assert.ui_grid_item demo_gear shield 1 0
+snapshot cpp_item_grids_moved
+
+# Escape-like cancel leaves the item where it was.
+ui.drag_start demo_bag potion
+ui.drag_cancel
+assert.ui_grid_item demo_bag potion 5 3
+
+ui.scroll_grid demo_chest 99
+wait 2
+assert.ui_grid_scroll demo_chest 8
+ui.scroll_grid demo_chest 6
+wait 2
+assert.ui_grid_scroll demo_chest 6
+snapshot cpp_item_grids_scrolled
+
+sandbox.grids_hide
+wait 2
+assert.ui_grid_hidden demo_bag
+quit

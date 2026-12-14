@@ -4,7 +4,7 @@ find_package(RmlUi CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 
 retreat_add_library(retreat_engine_ui
-    src/images.cpp src/view.cpp src/style.cpp src/render.cpp src/runtime.cpp src/commands.cpp src/install.cpp)
+    src/images.cpp src/files.cpp src/view.cpp src/style.cpp src/render.cpp src/runtime.cpp src/commands.cpp src/grid_view.cpp src/grids.cpp src/extra_commands.cpp src/text_edit.cpp src/text_fields.cpp src/install.cpp)
 retreat_embed_shaders(retreat_engine_ui NAMESPACE retreat::engine_ui HEADER ui_shaders_generated.hpp
                       SHADERS shaders/ui.wgsl)
 
@@ -23,13 +23,13 @@ target_link_libraries(retreat_engine_ui
     PUBLIC retreat_engine_core retreat_engine_render retreat_engine_input PRIVATE RmlUi::RmlUi)
 
 if(RETREAT_ENGINE_BUILD_TESTS)
-    set(ui_tests tests/images_test.cpp tests/commands_test.cpp)
+    set(ui_tests tests/images_test.cpp tests/commands_test.cpp tests/text_fields_test.cpp tests/grid_commands_test.cpp)
     if(NOT EMSCRIPTEN)
         find_package(glslang CONFIG REQUIRED)
         list(APPEND ui_tests tests/drawing_test.cpp) # needs a GPU adapter; node has none
     endif()
     retreat_add_test(retreat_engine_ui ${ui_tests})
-    target_include_directories(retreat_engine_ui_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    target_include_directories(retreat_engine_ui_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     if(NOT EMSCRIPTEN)
         target_link_libraries(retreat_engine_ui_test PRIVATE glslang::glslang glslang::glslang-default-resource-limits)
         get_filename_component(ui_test_assets "${CMAKE_CURRENT_SOURCE_DIR}/../../sandbox/assets" ABSOLUTE)

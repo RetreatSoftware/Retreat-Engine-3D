@@ -1,8 +1,6 @@
-// The UI's install, systems and asset reader.
-#include <filesystem>
+// The UI's install and systems.
+#include <algorithm>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <variant>
 
 #include "retreat_engine_api/command_registry.hpp"
@@ -17,6 +15,7 @@
 #include "retreat_engine_input/input.hpp"
 #include "retreat_engine_ui/ui.hpp"
 #include "state.hpp"
+#include "view_parts.hpp"
 
 namespace retreat::engine_ui {
 namespace {
@@ -57,7 +56,7 @@ void check_declarations(World& world) {
     }
 }
 
-// The frame's pointer events go to RmlUi, and input learns whether the pointer is on a button.
+// The frame's pointer events go to RmlUi (hover and button clicks).
 void pointer_system(World& world) {
     auto& state = world.resource<UiState>();
     if (state.runtime == nullptr) {
@@ -78,7 +77,6 @@ void pointer_system(World& world) {
     for (auto& click : runtime.take_clicks()) {
         state.presses.push_back(std::move(click));
     }
-    world.resource<engine_input::InputGate>().pointer_over_ui = runtime.pointer_over_ui();
 }
 
 // Runs the pressed buttons' command lines: here, because a command cannot run another one.
@@ -96,12 +94,60 @@ void run_presses(World& world) {
     }
 }
 
+// The bytes of a finished load.
+std::expected<std::vector<std::uint8_t>, std::string> bytes_of(const UiFileLoads& loads, std::string_view path) {
+    const auto found = loads.find(path);
+    if (found == loads.end() || !found->second->result) {
+        return std::unexpected(std::string("the file was not read"));
+    }
+    const auto& result = *found->second->result;
+    if (!result) {
+        return std::unexpected(result.error().message);
+    }
+    std::vector<std::uint8_t> out(result->size());
+    std::ranges::transform(*result, out.begin(), [](std::byte byte) { return std::to_integer<std::uint8_t>(byte); });
+    return out;
+}
+
+// Reads the theme's files and, once all are there, puts the theme on screen. While they are on their way the script
+// is held, so a snapshot never shows the old look.
 void apply_theme(World& world, UiState& state) {
     const auto& theme = world.resource<const engine_api::UiTheme>();
+    auto& pending = world.resource<engine_core::PendingCommandWork>();
+    // A hold the script gave up on (timeout) is not finished again.
+    const auto release_hold = [&state, &pending] {
+        if (state.load_hold == pending.epoch()) {
+            pending.finish();
+        }
+        state.load_hold.reset();
+    };
     if (state.applied == theme || state.refused == theme) {
+        // Back to a theme already decided while another was loading: drop that load.
+        state.loading.reset();
+        state.theme_files.clear();
+        release_hold();
         return;
     }
-    const auto applied = state.runtime->apply_theme(theme);
+    if (state.loading != theme) {
+        state.loading = theme;
+        state.theme_files = load_theme_files(world, theme);
+        state.files_seen = 0;
+    }
+    const std::size_t finished = finished_count(state.theme_files);
+    if (finished < state.theme_files.size()) {
+        if (!state.load_hold) {
+            pending.start();
+            state.load_hold = pending.epoch();
+        } else if (finished > state.files_seen) {
+            pending.note_progress();
+        }
+        state.files_seen = finished;
+        return;
+    }
+    const auto applied = state.runtime->apply_theme(
+        theme, [&state](std::string_view path) { return bytes_of(state.theme_files, path); });
+    state.loading.reset();
+    state.theme_files.clear();
     if (applied) {
         state.applied = theme;
         state.refused.reset();
@@ -111,7 +157,7 @@ void apply_theme(World& world, UiState& state) {
         engine_core::log_error(world, state.theme_error);
         engine_core::fail_running_script(world, state.theme_error);
     }
-    auto& pending = world.resource<engine_core::PendingCommandWork>();
+    release_hold();
     for (; state.theme_waits > 0; --state.theme_waits) {
         if (applied) {
             pending.finish();
@@ -121,49 +167,85 @@ void apply_theme(World& world, UiState& state) {
     }
 }
 
+// Starts reading the icons the windows name and puts the arrived ones on screen.
+void load_icons(World& world, UiState& state) {
+    for (const engine_api::GridViewRef& ref : world.resource<const engine_api::UiGrids>().views()) {
+        for (const engine_api::UiGridItem& item : ref.view->items) {
+            if (item.image && !state.icons.contains(*item.image) && !state.icon_errors.contains(*item.image) &&
+                !state.icon_loads.contains(*item.image)) {
+                state.icon_loads.emplace(*item.image, load_ui_file(world, *item.image, UiFileKind::Image));
+            }
+        }
+    }
+    std::erase_if(state.icon_loads, [&](const auto& entry) {
+        const auto& [path, load] = entry;
+        if (!load->result) {
+            return false;
+        }
+        const auto bytes = bytes_of(state.icon_loads, path);
+        const auto added = bytes ? state.runtime->add_icon(path, *bytes) : std::unexpected(bytes.error());
+        if (added) {
+            state.icons.insert(path);
+        } else {
+            state.icon_errors.emplace(path, added.error());
+            engine_core::log_error(world, std::format("grid item icon `{}`: {}", path, added.error()));
+        }
+        return true;
+    });
+}
+
 void sync_system(World& world) {
     auto& state = world.resource<UiState>();
     if (state.runtime == nullptr) {
         return;
     }
     apply_theme(world, state);
+    load_icons(world, state);
+    const engine_api::GridLayout grids = grid_layout(world);
     const auto* actions = world.try_resource<engine_api::InputActions>();
     const auto* capture = world.try_resource<engine_api::KeyCapture>();
     const ViewNode view = build_view({.panels = world.resource<const engine_api::UiPanels>(),
                                       .hud = world.resource<const engine_api::UiHud>(),
                                       .theme = world.resource<const engine_api::UiTheme>(),
+                                      .fields = world.resource<const engine_api::UiTextFields>(),
+                                      .caret = state.caret,
+                                      .draw_caret = !state.page_fields,
+                                      .grids = world.resource<const engine_api::UiGrids>(),
+                                      .grid_layout = grids,
+                                      .pointer = state.pointer,
+                                      .icons = state.icons,
                                       .viewport = {static_cast<float>(state.width), static_cast<float>(state.height)},
                                       .label = [actions, capture](const std::string& text) {
                                           return actions != nullptr && capture != nullptr
                                                      ? engine_api::expand_key_labels(text, *actions, *capture)
                                                      : text;
                                       }});
-    state.runtime->sync(view, state.width, state.height);
+    // Hidden: an empty root, so nothing is drawn or clicked; the model is untouched.
+    state.runtime->sync(state.hidden ? parts::element("root", "", "") : view, state.width, state.height);
     for (const std::string& message : state.runtime->take_messages()) {
         engine_core::log_error(world, "rmlui: " + message);
     }
 }
 
-void install_once(engine_api::App& app, UiSetup setup) {
+void install_once(engine_api::App& app, const UiSetup& setup) {
     World& world = app.world();
     world.init_resource<engine_api::UiPanels>();
     world.init_resource<engine_api::UiTextFields>();
     world.init_resource<engine_api::UiHud>();
     world.init_resource<engine_api::UiTheme>();
-    world.init_resource<UiAssetFolder>();
-    if (!setup.assets) {
-        setup.assets = [&world](std::string_view path) {
-            return folder_asset_reader(world.resource<const UiAssetFolder>().path)(path);
-        };
-    }
+    world.init_resource<engine_core::Assets>();
     UiState state;
     state.width = setup.width;
     state.height = setup.height;
     if (setup.device != nullptr) {
-        state.runtime = std::make_unique<UiRuntime>(*setup.device, std::move(setup.assets));
+        state.runtime = std::make_unique<UiRuntime>(*setup.device);
     }
     world.insert_resource(std::move(state));
+    engine_api::add_ui_grid_contract(app);
     register_ui_commands(app);
+    install_text_fields(app);
+    install_grid_commands(app);
+    install_extra_commands(app);
     engine_api::register_action(
         app, {.id = "ui_toggle_debug", .command_line = "ui.toggle_debug", .default_keys = {engine_api::InputKey::F1}});
     app.add_system(engine_api::Schedule::Startup,
@@ -178,24 +260,15 @@ void install_once(engine_api::App& app, UiSetup setup) {
 
 }  // namespace
 
-AssetReader folder_asset_reader(std::string folder) {
-    return
-        [folder = std::move(folder)](std::string_view path) -> std::expected<std::vector<std::uint8_t>, std::string> {
-            const std::filesystem::path relative(path);
-            bool leaves = relative.is_absolute() || relative.has_root_path();
-            for (const auto& part : relative) {
-                leaves = leaves || part == "..";
-            }
-            if (leaves) {
-                return std::unexpected("asset paths are relative and stay inside the assets folder");
-            }
-            const std::filesystem::path full = std::filesystem::path(folder) / relative;
-            std::ifstream in(full, std::ios::binary);
-            if (!in) {
-                return std::unexpected("cannot open " + full.generic_string());
-            }
-            return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        };
+engine_api::GridLayout grid_layout(engine_api::World& world) {
+    const auto& state = world.resource<const UiState>();
+    const engine_api::UiVec2 viewport{static_cast<float>(state.width), static_cast<float>(state.height)};
+    const auto& panels = world.resource<const engine_api::UiPanels>();
+    const auto& hud = world.resource<const engine_api::UiHud>();
+    const std::vector<const engine_api::HudState*> widgets = hud.widgets();
+    return engine_api::compute_grid_layout(world.resource<const engine_api::UiGrids>().views(), viewport,
+                                           engine_api::top_area_bottom(panels, widgets, viewport),
+                                           engine_api::bottom_area_height(panels, widgets, viewport));
 }
 
 void install_ui(engine_api::App& app, UiSetup setup) {

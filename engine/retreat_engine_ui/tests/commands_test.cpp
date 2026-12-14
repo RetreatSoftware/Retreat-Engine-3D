@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "files.hpp"
 #include "retreat_engine_api/error.hpp"
 #include "ui_app.hpp"
 
@@ -114,12 +115,20 @@ TEST(UiCommands, toggle_debug_shows_and_hides_debug_panels) {
     expect_in(failure_of("assert.ui_debug shown\nquit\n"), "debug panels are hidden");
 }
 
-TEST(UiAssets, a_path_stays_inside_the_folder) {
-    const AssetReader reader = folder_asset_reader(".");
-    const auto escaped = reader("../secret");
-    ASSERT_FALSE(escaped.has_value());
-    expect_in(escaped.error(), "stay inside");
-    EXPECT_FALSE(reader("no-such-file").has_value());
+// Why a load failed; empty when it has not.
+std::string failure_of(const engine_core::AssetLoad& load) {
+    if (load.result && !load.result->has_value()) {
+        return load.result->error().message;
+    }
+    return {};
+}
+
+TEST(UiAssets, a_path_stays_inside_the_folder_and_an_app_without_a_source_says_so) {
+    engine_api::App app;
+    const auto escaped = load_ui_file(app.world(), "../secret.png", UiFileKind::Image);
+    expect_in(failure_of(*escaped), "..");
+    const auto sourceless = load_ui_file(app.world(), "fonts/Cinzel.ttf", UiFileKind::Font);
+    expect_in(failure_of(*sourceless), "cannot load assets");
 }
 
 }  // namespace

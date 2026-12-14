@@ -1,0 +1,53 @@
+# A UI text field: focus, typing, no input action while typing, the length limit, submitting.
+# Run: retreat_sandbox --headless --commands scripts/verify/cpp_ui_text_field.cmds
+# Expected pictures (as the Rust script of the same name):
+#   cpp_text_field_empty.png:     the "Greeting" panel top right, the hint "Your name", a "Greet" button.
+#   cpp_text_field_typed.png:     the focused field holds "Ada Lovelace".
+#   cpp_text_field_submitted.png: "Hello, Ada Lovelace!" at the bottom centre; the field darker again.
+
+ui.show_panel greeting
+wait 2
+snapshot cpp_text_field_empty
+assert.ui_field greeting name
+assert.ui_not_focused
+ui.focus_field greeting name
+wait 1
+assert.ui_focused greeting name
+ui.type_text Ada
+ui.type_text Lovelace
+wait 1
+# Two pieces typed one after the other join with nothing between them, like key presses.
+assert.ui_field greeting name AdaLovelace
+ui.set_field greeting name Ada Lovelace
+wait 1
+assert.ui_field greeting name Ada Lovelace
+# While the field has the focus, W walks nobody.
+input.key_down W
+wait 2
+assert.input_not_held walk_forward
+input.key_up W
+# At most 12 characters fit.
+ui.set_field greeting name Ada Lovelace Byron
+wait 1
+assert.ui_field greeting name Ada Lovelace
+snapshot cpp_text_field_typed
+ui.press greeting greet
+wait 2
+assert.ui_text greeting_text Hello, Ada Lovelace!
+# The press submitted the field, which released its focus (no click elsewhere needed).
+assert.ui_not_focused
+# Enter on the focused field (`ui.submit_field`) also releases it.
+ui.focus_field greeting name
+wait 1
+assert.ui_focused greeting name
+ui.submit_field greeting name
+wait 2
+assert.ui_not_focused
+# Without the focus, W is an input action again.
+input.key_down W
+wait 2
+assert.input_held walk_forward
+input.key_up W
+assert.ui_field greeting name Ada Lovelace
+snapshot cpp_text_field_submitted
+quit

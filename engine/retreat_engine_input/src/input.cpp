@@ -23,6 +23,9 @@ using engine_api::World;
 namespace {
 
 void apply_event(InputState& state, const KeyEvent& event) {
+    if (event.right_shift) {
+        state.right_shift_down = event.down;
+    }
     if (event.repeat || !event.key) {
         return;
     }
@@ -41,6 +44,7 @@ void apply_event(InputState& state, const PointerMoveEvent& event) {
 void apply_event(InputState& /*state*/, const WheelEvent& /*event*/) {}
 void apply_event(InputState& state, const FocusLostEvent& /*event*/) {
     state.down.clear();
+    state.right_shift_down = false;
     state.focus_lost = true;
 }
 
@@ -59,8 +63,10 @@ void apply_events(World& world) {
 
 void capture_mouse_presses_on_ui(World& world) {
     const auto& state = world.resource<const InputState>();
-    auto& captured = world.resource<MouseButtonsCapturedByUi>().buttons;
-    std::erase_if(captured, [&state](InputKey button) { return !state.down.contains(button); });
+    auto& captured = world.resource<UiCapturedKeys>().keys;
+    // A tap (down and up in one frame) stays captured until the frame ends.
+    std::erase_if(captured,
+                  [&state](InputKey key) { return !state.down.contains(key) && !state.just_pressed.contains(key); });
     if (world.resource<const InputGate>().pointer_over_ui) {
         for (const InputKey key : state.just_pressed) {
             if (engine_api::is_mouse_button(key)) {
@@ -74,8 +80,9 @@ void apply_cursor(World& world, bool lost_focus) {
     const auto& state = world.resource<const InputState>();
     const auto& facts = world.resource<const PointerFacts>();
     bool clicked = false;
+    const auto& captured = world.resource<const UiCapturedKeys>().keys;
     for (const InputKey key : state.just_pressed) {
-        clicked = clicked || engine_api::is_mouse_button(key);
+        clicked = clicked || (engine_api::is_mouse_button(key) && !captured.contains(key));
     }
     auto& cursor = world.resource<CursorCapture>();
     const CursorStep step = next_cursor_state(cursor, facts.has_window, facts.locked, lost_focus, clicked);
@@ -102,7 +109,7 @@ void update_held(World& world) {
     capture_mouse_presses_on_ui(world);
     const auto& state = world.resource<const InputState>();
     const auto& gate = world.resource<const InputGate>();
-    const auto& captured = world.resource<const MouseButtonsCapturedByUi>().buttons;
+    const auto& captured = world.resource<const UiCapturedKeys>().keys;
     // While a new binding is being captured the keys belong to the capture.
     const bool blocked = gate.typing || gate.hold_all || world.resource<const KeyCapture>().waiting_for().has_value();
     world.resource<InputActions>().update_held(
@@ -137,7 +144,8 @@ void dispatch_pressed_actions(World& world) {
     const auto& actions = world.resource<const InputActions>();
     std::set<std::string> to_run;
     for (const InputKey key : state.just_pressed) {
-        if (gate.pointer_over_ui && engine_api::is_mouse_button(key)) {
+        if (world.resource<const UiCapturedKeys>().keys.contains(key) ||
+            (gate.pointer_over_ui && engine_api::is_mouse_button(key))) {
             continue;
         }
         for (std::string& id : actions.actions_for_key(key)) {
@@ -209,7 +217,7 @@ void install_once(engine_api::App& app) {
     world.init_resource<PointerFacts>();
     world.init_resource<CursorRequest>();
     world.init_resource<PendingKeyReleases>();
-    world.init_resource<MouseButtonsCapturedByUi>();
+    world.init_resource<UiCapturedKeys>();
     world.init_resource<ScriptPointer>();
     engine_api::add_input_contract(app);
 

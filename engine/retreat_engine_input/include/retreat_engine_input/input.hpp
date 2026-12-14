@@ -52,6 +52,8 @@ struct InputState {  // NOLINT(bugprone-exception-escape): moving a std::set or 
     // Where the pointer is, in logical window pixels, once it moved.
     std::optional<std::pair<float, float>> pointer;
     bool focus_lost = false;
+    // The right Shift key, which is no `InputKey` (nothing binds it); a Shift-click takes either.
+    bool right_shift_down = false;
 
     // A key going down: `just_pressed` only when it was up.
     void press(engine_api::InputKey key) {
@@ -73,6 +75,13 @@ struct InputGate {
     bool pointer_over_ui = false;
     // Nothing may act (the art of the player's place is loading).
     bool hold_all = false;
+};
+
+// Keys and mouse buttons whose press belonged to the UI (a button under the pointer, a focused text field): until
+// released they run and hold no action, so clicking an item never also swings the weapon, and the Enter that
+// submits a field never also runs Enter's action. A resource.
+struct UiCapturedKeys {  // NOLINT(bugprone-exception-escape): moving a std::set or std::map may allocate
+    std::set<engine_api::InputKey> keys;
 };
 
 // Facts only the platform knows. A resource.
@@ -100,6 +109,10 @@ struct CursorStep {
 // mouse button went down.
 [[nodiscard]] CursorStep next_cursor_state(engine_api::CursorCapture before, bool has_window,
                                            std::optional<bool> locked, bool lost_focus, bool clicked);
+
+// Queues a pointer movement to (x, y) as `input.pointer_move` does, so a press may follow. For commands that name
+// a place another way (the UI's `input.pointer_move_to`).
+void queue_script_pointer(engine_api::World& world, float x, float y);
 
 // Installs input (install id `engine.input`): the resources, the systems above, the `input.*` commands and their
 // asserts, and the start-up check that every action's command and every axis's actions exist. Requires
