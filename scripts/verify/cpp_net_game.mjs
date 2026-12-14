@@ -3,7 +3,8 @@
 // client and the browser client on the page that server serves, on 127.0.0.1. Each runs its script of
 // scripts/verify/cpp_net_game/ in real time; all three must pass. Prints every net-stats line.
 // Scenario "join" (the folder itself): sessions and a counter. Scenario "boxes": replicated bodies, a walker and a
-// counter; every process prints its bodies (`net-body`) and they must agree within 0.05.
+// counter; every process prints its bodies (`net-body`) and they must agree within 0.05. Scenario "walkers": two
+// characters, a predicted rocket and its explosion; bodies and module values must agree and both walk east.
 // Needs the native-debug build and target/web_cpp (`build_web.mjs --cpp web-dev`).
 import { spawn, spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
@@ -15,6 +16,7 @@ const SCRIPTS = "scripts/verify/cpp_net_game";
 const SCENARIOS = [
   { name: "join", folder: SCRIPTS, nativeDraws: false, compareBodies: false },
   { name: "boxes", folder: `${SCRIPTS}/boxes`, nativeDraws: true, compareBodies: true },
+  { name: "walkers", folder: `${SCRIPTS}/walkers`, nativeDraws: true, compareBodies: true, walkers: ["walker_0", "walker_1"] },
 ];
 const BODY_TOLERANCE = 0.05;
 const TIMEOUT_MS = 180_000;
@@ -70,7 +72,23 @@ function bodyDifferences(results) {
   return problems;
 }
 
-async function runScenario({ name: scenario, folder, nativeDraws, compareBodies }) {
+/** Both characters spawn at x -4 and walk east, the browser's too: tick pacing makes a slow client's inputs count. */
+function walkerProblems(results, walkers) {
+  const [server, ...clients] = results;
+  const states = (output) => JSON.stringify([...output.matchAll(/net-state (.+)/g)].map((match) => match[1].trim()).filter((line) => !line.startsWith("printed ")).sort());
+  const problems = clients
+    .filter((client) => states(client.output) !== states(server.output))
+    .map((client) => `${client.name} has module state ${states(client.output)}, the server ${states(server.output)}`);
+  if (states(server.output) === "[]") problems.push("the server printed no module state");
+  const bodies = bodiesOf(server.output);
+  for (const name of walkers) {
+    const x = bodies.get(name)?.[0];
+    if (x === undefined || x < -3) problems.push(`${name} did not walk east: x ${x}`);
+  }
+  return problems;
+}
+
+async function runScenario({ name: scenario, folder, nativeDraws, compareBodies, walkers }) {
   const headless = ["--headless", "--no-render", "--real-time", "--commands"];
   const server = start("server", SANDBOX, ["--server", "0", "--serve-web", "target/web_cpp", "--web-port", "0", ...headless, `${folder}/server.cmds`]);
   let url = null;
@@ -101,6 +119,7 @@ async function runScenario({ name: scenario, folder, nativeDraws, compareBodies 
     }
   }
   const differences = compareBodies && !failed ? bodyDifferences(results) : [];
+  if (walkers && !failed) differences.push(...walkerProblems(results, walkers));
   differences.forEach((difference) => console.error(`cpp_net_game: ${scenario}: ${difference}`));
   return failed || differences.length > 0;
 }

@@ -13,7 +13,9 @@ using engine_api::CastHit;
 using engine_api::Entity;
 using engine_api::World;
 
-[[nodiscard]] std::vector<engine_physics::BodyId> excluded(World& world, const std::vector<Entity>& entities) {
+}  // namespace
+
+std::vector<engine_physics::BodyId> excluded_bodies(World& world, const std::vector<Entity>& entities) {
     std::vector<engine_physics::BodyId> ids;
     for (const Entity entity : entities) {
         if (const auto* link = world.try_get<const PhysicsLink>(entity)) {
@@ -23,7 +25,7 @@ using engine_api::World;
     return ids;
 }
 
-[[nodiscard]] CastHit to_contract(World& world, const engine_physics::CastHit& hit) {
+CastHit to_contract(World& world, const engine_physics::CastHit& hit) {
     // By body, not by name: names need not be unique.
     Entity entity{};
     for (const BodyEntry& entry : *world.resource<PhysicsScene>().bodies) {
@@ -36,8 +38,10 @@ using engine_api::World;
         .entity = entity, .name = hit.key.text(), .distance = hit.distance, .point = hit.point, .normal = hit.normal};
 }
 
+namespace {
+
 std::optional<CastHit> ray(World& world, const engine_api::RayCast& cast) {
-    const auto ids = excluded(world, cast.exclude);
+    const auto ids = excluded_bodies(world, cast.exclude);
     const auto hit = engine_physics::cast_ray(
         world.resource<PhysicsScene>().world.bodies(),
         {.origin = cast.origin, .direction = cast.direction, .max_distance = cast.max_distance}, {.exclude = ids});
@@ -48,7 +52,7 @@ std::optional<CastHit> shape(World& world, const engine_api::ShapeCast& cast) {
     if (!cast.shape.is_valid()) {
         return std::nullopt;
     }
-    const auto ids = excluded(world, cast.exclude);
+    const auto ids = excluded_bodies(world, cast.exclude);
     const auto hit = engine_physics::cast_shape(world.resource<PhysicsScene>().world.bodies(),
                                                 {.shape = to_library_shape(cast.shape),
                                                  .origin = cast.origin,
@@ -60,7 +64,7 @@ std::optional<CastHit> shape(World& world, const engine_api::ShapeCast& cast) {
 }
 
 std::vector<CastHit> arc(World& world, const engine_api::ArcCast& cast) {
-    const auto ids = excluded(world, cast.exclude);
+    const auto ids = excluded_bodies(world, cast.exclude);
     std::vector<CastHit> hits;
     for (const engine_physics::CastHit& hit : engine_physics::cast_arc(world.resource<PhysicsScene>().world.bodies(),
                                                                        {.origin = cast.origin,

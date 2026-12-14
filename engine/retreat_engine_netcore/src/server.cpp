@@ -7,6 +7,7 @@
 #include <variant>
 
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/lag_compensation.hpp"
 #include "retreat_engine_api/net.hpp"
 #include "retreat_engine_api/net_interest.hpp"
 #include "retreat_engine_api/retired.hpp"
@@ -30,7 +31,6 @@ using engine_api::World;
 using engine_net::Channel;
 using engine_net::ConnectionId;
 
-constexpr std::uint64_t max_late_spread_ticks = 32;
 constexpr std::size_t max_rejected_lines = 256;
 
 void count_refusal(ServerStats& stats, Refusal refusal) {
@@ -208,15 +208,6 @@ std::uint64_t ServerStats::refusals() const {
     return sum;
 }
 
-std::uint64_t schedule_input(std::uint64_t next, std::uint64_t tick, std::uint64_t& spread_end) {
-    if (tick >= next) {
-        return std::max(tick, spread_end);
-    }
-    const std::uint64_t slot = spread_end >= next ? std::min(spread_end + 1, next + max_late_spread_ticks) : next;
-    spread_end = slot;
-    return slot;
-}
-
 NetServer::NetServer(const ServerConfig& config, std::unique_ptr<engine_net::ServerTransport> transport)
     : transport_(std::move(transport)),
       limits_(config.limits),
@@ -287,6 +278,7 @@ void NetServer::refuse_content(World& world, ConnectionId id, std::uint64_t now,
 }
 
 void NetServer::before_tick(World& world) {
+    tick_times_.start();
     const std::uint64_t next = tick_ + 1;
     for (const engine_net::ServerEvent& event : transport_->poll()) {
         if (const auto* connected = std::get_if<engine_net::ServerConnected>(&event)) {
@@ -300,6 +292,7 @@ void NetServer::before_tick(World& world) {
                 connections_.insert_or_assign(connected->connection, Connection{.guard = ConnectionGuard(next),
                                                                                 .connected_at = next,
                                                                                 .received = {},
+                                                                                .timing = {},
                                                                                 .encoder = {},
                                                                                 .seen = {}});
             }
@@ -347,11 +340,15 @@ void NetServer::before_tick(World& world) {
         }
         world.resource<NetInputTick>().begin(0);
     }
+    tick_times_.next_part();
 }
 
 void NetServer::after_tick(World& world) {
+    tick_times_.next_part();
     snap_replicated_bodies(world);
     ++tick_;
+    world.resource<engine_physics_app::PoseHistory>().record(tick_, read_past_bodies(world),
+                                                             engine_api::max_rewind_ticks);
     std::erase_if(closing_, [&](const Closing& closing) {
         if (closing.at_tick > tick_) {
             return false;
@@ -359,8 +356,22 @@ void NetServer::after_tick(World& world) {
         transport_->disconnect(closing.id);
         return true;
     });
+    if (tick_ % timing_interval_ticks == 0) {
+        send_timing_reports();
+    }
     if (tick_ % state_interval_ == 0 && client_count() > 0) {
         broadcast(world);
+    }
+    tick_times_.finish();
+}
+
+// Tells each client that sent inputs how early they arrived.
+void NetServer::send_timing_reports() {
+    for (auto& [id, connection] : connections_) {
+        const std::optional<TimingReport> report = connection.timing.take();
+        if (report.has_value() && connection.joined) {
+            send(id, Channel::Unreliable, Timing{.report = *report});
+        }
     }
 }
 
@@ -539,6 +550,10 @@ void NetServer::handle_input(World& world, std::uint64_t next, ConnectionId from
     }
     if (!refusal.has_value()) {
         refusal = check_entry_ticks(input.tick, input.newest, input.entries);
+    }
+    // Refused for its tick or not, the client needs to hear how far off it is.
+    if (!refusal.has_value() || refusal == Refusal::InputTooOld || refusal == Refusal::InputTick) {
+        found->second.timing.record(next, input.tick);
     }
     if (refusal == Refusal::InputTooOld) {
         ++stats_.inputs_too_old;

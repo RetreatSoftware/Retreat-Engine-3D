@@ -209,21 +209,5 @@ TEST(ServerLimits, AClientFarBehindIsDroppedInputByInputButNeverKicked) {
     EXPECT_EQ(harness->server().client_count(), 1U);
 }
 
-TEST(ServerLimits, LateInputsRunOnePerTickAndStayInOrder) {
-    std::uint64_t end = 0;
-    EXPECT_EQ(schedule_input(100, 90, end), 100U);
-    EXPECT_EQ(schedule_input(100, 91, end), 101U);
-    EXPECT_EQ(schedule_input(100, 92, end), 102U);
-    EXPECT_EQ(schedule_input(100, 101, end), 102U) << "not before 92";
-    EXPECT_EQ(schedule_input(100, 107, end), 107U);
-    EXPECT_EQ(schedule_input(200, 150, end), 200U);
-    end = 0;
-    std::uint64_t last = 0;
-    for (std::uint64_t tick = 0; tick < 100; ++tick) {
-        last = schedule_input(500, tick, end);
-    }
-    EXPECT_EQ(last, 532U);
-}
-
 }  // namespace
 }  // namespace retreat::engine_netcore

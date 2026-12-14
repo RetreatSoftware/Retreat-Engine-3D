@@ -1,5 +1,4 @@
-// The network client, as a resource plus systems inside the simulation's own World (port of net/client.rs; the
-// server's time pacing is task N5):
+// The network client, as a resource plus systems inside the simulation's own World (port of net/client.rs):
 // - "net.client_receive" (PreUpdate, outside the ticks so a replay can run from there): reads the transport;
 // - "net.client_before_tick" (FixedFirst): connects, says hello, and runs the lines of this tick's input;
 // - "net.client_after_tick" (FixedLast): counts the tick, records its history and sends the input.
@@ -9,6 +8,9 @@
 // restores that tick, applies the server's state and replays the recorded inputs (TickKind::Replay, NetReplaying),
 // and render smoothing hides the jump. A restore that is refused (something was despawned directly) takes the
 // server's state as it is. The app needs the physics app.
+//
+// Pacing (tick_pacing.hpp): after the states of a frame the client does what the server's newest timing report asks:
+// runs the missing ticks (TickKind::CatchUp: live, they send inputs), jumps a hopeless gap, or slows VirtualTime.
 //
 // Join: Hello every hello_resend_ticks until the Welcome, then the client starts at
 // welcome.tick + round trip + margin_ticks, where the server will be when its inputs arrive.
@@ -77,6 +79,10 @@ struct ClientStats {
     std::uint64_t unusable_values = 0;
     std::uint64_t full_requests = 0;
     std::uint64_t stale_entities = 0;  // held back by the server's budget in a state that was used
+    std::uint64_t catch_up_ticks = 0;  // extra ticks run because inputs were late
+    std::uint64_t resyncs = 0;         // tick number jumps of a hopelessly late client
+    // The server's newest report: how long this client's inputs wait there (negative: late).
+    std::optional<std::int64_t> input_wait_ticks;
 };
 
 class NetClient {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
@@ -95,6 +101,9 @@ public:
     }
     [[nodiscard]] const ClientStats& stats() const {
         return stats_;
+    }
+    [[nodiscard]] const ClientPacing& pacing() const {
+        return pacing_;
     }
     [[nodiscard]] std::optional<std::uint64_t> measured_round_trip() const {
         return round_trip_;
@@ -143,6 +152,8 @@ private:
     void send_hello(engine_api::World& world);
     void add_state_chunk(engine_api::World& world, const State& chunk);
     void process_states(engine_api::World& world);
+    void keep_pace(engine_api::World& world);
+    static void set_clock_speed(engine_api::World& world, float speed);
     void receive_state(engine_api::World& world, std::uint64_t server_tick, std::uint64_t input_tick,
                        ReplicatedState server, const std::set<std::string, std::less<>>& stale);
     void apply_driven(engine_api::World& world, const ReplicatedState& server, const std::set<std::string>& driven,
@@ -151,7 +162,14 @@ private:
                  const std::set<std::string>& awaited);
     void record_poses(std::uint64_t tick, const ReplicatedState& state,
                       const std::set<std::string, std::less<>>& stale);
-    void advance_view(engine_api::World& world);
+    // `step`: server ticks that pass per client tick (above 1 while the clock is slowed).
+    void advance_view(engine_api::World& world, double step);
+
+public:
+    // The system `net.client_drawn_past`: where remote entities are drawn this frame (DrawnPast).
+    void draw_past(engine_api::World& world) const;
+
+private:
     void run_lines(engine_api::World& world, const std::vector<std::string>& lines);
     void reset_replication();
 
@@ -165,11 +183,6 @@ private:
         std::uint64_t input_tick = 0;
         ReplicatedState state;
         std::set<std::string, std::less<>> stale;
-    };
-    // The server's poses of one state tick; an entity in `held` has no news there.
-    struct PoseRecord {
-        std::map<std::string, engine_api::DrawnPose, std::less<>> poses;
-        std::set<std::string, std::less<>> held;
     };
 
     ClientConfig config_;
@@ -201,11 +214,13 @@ private:
     std::optional<std::uint64_t> full_asked_at_;
     bool replaying_ = false;
     std::vector<std::string> replay_lines_;
-    // The server's poses by state tick, and the past one other players are drawn at.
-    std::map<std::uint64_t, PoseRecord> poses_;
+    ClientPacing pacing_;
+    std::optional<TimingReport> latest_report_;
+    // The server tick other players are drawn at, and the server ticks it moves per client tick.
     // Entities despawned outside a rewind, with the tick: snapshots up to it still hold them.
     std::vector<std::pair<std::uint64_t, engine_api::Entity>> removed_;
     std::optional<double> view_;
+    double view_step_ = 1.0;
 };
 
 // Adds the client to `app`: the net contract, the NetClient resource and its systems, closes the connection on

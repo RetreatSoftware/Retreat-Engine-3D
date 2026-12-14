@@ -1,5 +1,7 @@
 #include "retreat_engine_netcore/harness.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "retreat_engine_core/engine_install.hpp"
@@ -54,16 +56,54 @@ NetHarness::NetHarness(const HarnessConfig& config, std::uint32_t client_count, 
                                     .reconnect_window_ticks = ClientConfig{}.reconnect_window_ticks,
                                     .reconnect_retry_ticks = ClientConfig{}.reconnect_retry_ticks},
                        [network = network_] { return network->connect(); });
-        finish_and_start(*app);
+        auto runner = std::make_unique<engine_core::AppRunner>(*app);
+        if (const auto started = runner->start(); !started.has_value()) {
+            throw engine_api::FatalError(started.error().message);
+        }
+        runners_.push_back(std::move(runner));
+        clocks_.emplace_back();
         client_apps_.push_back(std::move(app));
     }
 }
 
-void NetHarness::step() {
+void NetHarness::tick_server() {
     network_->set_tick(++tick_);
     run_tick(*server_app_);
-    for (const std::unique_ptr<engine_api::App>& app : client_apps_) {
-        run_tick(*app);
+}
+
+void NetHarness::step() {
+    tick_server();
+    for (std::size_t index = 0; index < client_apps_.size(); ++index) {
+        engine_api::App& app = *client_apps_[index];
+        ClientClock& clock = clocks_[index];
+        clock.owed_ticks += clock.frames.speed * static_cast<double>(client(index).pacing().time_scale());
+        if (tick_ % std::max<std::uint64_t>(clock.frames.every_ticks, 1) != 0) {
+            continue;
+        }
+        // A little slack, so adding 0.9 ten times makes nine whole ticks.
+        const double whole = std::floor(clock.owed_ticks + 1.0e-9);
+        clock.owed_ticks -= whole;
+        const std::uint64_t ticks = std::min(static_cast<std::uint64_t>(whole), clock.frames.max_ticks_per_frame);
+        app.run_schedule(engine_api::Schedule::PreUpdate);
+        for (std::uint64_t done = 0; done < ticks; ++done) {
+            app.run_fixed_tick();
+        }
+    }
+}
+
+void NetHarness::run_frame(engine_api::DurationNs frame_ns) {
+    const engine_api::DurationNs tick_ns = server_app_->world().resource<engine_api::FixedTime>().timestep_ns();
+    owed_server_ns_ += frame_ns;
+    while (owed_server_ns_ >= tick_ns) {
+        owed_server_ns_ -= tick_ns;
+        tick_server();
+    }
+    for (std::size_t index = 0; index < client_apps_.size(); ++index) {
+        ClientClock& clock = clocks_[index];
+        clock.owed_ns += frame_ns;
+        if (!clock.frozen) {
+            runners_[index]->update(std::exchange(clock.owed_ns, 0));
+        }
     }
 }
 

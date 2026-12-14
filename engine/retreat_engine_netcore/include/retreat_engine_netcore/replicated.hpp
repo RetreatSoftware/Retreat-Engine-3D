@@ -9,6 +9,7 @@
 
 #include "retreat_engine_api/world.hpp"
 #include "retreat_engine_netcore/state_delta.hpp"
+#include "retreat_engine_physics_app/pose_history.hpp"
 
 namespace retreat::engine_netcore {
 
@@ -16,6 +17,10 @@ namespace retreat::engine_netcore {
 // whose body does not exist yet is left out whole. A value too large to send is left out and counted in
 // `oversized`.
 [[nodiscard]] ReplicatedState read_replicated_state(engine_api::World& world, std::size_t* oversized = nullptr);
+
+// What a server records for lag compensation after a tick: every live, moving, replicated body that syncs its pose,
+// and every bodyless NetPose entity.
+[[nodiscard]] engine_physics_app::PastBodies read_past_bodies(engine_api::World& world);
 
 // Snaps the pose of every replicated body to the wire's steps, after the physics step of every tick of a networked
 // app: the server and a predicting client then hold exactly the pose a message carries. Velocities are left alone

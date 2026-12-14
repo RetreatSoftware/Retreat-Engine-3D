@@ -12,10 +12,14 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "retreat_engine_api/command_names.hpp"
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/net_pose.hpp"
 #include "retreat_engine_api/number_text.hpp"
+#include "retreat_engine_api/physics_body.hpp"
 #include "retreat_engine_api/time.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/view_install.hpp"
@@ -81,7 +85,12 @@ void decide_poses(World& world) {
     const auto seconds =
         static_cast<float>(static_cast<double>(world.resource<const engine_api::VirtualTime>().delta_ns()) * 1.0e-9);
     const float fraction = world.resource<const engine_api::FixedTime>().overstep_fraction();
+    if (const auto fill = world.resource<engine_api::DrawnPast>().fill; fill != nullptr) {
+        fill(world);
+    }
     const auto& past = world.resource<const engine_api::DrawnPast>();
+    // Added and removed after the walk: changing components would move what it walks.
+    std::vector<std::pair<Entity, bool>> hidden_by_past;
     world.for_each_unordered<DrawnPose, const Transform>(
         [&](Entity entity, DrawnPose& pose, const Transform& transform) {
             Transform drawn = transform;
@@ -91,6 +100,13 @@ void decide_poses(World& world) {
                 if (const auto found = past.bodies.find(*name); found != past.bodies.end()) {
                     server = &found->second;
                 }
+            }
+            const bool from_past = remote != nullptr && remote->enabled && world.has<engine_api::NetPose>(entity) &&
+                                   !world.has<engine_api::PhysicsBody>(entity);
+            if (from_past && past.recorded) {
+                hidden_by_past.emplace_back(entity, server == nullptr);
+            } else if (!from_past && world.has<engine_api::HiddenByPast>(entity)) {
+                hidden_by_past.emplace_back(entity, false);
             }
             if (auto* state = world.try_get<SmoothingState>(entity)) {
                 if (server != nullptr) {
@@ -111,6 +127,13 @@ void decide_poses(World& world) {
             }
             pose = {.translation = drawn.translation, .rotation = drawn.rotation};
         });
+    for (const auto& [entity, hidden] : hidden_by_past) {
+        if (hidden) {
+            world.add<engine_api::HiddenByPast>(entity);
+        } else {
+            world.remove<engine_api::HiddenByPast>(entity);
+        }
+    }
 }
 
 void draw_smoothed_poses(World& world) {

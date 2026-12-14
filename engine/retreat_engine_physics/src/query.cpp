@@ -29,8 +29,9 @@ constexpr int ccd_slides = 4;
 
 struct Candidate {
     const BodyKey* key = nullptr;  // into the store
-    BodyId id;
+    std::optional<BodyId> id;      // empty for a past target
     Placed placed;
+    std::optional<std::size_t> past;
 };
 
 [[nodiscard]] bool is_excluded(const QueryFilter& filter, BodyId id) {
@@ -45,20 +46,33 @@ struct Candidate {
 }
 
 // The bodies a cast through `box` may meet, sorted by key (so the first of two equal hits is the smaller key).
-[[nodiscard]] std::vector<Candidate> candidates_in(const BodyStore& store, const Aabb& box, const QueryFilter& filter) {
+[[nodiscard]] std::vector<Candidate> candidates_in(const BodyStore& store, const Aabb& box, const QueryFilter& filter,
+                                                   const PastScene* past = nullptr) {
     std::vector<Candidate> candidates;
     std::vector<BodyId> statics;
     store.statics_overlapping(box, statics);
     for (const BodyId id : statics) {
-        if (store.static_flags(id) != 0 || is_excluded(filter, id)) {
+        if (store.static_flags(id) != 0 || is_excluded(filter, id) ||
+            (past != nullptr && past->replaces_static(store.static_body(id).key))) {
             continue;
         }
         const StaticBody& body = store.static_body(id);
         candidates.push_back({.key = &body.key,
                               .id = id,
-                              .placed = {.shape = body.shape, .center = body.center, .rotation = body.rotation}});
+                              .placed = {.shape = body.shape, .center = body.center, .rotation = body.rotation},
+                              .past = {}});
     }
-    if (!filter.fixed_only) {
+    if (!filter.fixed_only && past != nullptr) {
+        for (std::size_t index = 0; index < past->targets.size(); ++index) {
+            const PastTarget& body = past->targets[index];
+            if (overlaps(bounds_of(body.shape, body.center, body.rotation), box)) {
+                candidates.push_back({.key = &body.key,
+                                      .id = {},
+                                      .placed = {.shape = body.shape, .center = body.center, .rotation = body.rotation},
+                                      .past = index});
+            }
+        }
+    } else if (!filter.fixed_only) {
         const auto slots = store.moving_slots();
         for (std::uint32_t slot = 0; slot < slots.size(); ++slot) {
             const MovingBody& body = slots[slot];
@@ -73,7 +87,8 @@ struct Candidate {
             }
             candidates.push_back({.key = &body.key,
                                   .id = id,
-                                  .placed = {.shape = body.shape, .center = center, .rotation = body.rotation}});
+                                  .placed = {.shape = body.shape, .center = center, .rotation = body.rotation},
+                                  .past = {}});
         }
     }
     std::ranges::sort(candidates, [](const Candidate& a, const Candidate& b) { return *a.key < *b.key; });
@@ -108,10 +123,10 @@ struct Candidate {
 // a fixed body, which may be that neighbour.
 [[nodiscard]] bool apply_seam_rule(const BodyStore& store, const Candidate& candidate, const QueryFilter& filter,
                                    ShapeHit& hit) {
-    if (!candidate.id.is_static() || candidate.placed.shape.type != ShapeType::Cuboid) {
+    if (!candidate.id.has_value() || !candidate.id->is_static() || candidate.placed.shape.type != ShapeType::Cuboid) {
         return true;
     }
-    const FaceMask internal = store.internal_faces(candidate.id);
+    const FaceMask internal = store.internal_faces(*candidate.id);
     const Vec3 local = inverse_rotate(candidate.placed.rotation, hit.normal);
     if (internal == 0 || !leans_into_internal_face(local, internal)) {
         return true;
@@ -148,6 +163,7 @@ template <class Cast>
     }
     return CastHit{.key = *winner->key,
                    .id = winner->id,
+                   .past = winner->past,
                    .distance = best->distance,
                    .point = best->point,
                    .normal = best->normal};
@@ -155,26 +171,44 @@ template <class Cast>
 
 }  // namespace
 
-std::optional<CastHit> cast_ray(const BodyStore& store, const RayCast& cast, const QueryFilter& filter) {
+std::optional<Aabb> swept_box(const RayCast& cast) {
     const std::optional<Vec3> direction = unit_direction(cast.origin, cast.direction, cast.max_distance);
     if (!direction.has_value()) {
         return std::nullopt;
     }
-    const Aabb box = swept({cast.origin, cast.origin}, *direction * cast.max_distance);
-    return closest(store, candidates_in(store, box, filter), filter, [&](const Placed& target) {
-        return cast_ray_against(target, cast.origin, *direction, cast.max_distance);
-    });
+    return swept({cast.origin, cast.origin}, *direction * cast.max_distance);
 }
 
-std::optional<CastHit> cast_shape(const BodyStore& store, const ShapeCast& cast, const QueryFilter& filter) {
+std::optional<Aabb> swept_box(const ShapeCast& cast) {
     const std::optional<Vec3> direction = unit_direction(cast.origin, cast.direction, cast.max_distance);
     if (!direction.has_value() || !is_valid(cast.shape) || !is_finite(cast.rotation) || !is_unit(cast.rotation)) {
         return std::nullopt;
     }
+    return swept(bounds_of(cast.shape, cast.origin, cast.rotation), *direction * cast.max_distance);
+}
+
+std::optional<CastHit> cast_ray(const BodyStore& store, const RayCast& cast, const QueryFilter& filter,
+                                const PastScene* past) {
+    const std::optional<Aabb> box = swept_box(cast);
+    if (!box.has_value()) {
+        return std::nullopt;
+    }
+    const Vec3 direction = normalize_or(cast.direction, {});
+    return closest(store, candidates_in(store, *box, filter, past), filter, [&](const Placed& target) {
+        return cast_ray_against(target, cast.origin, direction, cast.max_distance);
+    });
+}
+
+std::optional<CastHit> cast_shape(const BodyStore& store, const ShapeCast& cast, const QueryFilter& filter,
+                                  const PastScene* past) {
+    const std::optional<Aabb> box = swept_box(cast);
+    if (!box.has_value()) {
+        return std::nullopt;
+    }
+    const Vec3 direction = normalize_or(cast.direction, {});
     const Placed moving{.shape = cast.shape, .center = cast.origin, .rotation = cast.rotation};
-    const Aabb box = swept(bounds_of(cast.shape, cast.origin, cast.rotation), *direction * cast.max_distance);
-    return closest(store, candidates_in(store, box, filter), filter, [&](const Placed& target) {
-        return cast_shape_against(moving, target, *direction, cast.max_distance);
+    return closest(store, candidates_in(store, *box, filter, past), filter, [&](const Placed& target) {
+        return cast_shape_against(moving, target, direction, cast.max_distance);
     });
 }
 

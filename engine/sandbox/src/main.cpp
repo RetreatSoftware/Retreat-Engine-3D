@@ -22,6 +22,7 @@
 #include "tally.hpp"
 #include "ui_demo.hpp"
 #include "walker.hpp"
+#include "walker_combat.hpp"
 
 namespace {
 
@@ -94,6 +95,8 @@ void add_sandbox_plugins(api::App& app) {
     retreat::sandbox::install_tally(app);
     retreat::sandbox::register_stripes(app);
     retreat::sandbox::install_walker(app);
+    retreat::sandbox::install_walker_combat(app);
+    retreat::sandbox::install_walker_rocket(app);
     sandbox::install_ui_demo(app);
     // What a client may ask a server to run (Rust: the sandbox's NetAllowedCommands).
     api::allow_client_command(app, "physics.spawn_box");

@@ -47,5 +47,5 @@ assert.grounded walker_local true
 assert.velocity walker_local 0 0 0 0.05
 snapshot stairs_ramp
 state.hash
-assert.state_hash 0x2372ef72a46bfe10
+assert.state_hash 0x63e292dc618fe80b
 quit

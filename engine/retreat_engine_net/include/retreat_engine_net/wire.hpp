@@ -16,8 +16,9 @@ using engine_api::WireErrorCode;
 
 // The version of the wire format this build speaks; the first byte of every message. Bump it with any message type
 // change. 14: the first C++ format (the Rust build ends at 13, so the two refuse each other). 16: quantized bodies
-// and held-back entities (task N4). Never 0: a message of the single byte 0 is the transport's heartbeat.
-inline constexpr std::uint8_t wire_version = 16;
+// and held-back entities (task N4). 17: the server's timing reports
+// (task N5). Never 0: a message of the single byte 0 is the transport's heartbeat.
+inline constexpr std::uint8_t wire_version = 17;
 static_assert(wire_version != 0);
 
 // Starts a message: the version byte.

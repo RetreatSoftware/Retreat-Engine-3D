@@ -1,6 +1,8 @@
 #include "walker.hpp"
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -11,6 +13,7 @@
 #include "retreat_coresdk_math/scalar.hpp"
 #include "retreat_engine_api/analog_input.hpp"
 #include "retreat_engine_api/character_motion.hpp"
+#include "retreat_engine_api/character_visual.hpp"
 #include "retreat_engine_api/command_names.hpp"
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/input_actions.hpp"
@@ -24,7 +27,9 @@
 #include "retreat_engine_api/rollback.hpp"
 #include "retreat_engine_api/time.hpp"
 #include "retreat_engine_api/transform.hpp"
+#include "retreat_engine_api/visuals.hpp"
 #include "retreat_engine_physics_app/physics_app.hpp"
+#include "walker_combat.hpp"
 
 namespace retreat::sandbox {
 namespace {
@@ -43,28 +48,9 @@ constexpr float jump_speed = 7.67F;
 // Radians of yaw per count of mouse movement.
 constexpr float look_sensitivity = 0.003F;
 
-// A character's simulation state.
-struct Walker {
-    std::optional<std::uint32_t> owner;
-    float move_x = 0.0F;
-    float move_z = 0.0F;
-    float yaw = 0.0F;
-    bool jump = false;
-
-    static constexpr api::NetStateInfo net{.id = "sandbox.walker"};
-    static void net_fields(auto& self, auto&& field) {
-        field("owner", self.owner);
-        field("move_x", self.move_x);
-        field("move_z", self.move_z);
-        field("yaw", self.yaw);
-        field("jump", self.jump);
-    }
-};
-
-// This machine's view angle (it travels with every input).
-struct WalkerAim {
-    float yaw = 0.0F;
-};
+// The color of each player's walker.
+constexpr std::array<Vec3, 4> owner_colors{Vec3{0.9F, 0.75F, 0.2F}, Vec3{0.2F, 0.7F, 0.85F}, Vec3{0.85F, 0.3F, 0.55F},
+                                           Vec3{0.45F, 0.8F, 0.3F}};
 
 std::string walker_name(std::optional<std::uint32_t> owner) {
     return owner ? std::format("walker_{}", *owner) : std::string("walker_local");
@@ -85,20 +71,7 @@ api::CommandResult spawn_command(api::World& world, const api::CommandArgs& args
     if (!std::isfinite(*x) || !std::isfinite(*z)) {
         return std::unexpected(args.failure("<x> and <z> must be finite"));
     }
-    const auto owner = world.resource<const api::NetCommandSender>().client_id;
-    const std::string name = walker_name(owner);
-    const auto entity = world.spawn_named(name);
-    if (!entity) {
-        return std::unexpected(args.failure(std::format("`{}` exists already", name)));
-    }
-    world.add<api::PhysicsBody>(*entity, api::PhysicsBody::character(half_height, radius));
-    engine_physics_app::add_body_mesh(world, *entity, api::PhysicsBody::character(half_height, radius));
-    world.add<api::Transform>(*entity, api::Transform{.translation = {*x, half_height + radius, *z}});
-    world.add<Walker>(*entity, Walker{.owner = owner});
-    world.add<api::CharacterStepping>(
-        *entity, api::CharacterStepping{.max_step_height = step_height, .max_slope_degrees = max_slope_degrees});
-    world.add<api::CharacterGround>(*entity, api::CharacterGround{});
-    return api::CommandOutcome::proceed();
+    return spawn_walker(world, args, world.resource<const api::NetCommandSender>().client_id, *x, *z);
 }
 
 api::CommandResult input_command(api::World& world, const api::CommandArgs& args) {
@@ -125,10 +98,9 @@ api::CommandResult input_command(api::World& world, const api::CommandArgs& args
         return std::unexpected(args.failure("the numbers must be finite"));
     }
     const auto owner = world.resource<const api::NetCommandSender>().client_id;
-    const std::string name = walker_name(owner);
-    const auto entity = world.find_by_name(name);
-    if (!entity || !world.has<Walker>(*entity) || world.has<api::RetiredEntity>(*entity)) {
-        return std::unexpected(args.failure(std::format("there is no `{}`", name)));
+    const auto entity = walker_of(world, owner);
+    if (!entity) {
+        return std::unexpected(args.failure(std::format("there is no `{}`", walker_name(owner))));
     }
     auto& walker = world.get<Walker>(*entity);
     walker.move_x = coresdk_math::clamp(*move_x, -1.0F, 1.0F);
@@ -165,17 +137,23 @@ void send_input(api::World& world) {
     });
 }
 
-// How each walker is drawn: this machine's own one is predicted and smoothed over corrections, the others are
-// drawn from the server's past.
-void smooth_walkers(api::World& world) {
+// Looks, on each machine (a client creates other players' walkers from the server's state): a color per player, the
+// own one smoothed over corrections, the others drawn from the server's past, which shots are judged against.
+void dress_walkers(api::World& world) {
     const auto local = world.resource<const api::NetLocalClient>().client_id;
-    world.for_each_named_in_name_order<Walker>([&](api::Entity entity, Walker& walker) {
-        if (walker.owner == local) {
-            if (!world.has<api::RenderSmoothing>(entity)) {
-                world.add<api::RenderSmoothing>(entity);
+    world.for_each_named_in_name_order<const Walker>([&](api::Entity entity, const Walker& walker) {
+        if (!world.has<api::CharacterVisual>(entity)) {
+            const std::size_t color = walker.owner.value_or(0) % owner_colors.size();
+            world.add<api::EntityColor>(entity, api::EntityColor{owner_colors.at(color)});
+            world.add<api::CharacterVisual>(entity);
+        }
+        // Set every time: a client learns its id after it may have created the walker.
+        if (local && walker.owner != local) {
+            if (!world.has<api::RemoteInterpolation>(entity)) {
+                world.add<api::RemoteInterpolation>(entity);
             }
-        } else if (!world.has<api::RemoteInterpolation>(entity)) {
-            world.add<api::RemoteInterpolation>(entity);
+        } else if (!world.has<api::RenderSmoothing>(entity)) {
+            world.add<api::RenderSmoothing>(entity);
         }
     });
 }
@@ -208,12 +186,40 @@ void move_walkers(api::World& world) {
 
 }  // namespace
 
+std::optional<api::Entity> walker_of(api::World& world, std::optional<std::uint32_t> owner) {
+    std::optional<api::Entity> found;
+    world.for_each_named_in_name_order<const Walker>([&](api::Entity entity, const Walker& walker) {
+        if (!found && walker.owner == owner && !world.has<api::RetiredEntity>(entity)) {
+            found = entity;
+        }
+    });
+    return found;
+}
+
+api::CommandResult spawn_walker(api::World& world, const api::CommandArgs& args, std::optional<std::uint32_t> owner,
+                                float x, float z) {
+    const std::string name = walker_name(owner);
+    const auto entity = world.spawn_named(name);
+    if (!entity) {
+        return std::unexpected(args.failure(std::format("`{}` exists already", name)));
+    }
+    world.add<api::PhysicsBody>(*entity, api::PhysicsBody::character(half_height, radius));
+    engine_physics_app::add_body_mesh(world, *entity, api::PhysicsBody::character(half_height, radius));
+    world.add<api::Transform>(*entity, api::Transform{.translation = {x, half_height + radius, z}});
+    world.add<Walker>(*entity, Walker{.owner = owner});
+    world.add<WalkerHealth>(*entity, WalkerHealth{.spawn = {x, half_height + radius + 0.01F, z}});
+    world.add<api::CharacterStepping>(
+        *entity, api::CharacterStepping{.max_step_height = step_height, .max_slope_degrees = max_slope_degrees});
+    world.add<api::CharacterGround>(*entity, api::CharacterGround{});
+    return api::CommandOutcome::proceed();
+}
+
 void install_walker(api::App& app) {
     api::add_physics_contract(app);
     api::add_net_contract(app);
     app.insert_resource(WalkerAim{});
     api::register_net_state<Walker>(app.world());
-    app.add_system(api::Schedule::Update, api::system_desc("sandbox.walker_look", &smooth_walkers));
+    app.add_system(api::Schedule::Update, api::system_desc("sandbox.walker_dress", &dress_walkers));
     api::register_command(app, "sandbox.walker_spawn", "sandbox.walker_spawn <x> <z>", &spawn_command);
     api::register_command(app, "sandbox.walker_input", "sandbox.walker_input <move_x> <move_z> <yaw> <jump>",
                           &input_command);

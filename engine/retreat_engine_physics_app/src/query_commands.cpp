@@ -10,6 +10,7 @@
 #include "internal.hpp"
 #include "retreat_coresdk_math/vec2.hpp"
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/lag_compensation.hpp"
 #include "retreat_engine_api/number_text.hpp"
 #include "retreat_engine_core/engine_log.hpp"
 #include "retreat_engine_nav/nav_boxes.hpp"
@@ -117,6 +118,26 @@ CommandResult assert_ray_miss_command(World& world, const CommandArgs& args) {
     }
     if (const auto hit = engine_api::cast_ray(world, *cast)) {
         return fail(args, "the ray hit `" + hit->name + "` at " + display_number(hit->distance) + ", expected nothing");
+    }
+    return CommandOutcome::proceed();
+}
+
+CommandResult assert_lag_ray_hit_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(9); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto name = args.parse<std::string>(0, "name");
+    const auto view_tick = args.parse<double>(1, "view_tick");
+    const auto cast = parse_ray(args, 2);
+    if (!name || !view_tick || !cast) {
+        return std::unexpected(!name ? name.error() : (!view_tick ? view_tick.error() : cast.error()));
+    }
+    const auto hit = engine_api::cast_ray_at(world, *cast, *view_tick);
+    if (!hit) {
+        return fail(args, "the ray hit nothing, expected `" + *name + "`");
+    }
+    if (hit->name != *name) {
+        return fail(args, "the ray hit `" + hit->name + "`, expected `" + *name + "`");
     }
     return CommandOutcome::proceed();
 }
@@ -297,6 +318,9 @@ CommandResult assert_nav_no_path_command(World& world, const CommandArgs& args) 
 void register_query_commands(engine_api::App& app) {
     using engine_api::register_command;
     register_command(app, "physics.raycast", "physics.raycast <ox> <oy> <oz> <dx> <dy> <dz> <max>", &raycast_command);
+    engine_api::register_command(app, "assert.lag_ray_hit",
+                                 "assert.lag_ray_hit <name> <view_tick> <ox> <oy> <oz> <dx> <dy> <dz> <max>",
+                                 &assert_lag_ray_hit_command);
     register_command(app, "assert.ray_hit", "assert.ray_hit <name> <distance> <ox> <oy> <oz> <dx> <dy> <dz> <max>",
                      &assert_ray_hit_command);
     register_command(app, "assert.ray_miss", "assert.ray_miss <ox> <oy> <oz> <dx> <dy> <dz> <max>",

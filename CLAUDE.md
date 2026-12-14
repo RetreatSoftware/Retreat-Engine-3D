@@ -768,15 +768,14 @@ queue during a replay are set aside. A kept contact cache is dropped only when a
 | Hello | nonce, token | nonce (u64), token, resume_of (N2) |
 | Input | tick, newest, entries{seq, tick, lines}, full_wanted | same |
 | Welcome | nonce, client_id, tick | same |
-| Timing | slack, oldest_tick | N5 |
+| Timing | slack, oldest_tick | same (version 17) |
 | Goodbye | none | reason (N2) |
 | State | tick, input_tick, inputs_received, full, roster, chunk, chunks, bodies, states, removed, deferred | tick, input_tick, inputs_received, full, roster, chunk, chunks, removed, deferred, bodies, values |
 | Body | name, shape and synced kinds when new, position in 1/4096 m, smallest-three rotation, velocities in 1/1024, sleeping | the same: varint units; rotation is a tag byte (0 identity, 1-4 left-out component) and three varints |
 | Removed key | entity, body or value | the same, kind byte 1, 2, 3 |
 | Module value | entity, id, version, data | same |
 
-**Not here:** lag compensation, pacing (a client that falls behind gets late inputs: 44 of about 700 in the
-`boxes` scenario's native client, a debug build that draws), tick time, bots (N5).
+Lag compensation, pacing and tick time: "C++ lag compensation and tick pacing".
 
 **Proof.** `retreat_engine_netcore_test`: `replication_test.cpp` (ports of `net_harness.rs`, under latency, jitter and
 loss, converging to equal `state.hash`) and `net_state_test.cpp` (ports of `net_module_state.rs`,
@@ -807,15 +806,53 @@ that reproduces Rust's bits.
 - A state's removed keys and deferred tags are split over chunks too (Rust put all in the first).
 - A client that despawns a server-driven entity outside a rewind remembers it and passes it to `restore_physics`
   (`removed_on_purpose`): otherwise every older snapshot refused the next correction.
-- Bots (`takes_server_values`) are not ported yet (N5).
+- Bots (`takes_server_values`) are not ported yet.
 
 **Proof.** `retreat_engine_netcore_test`: `state_delta_test.cpp` (all ten `state_delta/tests.rs`),
 `interest_test.cpp` (the seven `net_interest.rs` cases, two of them merged; `net_module_state.rs`
 `private_state_reaches_only_its_client...`; 30 moving boxes converging to equal `state.hash` with a 200-byte budget,
 latency, jitter and 5% loss; the `interest_grid.rs` property test against the per-entity rule). `cpp_net_game`
 scenarios `join` and `boxes` pass native and browser. The reference `players`, `preset_players` and `walkers`
-scenarios need unported modules and combat (N5, R6). The sandbox now allows
+scenarios needed unported modules and combat (`walkers` runs since N5). The sandbox now allows
 clients `physics.spawn_box` and `physics.push`, and replicates its counter and walker.
+
+## C++ lag compensation and tick pacing
+
+Task N5, 2026-12-14: the Rust "Tick pacing" and "Lag compensation" bullets above on N3/N4. Where this differs from
+them, this wins. Opus advisor reviewed the design.
+
+**Pacing** (`tick_pacing.hpp` holds every number and pure rule, as Rust; golden `tick_pacing.json`). The server
+measures slack per input and sends `Timing` every 8 ticks; the client runs catch-up ticks when late and slows
+`VirtualTime` when it has spare lead, or jumps its tick number beyond 256 ticks. `--connect` scripts without
+`--real-time` ignore the clock speed. Commands `net.tick_time`, `assert.net_tick_time_below`,
+`assert.net_input_wait_at_most`; `net.stats` prints `net-pacing`.
+
+**Past poses.** `PoseHistory` (`retreat_engine_physics_app`, `pose_history.hpp`): the server records every tick,
+`max_rewind_ticks` (64) deep; a client records received states (held-back entities marked, 256 deep). The near-only
+rewind of Rust (anchors and steps) is kept and tested against a full rewind.
+
+**Casts.** Contract `lag_compensation.hpp`: `cast_ray_at`, `cast_shape_at`, `cast_arc_at`, `view_tick_for_input`,
+resource `LagCaster`; the physics library casts over a `PastScene` (past targets plus the fixed bodies they replace).
+Past rotations are slerped with CoreSDK math. `assert.lag_ray_hit`.
+
+**View of the past** (client): 6 ticks behind the newest state, advancing on live ticks by `1 / clock speed`, at most
+32 ticks of drift before it snaps. The renderer asks for it each frame through `DrawnPast::fill`; a remote bodyless
+`NetPose` entity that did not exist at that tick is `HiddenByPast`.
+
+**Wire version 17** (the `Timing` message).
+
+**Sandbox.** `walker_combat.cpp` and `walker_rocket.cpp` port the Rust demos (`cpp_combat.cmds`, `cpp_rocket.cmds`;
+hashes new, as every physics hash).
+
+**Proof and measurements.** `retreat_engine_netcore_test` (`tick_pacing`, `pacing`, `lag`, `latency`, `frames`,
+`motion` tests: ports of `net_pacing`, `net_lag`, `net_latency`, `net_frames`, `net_motion`, `net_character` and the
+slow-client cases of `net_slow_clients` / `net_harness`); `cpp_net_game` scenarios `join`, `boxes`, `walkers`, native
+and browser (RX 7600, debug builds, 2026-12-14): server late inputs 0 / 26 / 0 (Rust reference: `boxes` 29,
+`walkers` 0), no client late input or refusal; client corrections 1 to 5 (Rust 6 to 13).
+
+**Not ported:** `motion.record` / `assert.motion_even` (no network scenario uses them); bots (with their first user,
+the crawler's load run). **Scenarios waiting for modules:** `players` and `preset_players` need the `players`,
+`orbit_camera` and `menu` modules (tasks MA1..MA4).
 
 ## C++ UI
 

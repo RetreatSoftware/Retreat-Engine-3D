@@ -314,6 +314,8 @@ TEST(NetPose, ALateJoinerSeesBodylessEntitiesWhereTheyAreAndDrawsThemInThePast) 
     ASSERT_TRUE(found.has_value());
     EXPECT_EQ(client.get<engine_api::Transform>(*found).translation.x, 4.0F);
     EXPECT_TRUE(client.resource<engine_api::NetViewTick>().view.has_value());
+    // Filled each frame just before poses are decided; the harness draws no frames here.
+    client.resource<engine_api::DrawnPast>().fill(client);
     EXPECT_TRUE(client.resource<engine_api::DrawnPast>().bodies.contains("loot"));
 }
 

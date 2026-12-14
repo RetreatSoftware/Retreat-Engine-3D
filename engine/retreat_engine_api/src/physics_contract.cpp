@@ -4,6 +4,7 @@
 #include <string>
 
 #include "retreat_engine_api/input_actions.hpp"
+#include "retreat_engine_api/lag_compensation.hpp"
 #include "retreat_engine_api/map_zones.hpp"
 #include "retreat_engine_api/physics_body.hpp"
 #include "retreat_engine_api/physics_queries.hpp"
@@ -99,6 +100,30 @@ std::optional<CastHit> cast_shape(World& world, const ShapeCast& cast) {
 
 std::vector<CastHit> cast_arc(World& world, const ArcCast& cast) {
     return caster(world).arc(world, cast);
+}
+
+namespace {
+
+[[nodiscard]] const LagCaster& lag_caster_of(World& world) {
+    const LagCaster* found = world.try_resource<LagCaster>();
+    if (found == nullptr) {
+        throw FatalError("no LagCaster: install the engine's physics (or insert a LagCaster in a test)");
+    }
+    return *found;
+}
+
+}  // namespace
+
+std::optional<CastHit> cast_ray_at(World& world, const RayCast& cast, double view_tick) {
+    return lag_caster_of(world).ray(world, cast, view_tick);
+}
+
+std::optional<CastHit> cast_shape_at(World& world, const ShapeCast& cast, double view_tick) {
+    return lag_caster_of(world).shape(world, cast, view_tick);
+}
+
+std::vector<CastHit> cast_arc_at(World& world, const ArcCast& cast, double view_tick) {
+    return lag_caster_of(world).arc(world, cast, view_tick);
 }
 
 }  // namespace retreat::engine_api

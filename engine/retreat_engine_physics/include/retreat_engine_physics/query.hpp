@@ -13,10 +13,12 @@
 // - An invalid cast (non-finite value, zero direction, negative max, invalid shape, rotation not of unit
 //   length) hits nothing.
 //
-// Casts at past poses (lag compensation, task N5) will pass their own candidates to the same kernels.
+// A cast at past poses (lag compensation) passes a PastScene: its targets replace every moving body.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -62,16 +64,36 @@ struct QueryFilter {
 
 struct CastHit {
     BodyKey key;
-    std::optional<BodyId> id;  // empty for a body that only existed in the past (task N5)
+    std::optional<BodyId> id;         // empty for a past target
+    std::optional<std::size_t> past;  // the index of a past target in its PastScene
     float distance = 0.0F;
     coresdk_math::Vec3 point;
     coresdk_math::Vec3 normal;
 };
 
+// A moving body where it was.
+struct PastTarget {
+    BodyKey key;
+    Shape shape;
+    coresdk_math::Vec3 center;
+    coresdk_math::Quat rotation;
+};
+
+struct PastScene {
+    std::span<const PastTarget> targets;
+    // Static bodies for which this is true are left out: the history has them at that time.
+    std::function<bool(const BodyKey&)> replaces_static;
+};
+
+// With `past`, the store's moving bodies are not met: the past targets are (unless the filter is fixed_only).
 [[nodiscard]] std::optional<CastHit> cast_ray(const BodyStore& store, const RayCast& cast,
-                                              const QueryFilter& filter = {});
+                                              const QueryFilter& filter = {}, const PastScene* past = nullptr);
 [[nodiscard]] std::optional<CastHit> cast_shape(const BodyStore& store, const ShapeCast& cast,
-                                                const QueryFilter& filter = {});
+                                                const QueryFilter& filter = {}, const PastScene* past = nullptr);
+
+// The box a cast sweeps (grown by a rounding margin); empty for an invalid cast. What misses it cannot be hit.
+[[nodiscard]] std::optional<Aabb> swept_box(const RayCast& cast);
+[[nodiscard]] std::optional<Aabb> swept_box(const ShapeCast& cast);
 
 // The unit directions of an arc's balls, from one end to the other. Empty when `forward` or `up` is zero or
 // not finite, or the arc is not finite.

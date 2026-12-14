@@ -4,9 +4,12 @@
 #include <expected>
 #include <string>
 
+#include "retreat_engine_api/lag_compensation.hpp"
 #include "retreat_engine_api/physics_queries.hpp"
 #include "retreat_engine_api/world.hpp"
+#include "retreat_engine_physics/query.hpp"
 #include "retreat_engine_physics_app/physics_app.hpp"
+#include "retreat_engine_physics_app/pose_history.hpp"
 
 namespace retreat::engine_physics_app {
 
@@ -22,6 +25,11 @@ void run_lifecycle(engine_api::World& world);
 void run_physics_step(engine_api::World& world);
 void step_characters(engine_api::World& world);
 [[nodiscard]] engine_api::PhysicsCaster physics_caster();
+[[nodiscard]] engine_api::LagCaster lag_caster();
+[[nodiscard]] std::vector<engine_physics::BodyId> excluded_bodies(engine_api::World& world,
+                                                                  const std::vector<engine_api::Entity>& entities);
+// The contract's hit of a library hit on a body that is in the world now.
+[[nodiscard]] engine_api::CastHit to_contract(engine_api::World& world, const engine_physics::CastHit& hit);
 void register_physics_commands(engine_api::App& app);
 void register_query_commands(engine_api::App& app);
 

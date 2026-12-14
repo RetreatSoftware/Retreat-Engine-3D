@@ -370,6 +370,8 @@ void install_once(engine_api::App& app) {
     world.init_resource<PhysicsScene>();
     world.init_resource<engine_api::ActiveMapZones>();
     world.insert_resource(physics_caster());
+    world.insert_resource(lag_caster());
+    world.init_resource<PoseHistory>();
     register_rollback_state(world);
 
     app.add_system(Schedule::FixedUpdate, system_desc(std::string(physics_lifecycle_system), &run_lifecycle,

@@ -12,6 +12,7 @@
 
 #include "retreat_coresdk_math/quat.hpp"
 #include "retreat_coresdk_math/vec3.hpp"
+#include "retreat_engine_api/world.hpp"
 
 namespace retreat::engine_api {
 
@@ -35,7 +36,15 @@ struct RemoteInterpolation {
 /// before `drawn_pose_systems_set` (empty without one).
 struct DrawnPast {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
     std::map<std::string, DrawnPose, std::less<>> bodies;
+    // There is history at the view time, even if it holds no body: what it lacks does not exist on screen.
+    bool recorded = false;
+    // The net layer's, run each frame just before the poses are decided.
+    void (*fill)(World&) = nullptr;
 };
+
+/// Written by the engine: a bodyless remote entity the past at the view time does not have (not yet born there, or
+/// already removed). Not drawn.
+struct HiddenByPast {};
 
 /// The Update system set that decides every `DrawnPose`.
 inline constexpr std::string_view drawn_pose_systems_set = "render.drawn_poses";

@@ -9,7 +9,7 @@ using engine_net::ByteReader;
 using engine_net::ByteWriter;
 
 enum class ClientTag : std::uint8_t { Hello = 1, Input = 2 };
-enum class ServerTag : std::uint8_t { Welcome = 1, State = 2, Goodbye = 3 };
+enum class ServerTag : std::uint8_t { Welcome = 1, State = 2, Goodbye = 3, Timing = 4 };
 
 // The byte count bounds every list too (ByteReader::read_count).
 constexpr std::size_t max_decoded_count = std::size_t{64} * 1024;
@@ -155,6 +155,10 @@ std::vector<std::uint8_t> encode_server_message(const ServerMessage& message) {
     } else if (const Goodbye* goodbye = std::get_if<Goodbye>(&message)) {
         writer.write_u8(static_cast<std::uint8_t>(ServerTag::Goodbye));
         writer.write_u8(static_cast<std::uint8_t>(goodbye->reason));
+    } else if (const Timing* timing = std::get_if<Timing>(&message)) {
+        writer.write_u8(static_cast<std::uint8_t>(ServerTag::Timing));
+        writer.write_i64(timing->report.slack);
+        writer.write_u64(timing->report.oldest_tick);
     } else {
         const auto& state = std::get<State>(message);
         writer.write_u8(static_cast<std::uint8_t>(ServerTag::State));
@@ -221,6 +225,11 @@ std::expected<ServerMessage, engine_net::WireError> decode_server_message(std::s
         } else {
             message = Goodbye{.reason = static_cast<GoodbyeReason>(reason)};
         }
+    } else if (tag == static_cast<std::uint8_t>(ServerTag::Timing)) {
+        Timing timing;
+        timing.report.slack = reader.read_i64("timing.slack");
+        timing.report.oldest_tick = reader.read_u64("timing.oldest_tick");
+        message = timing;
     } else {
         reader.fail("server.tag", "is not a message of a server");
     }

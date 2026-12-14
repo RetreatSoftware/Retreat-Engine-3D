@@ -11,6 +11,7 @@
 
 #include "retreat_engine_netcore/interest_grid.hpp"
 #include "retreat_engine_netcore/quantize.hpp"
+#include "retreat_engine_netcore/tick_pacing.hpp"
 
 namespace retreat::engine_netcore::testing {
 namespace {
@@ -66,6 +67,37 @@ TEST(Golden, QuantizedRotationsAreTheRustBuilds) {
         for (std::size_t index = 0; index < parts.size(); ++index) {
             EXPECT_EQ(bits(parts[index]), bits(from_bits(one["out_bits_xyzw"][index]))) << one.dump();
         }
+    }
+}
+
+TEST(Golden, TickPacingIsTheRustBuilds) {
+    const json file = golden(RETREAT_TICK_PACING_GOLDEN);
+    ASSERT_FALSE(file["drain_time_scale"].empty());
+    for (const json& one : file["drain_time_scale"]) {
+        const float scale = drain_time_scale(one["slack"].get<std::int64_t>(), one["goal"].get<std::int64_t>());
+        EXPECT_EQ(bits(scale), bits(from_bits(one["time_scale_bits"]))) << one.dump();
+    }
+    ASSERT_FALSE(file["client_pacing"].empty());
+    for (const json& sequence : file["client_pacing"]) {
+        ClientPacing pacing;
+        for (const json& step : sequence["steps"]) {
+            const auto tick = step["oldest_tick"].get<std::uint64_t>();
+            pacing.on_report({.slack = step["slack"].get<std::int64_t>(), .oldest_tick = tick});
+            EXPECT_EQ(pacing.time_scale(), step["time_scale"].get<float>()) << step.dump();
+            EXPECT_EQ(pacing.catch_up(), step["catch_up"].get<std::uint64_t>()) << step.dump();
+            EXPECT_EQ(pacing.jump(), step["jump"].get<std::uint64_t>()) << step.dump();
+            if (step["then_adjusted"].get<bool>()) {
+                pacing.adjusted(tick);
+            }
+        }
+    }
+    std::uint64_t spread_end = 0;
+    for (const json& one : file["schedule_input"]) {
+        ASSERT_EQ(spread_end, one["spread_end_before"].get<std::uint64_t>()) << one.dump();
+        EXPECT_EQ(schedule_input(one["next"].get<std::uint64_t>(), one["tick"].get<std::uint64_t>(), spread_end),
+                  one["slot"].get<std::uint64_t>())
+            << one.dump();
+        EXPECT_EQ(spread_end, one["spread_end_after"].get<std::uint64_t>()) << one.dump();
     }
 }
 

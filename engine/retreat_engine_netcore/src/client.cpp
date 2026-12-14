@@ -8,6 +8,7 @@
 #include <variant>
 
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/lag_compensation.hpp"
 #include "retreat_engine_api/net.hpp"
 #include "retreat_engine_api/net_interest.hpp"
 #include "retreat_engine_api/net_pose.hpp"
@@ -18,6 +19,7 @@
 #include "retreat_engine_core/store_install.hpp"
 #include "retreat_engine_core/view_install.hpp"
 #include "retreat_engine_netcore/replicated.hpp"
+#include "retreat_engine_netcore/tick_pacing.hpp"
 
 namespace retreat::engine_netcore {
 namespace {
@@ -37,7 +39,7 @@ constexpr std::size_t max_rejected_lines = 256;
 constexpr double view_delay_ticks = 6.0;
 constexpr double view_correction = 0.05;
 constexpr double view_snap_ticks = 32.0;
-constexpr std::uint64_t pose_history_ticks = 256;
+constexpr std::uint64_t pose_history_ticks = engine_api::max_rewind_ticks * 4;
 
 // Marks the predicted spawns the server lists as confirmed, and returns the names of those it cannot list yet: it
 // has not run inputs far enough past the one that made them.
@@ -72,23 +74,6 @@ std::set<std::string> server_driven_names(const ReplicatedState& server, const R
     return names;
 }
 
-engine_api::DrawnPose between(const engine_api::DrawnPose& a, const engine_api::DrawnPose& b, float fraction) {
-    engine_api::DrawnPose pose;
-    pose.translation = a.translation + ((b.translation - a.translation) * fraction);
-    // Normalized linear blend on the shorter arc: drawing only.
-    const float dot = (a.rotation.x * b.rotation.x) + (a.rotation.y * b.rotation.y) + (a.rotation.z * b.rotation.z) +
-                      (a.rotation.w * b.rotation.w);
-    const float sign = dot < 0.0F ? -1.0F : 1.0F;
-    const coresdk_math::Quat mixed{a.rotation.x + (((b.rotation.x * sign) - a.rotation.x) * fraction),
-                                   a.rotation.y + (((b.rotation.y * sign) - a.rotation.y) * fraction),
-                                   a.rotation.z + (((b.rotation.z * sign) - a.rotation.z) * fraction),
-                                   a.rotation.w + (((b.rotation.w * sign) - a.rotation.w) * fraction)};
-    const float length =
-        std::sqrt((mixed.x * mixed.x) + (mixed.y * mixed.y) + (mixed.z * mixed.z) + (mixed.w * mixed.w));
-    pose.rotation = {mixed.x / length, mixed.y / length, mixed.z / length, mixed.w / length};
-    return pose;
-}
-
 void client_receive(World& world) {
     world.resource<NetClient>().receive(world);
 }
@@ -97,6 +82,9 @@ void client_before_tick(World& world) {
 }
 void client_after_tick(World& world) {
     world.resource<NetClient>().after_tick(world);
+}
+void client_drawn_past(World& world) {
+    world.resource<NetClient>().draw_past(world);
 }
 void close_on_quit(World& world) {
     world.resource<NetClient>().close(world);
@@ -129,6 +117,7 @@ void NetClient::give_up(World& world, std::string why) {
         transport_.reset();
     }
     world.resource<NetLocalClient>().client_id.reset();
+    set_clock_speed(world, 1.0F);
     engine_core::log_error(world, std::format("net client: {}", why));
     auto& state = world.resource<NetConnectionState>();
     state.link = NetLink::Lost;
@@ -160,6 +149,7 @@ void NetClient::on_disconnect(World& world, const std::string& why) {
         pending_inputs_.clear();
         reset_replication();
         world.resource<NetLocalClient>().client_id.reset();
+        set_clock_speed(world, 1.0F);
         auto& state = world.resource<NetConnectionState>();
         state.link = NetLink::Reconnecting;
         state.message = std::format("the connection was lost ({}); joining again", why);
@@ -199,6 +189,8 @@ void NetClient::on_packet(World& world, const std::vector<std::uint8_t>& bytes) 
         tick_ = static_cast<std::uint64_t>(std::max<std::int64_t>(start, 0));
         pending_inputs_.clear();
         reset_replication();
+        pacing_ = ClientPacing{};
+        latest_report_.reset();
         phase_ = Phase::Running;
         lost_at_step_.reset();
         next_attempt_step_.reset();
@@ -212,6 +204,11 @@ void NetClient::on_packet(World& world, const std::vector<std::uint8_t>& bytes) 
             ++stats_.states_received;
             unacknowledged_.acknowledge(state->inputs_received);
             add_state_chunk(world, *state);
+        }
+    } else if (const Timing* timing = std::get_if<Timing>(&*message)) {
+        if (phase_ == Phase::Running) {
+            stats_.input_wait_ticks = timing->report.slack;
+            latest_report_ = timing->report;
         }
     } else {
         give_up(world, engine_netcore::goodbye_text(std::get<Goodbye>(*message).reason));
@@ -237,7 +234,43 @@ void NetClient::receive(World& world) {
     }
     if (phase_ == Phase::Running) {
         process_states(world);
+        keep_pace(world);
     }
+}
+
+void NetClient::set_clock_speed(World& world, float speed) {
+    auto& clock = world.resource<engine_api::VirtualTime>();
+    // Pacing only asks for speeds between 0.5 and 1, which the clock takes.
+    if (clock.speed() != speed) {
+        if (const auto set = clock.set_speed(speed); !set) {
+            engine_core::log_error(world, "net client: the clock speed could not be set");
+        }
+    }
+}
+
+// Does what the server's timing reports asked for: runs the missing ticks, jumps a hopeless gap, or slows the clock.
+void NetClient::keep_pace(World& world) {
+    if (latest_report_.has_value()) {
+        pacing_.on_report(*latest_report_);
+        latest_report_.reset();
+    }
+    set_clock_speed(world, pacing_.time_scale());
+    const std::uint64_t jump = pacing_.jump();
+    const std::uint64_t catch_up = pacing_.catch_up();
+    if (jump == 0 && catch_up == 0) {
+        return;
+    }
+    if (jump > 0) {
+        // The lines queued for the next tick are kept: they were made after the join.
+        tick_ += jump;
+        history_.clear();
+        ++stats_.resyncs;
+    }
+    for (std::uint64_t ran = 0; ran < catch_up && phase_ == Phase::Running; ++ran) {
+        app_->run_fixed_tick(engine_api::TickKind::CatchUp);
+        ++stats_.catch_up_ticks;
+    }
+    pacing_.adjusted(tick_);
 }
 
 void NetClient::reset_replication() {
@@ -246,8 +279,15 @@ void NetClient::reset_replication() {
     pending_states_.clear();
     assembler_ = StateAssembler{};
     full_asked_at_.reset();
-    poses_.clear();
+    if (app_ != nullptr) {
+        app_->world().resource<engine_physics_app::PoseHistory>().clear();
+    }
     view_.reset();
+    view_step_ = 1.0;
+    if (app_ != nullptr) {
+        // A shot fired before the first new state is judged at the present, not before the outage.
+        app_->world().resource<engine_api::NetViewTick>().view.reset();
+    }
     removed_.clear();
 }
 
@@ -420,73 +460,57 @@ void NetClient::correct(World& world, std::uint64_t server_tick, const Replicate
 
 void NetClient::record_poses(std::uint64_t tick, const ReplicatedState& state,
                              const std::set<std::string, std::less<>>& stale) {
-    PoseRecord& record = poses_[tick];
-    record.held = stale;
+    engine_physics_app::PastBodies past;
     for (const BodyState& body : state.bodies) {
-        if (body.synced.syncs(engine_api::SyncedKind::Pose) && !stale.contains(body.name)) {
-            record.poses[body.name] = {.translation = body.translation, .rotation = body.rotation};
+        if (body.synced.syncs(engine_api::SyncedKind::Pose)) {
+            past.insert_or_assign(body.name, engine_physics_app::PastBody{.description = body.description,
+                                                                          .translation = body.translation,
+                                                                          .rotation = body.rotation});
         }
     }
     for (const engine_api::NetValue& value : state.values) {
-        if (value.id == engine_api::NetPose::net.id && !stale.contains(value.entity)) {
+        if (value.id == engine_api::NetPose::net.id) {
             if (const auto pose = engine_api::decode_net_state<engine_api::NetPose>(value.data)) {
-                record.poses[value.entity] = {.translation = pose->translation, .rotation = pose->rotation};
+                past.try_emplace(value.entity,
+                                 engine_physics_app::PastBody{
+                                     .description = {}, .translation = pose->translation, .rotation = pose->rotation});
             }
         }
     }
-    while (poses_.size() > 1 && poses_.begin()->first + pose_history_ticks < poses_.rbegin()->first) {
-        poses_.erase(poses_.begin());
-    }
+    app_->world().resource<engine_physics_app::PoseHistory>().record(tick, std::move(past), pose_history_ticks, stale);
 }
 
-// The view time follows the clock, a little behind the newest state. An entity held back at a tick is drawn between
-// its records on either side of the held ticks.
-void NetClient::advance_view(World& world) {
-    if (poses_.empty()) {
+// The view time follows the clock, a little behind the newest state.
+void NetClient::advance_view(World& world, double step) {
+    const auto newest_tick = world.resource<engine_physics_app::PoseHistory>().newest();
+    if (!newest_tick.has_value()) {
         return;
     }
-    const auto newest = static_cast<double>(poses_.rbegin()->first);
+    const auto newest = static_cast<double>(*newest_tick);
     const double wanted = std::max(newest - view_delay_ticks, 1.0);
     double next = wanted;
-    if (view_.has_value() && std::fabs(*view_ + 1.0 - wanted) <= view_snap_ticks) {
-        const double advanced = *view_ + 1.0;
+    if (view_.has_value() && std::fabs(*view_ + step - wanted) <= view_snap_ticks) {
+        const double advanced = *view_ + step;
         next = advanced + ((wanted - advanced) * view_correction);
     }
     view_ = std::min(next, newest);
+    view_step_ = step;
     world.init_resource<engine_api::NetViewTick>().view = view_;
-    auto& past = world.init_resource<engine_api::DrawnPast>();
+}
+
+// A frame is part of a client tick: the view has moved that part of its step further.
+void NetClient::draw_past(World& world) const {
+    auto& past = world.resource<engine_api::DrawnPast>();
     past.bodies.clear();
-    const auto above = poses_.upper_bound(static_cast<std::uint64_t>(*view_));
-    if (above == poses_.begin()) {
+    past.recorded = false;
+    if (!view_.has_value()) {
         return;
     }
-    const auto below = std::prev(above);
-    std::set<std::string_view> names(below->second.held.begin(), below->second.held.end());
-    for (const auto& [name, pose] : below->second.poses) {
-        names.insert(name);
-    }
-    for (const std::string_view name : names) {
-        auto first = below;
-        while (!first->second.poses.contains(name) && first->second.held.contains(name) && first != poses_.begin()) {
-            --first;
-        }
-        const auto a = first->second.poses.find(name);
-        if (a == first->second.poses.end()) {
-            continue;
-        }
-        engine_api::DrawnPose drawn = a->second;
-        auto last = above;
-        while (last != poses_.end() && !last->second.poses.contains(name) && last->second.held.contains(name)) {
-            ++last;
-        }
-        if (last != poses_.end()) {
-            if (const auto b = last->second.poses.find(name); b != last->second.poses.end()) {
-                const auto span = static_cast<double>(last->first - first->first);
-                const double fraction = (*view_ - static_cast<double>(first->first)) / span;
-                drawn = between(a->second, b->second, static_cast<float>(fraction));
-            }
-        }
-        past.bodies.emplace(name, drawn);
+    const double part = world.resource<const engine_api::FixedTime>().overstep_fraction();
+    const auto& history = world.resource<engine_physics_app::PoseHistory>();
+    past.recorded = history.newest().has_value();
+    for (const auto& [name, body] : history.at(*view_ + (view_step_ * part))) {
+        past.bodies.emplace(name, engine_api::DrawnPose{.translation = body.translation, .rotation = body.rotation});
     }
 }
 
@@ -569,9 +593,9 @@ void NetClient::after_tick(World& world) {
     if (phase_ != Phase::Running || transport_ == nullptr) {
         return;
     }
-    // Replayed ticks pass no new time on screen (a view moved by them made the other players leap).
-    if (!replaying_) {
-        advance_view(world);
+    // Replayed and catch-up ticks pass no new time on screen (a view moved by them made the other players leap).
+    if (world.resource<engine_api::TickContext>().is_live()) {
+        advance_view(world, 1.0 / static_cast<double>(pacing_.time_scale()));
     }
     snap_replicated_bodies(world);
     ++tick_;
@@ -611,7 +635,7 @@ void install_client(engine_api::App& app, const ClientConfig& config, engine_net
     }
     app.insert_resource(NetClient(config, std::move(connect)));
     world.resource<NetClient>().set_app(app);
-    world.init_resource<engine_api::DrawnPast>();
+    world.init_resource<engine_api::DrawnPast>().fill = &client_drawn_past;
     world.init_resource<engine_api::NetViewTick>();
     world.init_resource<engine_api::NetSimulatedTick>();
     app.add_system(engine_api::Schedule::PreUpdate, engine_api::system_desc("net.client_receive", &client_receive));

@@ -84,7 +84,7 @@ TEST(Wire, TheEncodingIsFixed) {
     writer.write_i32(-2);
     writer.write_f32(1.0F);
     writer.write_string("ab");
-    const std::vector<std::uint8_t> expected{16, 0xAC, 0x02, 0x03, 0x00, 0x00, 0x80, 0x3F, 2, 'a', 'b'};
+    const std::vector<std::uint8_t> expected{17, 0xAC, 0x02, 0x03, 0x00, 0x00, 0x80, 0x3F, 2, 'a', 'b'};
     EXPECT_EQ(writer.take(), expected);
 }
 
@@ -94,8 +94,8 @@ TEST(Wire, AnotherVersionIsRefusedWithBothVersionsNamed) {
     const auto back = decode(bytes);
     ASSERT_FALSE(back.has_value());
     EXPECT_EQ(back.error().code, WireErrorCode::VersionMismatch);
-    EXPECT_NE(back.error().message.find("wire version 17"), std::string::npos) << back.error().message;
-    EXPECT_NE(back.error().message.find("speaks 16"), std::string::npos) << back.error().message;
+    EXPECT_NE(back.error().message.find("wire version 18"), std::string::npos) << back.error().message;
+    EXPECT_NE(back.error().message.find("speaks 17"), std::string::npos) << back.error().message;
 }
 
 TEST(Wire, EmptyInputIsAnError) {

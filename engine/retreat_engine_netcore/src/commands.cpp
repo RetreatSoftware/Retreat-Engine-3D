@@ -254,6 +254,14 @@ CommandResult stats_command(World& world, const CommandArgs& args) {
                     "refusals={}",
                     counters->role, counters->bytes_sent, counters->bytes_received, counters->corrections.value_or(0),
                     counters->late_inputs.value_or(0), counters->refusals.value_or(0)));
+    // How long this client's inputs wait in the server, and how fast its clock runs to correct it.
+    if (const auto* client = world.try_resource<NetClient>()) {
+        const std::optional<std::int64_t> wait = client->stats().input_wait_ticks;
+        engine_core::log_info(
+            world, std::format("net-pacing input_wait_ticks={} clock_speed={:.3f} catch_up_ticks={} resyncs={}",
+                               wait.has_value() ? std::to_string(*wait) : std::string("none"),
+                               client->pacing().time_scale(), client->stats().catch_up_ticks, client->stats().resyncs));
+    }
     if (const auto* server = world.try_resource<NetServer>()) {
         const ServerStats& stats = server->stats();
         engine_core::log_info(
@@ -273,6 +281,70 @@ CommandResult stats_command(World& world, const CommandArgs& args) {
                                                  client->stats().stale_entities, client->stats().full_requests));
     }
     return CommandOutcome::proceed();
+}
+
+CommandResult tick_time_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(0); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto* server = world.try_resource<NetServer>();
+    if (server == nullptr) {
+        return fail(args, "only a network server measures its tick time");
+    }
+    const TickTimeSummary summary = server->tick_times().summary();
+    engine_core::log_info(
+        world, std::format("net-tick-time ticks={} avg_ms={:.3f} max_ms={:.3f} recent_avg_ms={:.3f} "
+                           "recent_max_ms={:.3f} over_budget={} recent_inputs_ms={:.3f} recent_simulation_ms={:.3f} "
+                           "recent_send_ms={:.3f}",
+                           summary.ticks, summary.avg_ms, summary.max_ms, summary.recent_avg_ms, summary.recent_max_ms,
+                           summary.over_budget, summary.recent_parts_ms[0], summary.recent_parts_ms[1],
+                           summary.recent_parts_ms[2]));
+    return CommandOutcome::proceed();
+}
+
+CommandResult assert_tick_time_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(1); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto limit = args.parse<double>(0, "ms");
+    if (!limit) {
+        return std::unexpected(limit.error());
+    }
+    const auto* server = world.try_resource<NetServer>();
+    if (server == nullptr) {
+        return fail(args, "only a network server measures its tick time");
+    }
+    const TickTimeSummary summary = server->tick_times().summary();
+    if (summary.ticks == 0) {
+        return fail(args, "the server has not simulated a tick yet");
+    }
+    if (summary.recent_avg_ms < *limit) {
+        return CommandOutcome::proceed();
+    }
+    return fail(args, std::format("the recent ticks take {:.3f} ms on average (max {:.3f}), not below {} ms",
+                                  summary.recent_avg_ms, summary.recent_max_ms, *limit));
+}
+
+CommandResult assert_input_wait_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(1); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto limit = args.parse<std::int64_t>(0, "ticks");
+    if (!limit) {
+        return std::unexpected(limit.error());
+    }
+    const auto* client = world.try_resource<NetClient>();
+    if (client == nullptr) {
+        return fail(args, "this app is not a network client");
+    }
+    const std::optional<std::int64_t> wait = client->stats().input_wait_ticks;
+    if (!wait.has_value()) {
+        return fail(args, "the server has not reported on this client's inputs yet");
+    }
+    if (*wait <= *limit) {
+        return CommandOutcome::proceed();
+    }
+    return fail(args, std::format("inputs wait {} ticks in the server, at most {} allowed", *wait, *limit));
 }
 
 CommandResult assert_bytes_below_command(World& world, const CommandArgs& args) {
@@ -366,6 +438,10 @@ void install_net_commands(engine_api::App& app) {
                      &assert_late_inputs_command);
     register_command(app, "assert.net_refusals_at_most", "assert.net_refusals_at_most <count>",
                      &assert_refusals_command);
+    register_command(app, "assert.net_input_wait_at_most", "assert.net_input_wait_at_most <ticks>",
+                     &assert_input_wait_command);
+    register_command(app, "net.tick_time", "net.tick_time", &tick_time_command);
+    register_command(app, "assert.net_tick_time_below", "assert.net_tick_time_below <ms>", &assert_tick_time_command);
 }
 
 }  // namespace retreat::engine_netcore

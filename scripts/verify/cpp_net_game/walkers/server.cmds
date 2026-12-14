@@ -1,0 +1,19 @@
+# Scenario "walkers", server: waits for both characters, lets them come to rest and prints what it sees.
+wait_until 20000 assert.net_clients 2
+wait_until 20000 assert.entity_exists walker_0
+wait_until 20000 assert.entity_exists walker_1
+wait_until 20000 assert.effects_played 1
+wait 500
+assert.effects_played 1
+# Its sound too: once, whatever was predicted, replayed or corrected.
+assert.audio_events 1
+assert.walker_rockets 0
+net.bodies
+net.states
+net.stats
+assert.net_bytes_below sent 1000000
+assert.net_bytes_below received 800000
+assert.net_refusals_at_most 0
+sandbox.tally_add printed 1
+wait_until 6000 assert.net_clients 0
+quit

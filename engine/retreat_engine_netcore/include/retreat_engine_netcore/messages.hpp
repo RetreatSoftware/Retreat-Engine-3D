@@ -13,6 +13,7 @@
 
 #include "retreat_engine_net/wire.hpp"
 #include "retreat_engine_netcore/state_delta.hpp"
+#include "retreat_engine_netcore/tick_pacing.hpp"
 
 namespace retreat::engine_netcore {
 
@@ -87,8 +88,15 @@ struct Goodbye {
     bool operator==(const Goodbye&) const = default;
 };
 
+// How early the client's inputs arrived since the last report (tick_pacing.hpp).
+struct Timing {
+    TimingReport report;
+
+    bool operator==(const Timing&) const = default;
+};
+
 using ClientMessage = std::variant<Hello, Input>;
-using ServerMessage = std::variant<Welcome, State, Goodbye>;
+using ServerMessage = std::variant<Welcome, State, Goodbye, Timing>;
 
 // Bounds a decoder accepts, far above the server's limits (which judge content): they only stop damaged bytes from
 // allocating.

@@ -24,6 +24,8 @@
 #include "retreat_engine_netcore/input_resend.hpp"
 #include "retreat_engine_netcore/limits.hpp"
 #include "retreat_engine_netcore/state_delta.hpp"
+#include "retreat_engine_netcore/tick_pacing.hpp"
+#include "retreat_engine_netcore/tick_time.hpp"
 
 namespace retreat::engine_netcore {
 
@@ -107,6 +109,10 @@ public:
     [[nodiscard]] std::uint64_t undecodable_packets() const {
         return undecodable_packets_;
     }
+    // How long the ticks take.
+    [[nodiscard]] const TickTimes& tick_times() const {
+        return tick_times_;
+    }
     // The newest lines refused (not allowed, or the command failed), at most 256.
     [[nodiscard]] const std::deque<std::string>& rejected_lines() const {
         return rejected_lines_;
@@ -124,6 +130,7 @@ private:
         std::uint64_t spread_end = 0;  // the tick of the last late input scheduled for it
         std::uint64_t ran_input = 0;   // the highest input tick run, sent back with every state
         ReceivedInputs received;
+        InputWindow timing;  // how early its inputs arrived since the last timing report
         bool joined = false;
         DeltaEncoder encoder;
         std::set<std::string, std::less<>> seen;  // the zoned entities it was last sent (interest hysteresis)
@@ -140,6 +147,7 @@ private:
     };
 
     void broadcast(engine_api::World& world);
+    void send_timing_reports();
     void send(engine_net::ConnectionId to, engine_net::Channel channel, const ServerMessage& message);
     void forget(engine_api::World& world, engine_net::ConnectionId id);
     void drop(engine_api::World& world, engine_net::ConnectionId id, GoodbyeReason reason);
@@ -158,6 +166,7 @@ private:
     std::uint64_t goodbye_delay_ = 32;
     std::size_t send_budget_ = default_send_budget_bytes;
     SendStats send_stats_;
+    TickTimes tick_times_;
     std::uint64_t tick_ = 0;
     std::map<engine_net::ConnectionId, Connection> connections_;
     std::map<std::uint64_t, std::vector<BufferedInput>> buffered_;  // by the tick they run on
@@ -169,11 +178,6 @@ private:
     std::uint64_t undecodable_packets_ = 0;
     std::deque<std::string> rejected_lines_;
 };
-
-// The tick a server runs an input on. `spread_end` is per client: the tick of the last late input it scheduled.
-// On-time inputs run on their tick, but never before late ones that came first; late ones run one per tick, at most
-// 32 ticks ahead, so a burst does not collapse into one tick.
-[[nodiscard]] std::uint64_t schedule_input(std::uint64_t next, std::uint64_t tick, std::uint64_t& spread_end);
 
 // Adds the server to `app`: the net contract, the NetServer resource and its two systems.
 void install_server(engine_api::App& app, const ServerConfig& config,

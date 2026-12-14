@@ -307,6 +307,34 @@ std::vector<Entity> apply_server_driven(World& world, const ReplicatedState& ser
     return removed;
 }
 
+engine_physics_app::PastBodies read_past_bodies(World& world) {
+    engine_physics_app::PastBodies past;
+    const auto& physics = world.resource<PhysicsScene>().world;
+    world.for_each_named_in_name_order<const PhysicsBody, const PhysicsLink>(
+        [&](Entity entity, const PhysicsBody& description, const PhysicsLink& link) {
+            if (world.has<RetiredEntity>(entity) || link.body.is_static() || !is_replicated_body(world, entity)) {
+                return;
+            }
+            const auto* replicated = world.try_get<const Replicated>(entity);
+            if (replicated != nullptr && !replicated->syncs(SyncedKind::Pose)) {
+                return;
+            }
+            const auto& body = physics.bodies().moving(link.body);
+            past.insert_or_assign(
+                std::string(*world.name_of(entity)),
+                engine_physics_app::PastBody{
+                    .description = description, .translation = body.position, .rotation = body.rotation});
+        });
+    world.for_each_named_in_name_order<const engine_api::NetPose>([&](Entity entity, const engine_api::NetPose& pose) {
+        if (!world.has<RetiredEntity>(entity) && !world.has<PhysicsBody>(entity)) {
+            past.try_emplace(std::string(*world.name_of(entity)),
+                             engine_physics_app::PastBody{
+                                 .description = {}, .translation = pose.translation, .rotation = pose.rotation});
+        }
+    });
+    return past;
+}
+
 void snap_replicated_bodies(World& world) {
     auto& physics = world.resource<PhysicsScene>().world;
     bool moved = false;
