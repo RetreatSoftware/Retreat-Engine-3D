@@ -7,7 +7,7 @@ else()
     set(target_source src/native.cpp src/native_network.cpp)
 endif()
 retreat_add_library(retreat_engine_platform
-    ${target_source} src/host.cpp src/render_host.cpp src/sdl_input.cpp src/snapshot.cpp)
+    ${target_source} src/host.cpp src/render_host.cpp src/perf.cpp src/sdl_input.cpp src/snapshot.cpp)
 target_include_directories(retreat_engine_platform PRIVATE src)
 find_package(SDL3 CONFIG REQUIRED)
 if(NOT EMSCRIPTEN)

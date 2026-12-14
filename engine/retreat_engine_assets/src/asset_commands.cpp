@@ -9,6 +9,8 @@
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/float_text.hpp"
 #include "retreat_engine_api/transform.hpp"
+#include "retreat_engine_assets/art_zones.hpp"
+#include "retreat_engine_assets/prefab.hpp"
 #include "retreat_engine_core/asset_paths.hpp"
 #include "retreat_engine_core/engine_log.hpp"
 #include "retreat_engine_core/pending_work.hpp"
@@ -231,13 +233,15 @@ void apply_loads(World& world) {
             }
             return true;
         }
-        if (model.slot->state == AssetState::Loading) {
+        std::string error;
+        const AssetState state = loaded_state(*model.slot, error);
+        if (state == AssetState::Loading) {
             return false;
         }
-        if (model.slot->state == AssetState::Failed) {
+        if (state == AssetState::Failed) {
             if (current(model.epoch)) {
-                pending.fail(load_failure("model `" + model.name + "` could not load `" + model.written_path + "`",
-                                          model.slot->error));
+                pending.fail(
+                    load_failure("model `" + model.name + "` could not load `" + model.written_path + "`", error));
             }
             world.despawn(model.entity);
             return true;
@@ -266,6 +270,9 @@ void apply_loads(World& world) {
 
 // Only an empty name is refused, and these all start with the model's.
 void name_entity(World& world, Entity entity, const std::string& name) {
+    if (name.empty()) {
+        return;
+    }
     if (!world.set_name(entity, name)) {
         world.clear_name(entity);
     }
@@ -275,13 +282,13 @@ void spawn_node(World& world, const ModelData& model, std::uint32_t index, Entit
                 const std::string& prefix) {
     const ModelNode& node = model.nodes[index];
     const Entity entity = world.spawn();
-    name_entity(world, entity, prefix + node.name);
+    name_entity(world, entity, prefix.empty() ? prefix : prefix + node.name);
     world.add<Transform>(entity, node.local);
     world.add<GltfNode>(entity, GltfNode{.model = root, .index = index, .original_name = node.name});
     world.set_parent(entity, parent);
     for (const ModelPrimitive& primitive : node.primitives) {
         const Entity mesh = world.spawn();
-        name_entity(world, mesh, prefix + primitive.name);
+        name_entity(world, mesh, prefix.empty() ? prefix : prefix + primitive.name);
         world.add<Transform>(mesh);
         world.add<MeshRenderer>(mesh, MeshRenderer{.mesh = primitive.mesh,
                                                    .material = primitive.material,
@@ -305,15 +312,17 @@ void install_once(engine_api::App& app, std::unique_ptr<AssetBackend> backend, b
                                  &set_texture_command);
     app.add_system(engine_api::Schedule::PreUpdate,
                    engine_api::system_desc(std::string(apply_loads_system), &apply_loads));
+    install_prefabs(app);
+    install_art_zones(app);
 }
 
 }  // namespace
 
 void instantiate_model(World& world, Entity root, std::string_view name,
                        const std::shared_ptr<const ModelData>& model) {
-    const std::string prefix = std::string(name) + "/";
+    const std::string prefix = name.empty() ? std::string() : std::string(name) + "/";
     const Entity scene = world.spawn();
-    name_entity(world, scene, prefix + model->scene_name);
+    name_entity(world, scene, prefix.empty() ? prefix : prefix + model->scene_name);
     world.add<Transform>(scene);
     world.set_parent(scene, root);
     for (const std::uint32_t node : model->roots) {

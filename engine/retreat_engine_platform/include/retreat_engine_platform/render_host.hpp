@@ -8,6 +8,7 @@
 // (`--no-render`) draws nothing, and `snapshot` fails with that reason.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -73,6 +74,12 @@ struct RenderHost {
 // `snapshot`, `render.clear_color`, `render.test_cube`, `render.test_scene`, `render.test_instances`,
 // `render.resize` and `render.benchmark`, and the PostUpdate system `render.draw_frame`.
 // Install id `engine.render_host`. The GPU device is created by the platform layer (it knows the window).
+/// Meshes the view holds now: not hidden and inside the active camera's frustum (0 without a GPU or a camera).
+[[nodiscard]] std::size_t visible_mesh_count(engine_api::World& world);
+
+/// `perf.*` and the count asserts (perf.cpp). Needs install_render_host.
+void install_perf(engine_api::App& app);
+
 void install_render_host(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> device, bool presents);
 
 // The window or canvas changed size (nothing without a renderer, or for a size of zero: a minimized window).

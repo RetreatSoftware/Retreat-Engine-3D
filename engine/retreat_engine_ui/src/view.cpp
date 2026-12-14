@@ -344,6 +344,17 @@ ViewNode build_view(const ViewInput& input) {
     }
     // Item windows stay above everything.
     add_grids(input, root);
+    if (input.art_loading) {
+        // Opaque: nothing undrawn shows through, and nothing under it can be clicked.
+        ViewNode screen =
+            element("art_loading_screen", "center",
+                    at(box_of(0.0F, 0.0F, input.viewport.x, input.viewport.y)) + background(input.theme.loading.fill));
+        screen.children.push_back(text(
+            "text", "title",
+            std::format("font-size:{}px;color:{};", input.theme.loading.text_size, css_color(input.theme.loading.text)),
+            "Loading\u2026"));
+        root.children.push_back(std::move(screen));
+    }
     return root;
 }
 

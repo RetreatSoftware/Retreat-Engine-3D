@@ -14,9 +14,24 @@ std::unexpected<AssetError> bad_path(std::string message) {
 
 }  // namespace
 
+std::string asset_file_path(std::string_view assets_folder, std::string_view licensed, std::string_view path) {
+    const bool is_licensed = path.starts_with(licensed_prefix);
+    std::string out(is_licensed ? licensed : assets_folder);
+    out += '/';
+    out += is_licensed ? path.substr(licensed_prefix.size()) : path;
+    return out;
+}
+
 std::expected<AssetLocation, AssetError> resolve_asset_location(std::string_view path, std::string_view kind,
                                                                 std::span<const std::string_view> extensions,
                                                                 bool has_file_system) {
+    if (path.starts_with(licensed_prefix)) {
+        auto inner = resolve_asset_location(path.substr(licensed_prefix.size()), kind, extensions, false);
+        if (inner) {
+            inner->path = std::string(licensed_prefix) + inner->path;
+        }
+        return inner;
+    }
     const std::filesystem::path file(path);
     std::string extension = file.extension().string();
     if (!extension.empty()) {

@@ -59,7 +59,7 @@ std::string triangle(const std::string& top = "", const std::string& primitive =
 
 std::expected<ImportedModel, std::string> import(
     const std::string& json, const FileReader& read = [](const std::string& path) {
-        return std::expected<Bytes, std::string>(std::unexpected("cannot read " + path));
+        return std::expected<Bytes, ReadError>(std::unexpected(ReadError("cannot read " + path)));
     }) {
     return import_gltf(Bytes(json.begin(), json.end()), "models/tri.gltf", read);
 }
@@ -83,7 +83,7 @@ std::string textured(const std::string& material_extra = "") {
 }
 
 FileReader serving_png(std::uint32_t width = 4, std::uint32_t height = 4) {
-    return [width, height](const std::string&) { return std::expected<Bytes, std::string>(white_png(width, height)); };
+    return [width, height](const std::string&) { return std::expected<Bytes, ReadError>(white_png(width, height)); };
 }
 
 TEST(Gltf, a_mesh_without_normals_gets_flat_ones_and_names_come_from_the_file) {
@@ -130,14 +130,14 @@ TEST(Gltf, a_node_matrix_becomes_translation_rotation_and_scale) {
     EXPECT_FLOAT_EQ(local.rotation.w, 1.0F);
 }
 
-TEST(Gltf, an_external_texture_is_read_next_to_the_file_with_its_sampler_and_material) {
+TEST(Gltf, an_external_texture_is_named_next_to_the_file_with_its_sampler_and_material) {
     const auto imported = import(textured(R"("alphaMode":"MASK","alphaCutoff":0.25,)"), serving_png());
     ASSERT_TRUE(imported) << imported.error();
     const ModelPrimitive& primitive = only_primitive(*imported);
     EXPECT_EQ(primitive.name, "tri.paint");
     const MaterialAsset& material = *primitive.material;
     EXPECT_EQ(material.base_texture.texture->path, "palette/white.png");
-    EXPECT_EQ(material.base_texture.texture->levels.size(), 3U) << "4x4 has three mip levels";
+    EXPECT_EQ(material.base_texture.texture->state, AssetState::Loading) << "the asset server loads it";
     EXPECT_EQ(material.base_texture.sampler.address_u, engine_gpu::AddressMode::ClampToEdge);
     EXPECT_EQ(material.base_texture.sampler.address_v, engine_gpu::AddressMode::MirrorRepeat);
     EXPECT_EQ(material.base_texture.sampler.filter, engine_gpu::Filter::Nearest);
@@ -148,17 +148,33 @@ TEST(Gltf, an_external_texture_is_read_next_to_the_file_with_its_sampler_and_mat
     EXPECT_FLOAT_EQ(material.alpha_cutoff, 0.25F);
     EXPECT_TRUE(material.double_sided);
     const std::string json = textured();
-    EXPECT_EQ(gltf_dependencies(Bytes(json.begin(), json.end()), "models/tri.gltf").value_or({}),
-              std::vector<std::string>{"palette/white.png"});
+    EXPECT_EQ(gltf_dependencies(Bytes(json.begin(), json.end()), "models/tri.gltf").value_or({"?"}),
+              std::vector<std::string>{})
+        << "a texture file is a request of its own, not part of the model's fetch";
 }
 
-TEST(Gltf, a_texture_over_2048_is_downscaled_by_dropping_mips_and_said_once) {
-    const auto imported = import(textured(), serving_png(4096, 16));
-    ASSERT_TRUE(imported) << imported.error();
-    const auto& levels = only_primitive(*imported).material->base_texture.texture->levels;
-    EXPECT_EQ(levels.front().width, engine_gpu::max_texture_size);
-    ASSERT_EQ(imported->warnings.size(), 1U);
-    EXPECT_NE(imported->warnings[0].find("white.png"), std::string::npos) << imported->warnings[0];
+TEST(Gltf, a_texture_over_2048_is_downscaled_by_dropping_mips_and_said) {
+    std::string warning;
+    const auto texture = decode_texture(white_png(4096, 16), "palette/white.png", warning);
+    ASSERT_TRUE(texture) << texture.error();
+    EXPECT_EQ((*texture)->levels.front().width, engine_gpu::max_texture_size);
+    EXPECT_NE(warning.find("white.png"), std::string::npos) << warning;
+}
+
+TEST(AssetServer, an_external_texture_loads_on_its_own_and_the_model_waits_for_it) {
+    const std::string json = textured();
+    AssetServer server(std::make_unique<SyncAssetBackend>([json](const std::string& path) {
+                           return std::expected<Bytes, ReadError>(
+                               path.ends_with(".gltf") ? Bytes(json.begin(), json.end()) : white_png(4, 4));
+                       }),
+                       true);
+    const auto slot = server.request_model("models/tri.gltf");
+    std::string error;
+    static_cast<void>(server.update());
+    EXPECT_EQ(loaded_state(*slot, error), AssetState::Loading);
+    static_cast<void>(server.update());
+    ASSERT_EQ(loaded_state(*slot, error), AssetState::Ready) << error;
+    EXPECT_EQ(slot->data->textures.at(0)->levels.size(), 3U) << "4x4 has three mip levels";
 }
 
 TEST(Gltf, emissive_strength_multiplies_the_emissive_color) {
@@ -206,7 +222,7 @@ TEST(Gltf, the_games_assets_import) {
             }
             const std::string path = std::filesystem::relative(entry.path(), root).generic_string();
             const auto bytes = read(path);
-            ASSERT_TRUE(bytes) << bytes.error();
+            ASSERT_TRUE(bytes) << bytes.error().message;
             const auto model = import_gltf(*bytes, path, read);
             EXPECT_TRUE(model) << root << ": " << model.error();
             ++imported;

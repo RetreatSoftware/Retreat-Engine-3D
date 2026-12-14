@@ -49,6 +49,8 @@ struct ViewInput {
     engine_api::UiVec2 viewport;
     // Fills the {key:<action>} placeholders of a title or label.
     std::function<std::string(const std::string&)> label;
+    // The art of the player's place is loading: the loading screen covers everything.
+    bool art_loading = false;
 };
 
 [[nodiscard]] ViewNode build_view(const ViewInput& input);

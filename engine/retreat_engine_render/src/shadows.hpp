@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "retreat_engine_gpu/gpu_device.hpp"
 #include "retreat_engine_render/lighting.hpp"
@@ -21,8 +22,8 @@ inline constexpr std::uint32_t lamp_tile_size = 1024;
 
 class ShadowMaps {
 public:
-    ShadowMaps(engine_gpu::GpuDevice& device, const engine_gpu::VertexBufferLayout& vertices,
-               engine_gpu::BindGroupLayoutId object_layout, engine_gpu::BindGroupLayoutId texture_layout);
+    ShadowMaps(engine_gpu::GpuDevice& device, const std::vector<engine_gpu::VertexBufferLayout>& vertices,
+               engine_gpu::BindGroupLayoutId material_layout, engine_gpu::BindGroupLayoutId texture_layout);
 
     /// The shadow pipeline for a cull mode (0 back, 1 none, 2 front).
     [[nodiscard]] engine_gpu::PipelineId pipeline(std::size_t cull) const {

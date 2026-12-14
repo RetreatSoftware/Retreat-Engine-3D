@@ -7,12 +7,12 @@ retreat_add_library(retreat_engine_api
     src/command_args.cpp src/command_error.cpp src/command_line.cpp src/command_names.cpp src/command_parse.cpp src/command_registry.cpp
     src/physics_contract.cpp src/rollback.cpp src/simulation_rng.cpp src/sound.cpp src/net.cpp src/input_key.cpp src/input_actions.cpp src/analog_input.cpp
     src/platform_link.cpp src/ui_panel.cpp src/ui_grid.cpp src/ui_hud.cpp src/ui_theme.cpp src/transform.cpp
-    src/game_camera.cpp)
+    src/game_camera.cpp src/art_zones.cpp)
 target_link_libraries(retreat_engine_api PUBLIC EnTT::EnTT retreat_coresdk_rng retreat_coresdk_math)
 if(RETREAT_ENGINE_BUILD_TESTS)
     find_package(nlohmann_json CONFIG REQUIRED)
     retreat_add_test(retreat_engine_api
-        tests/world_test.cpp tests/names_test.cpp tests/resources_test.cpp tests/order_test.cpp
+        tests/world_test.cpp tests/drawn_test.cpp tests/names_test.cpp tests/resources_test.cpp tests/order_test.cpp
         tests/app_test.cpp tests/time_test.cpp tests/transform_test.cpp
         tests/command_line_test.cpp tests/command_args_test.cpp tests/command_registry_test.cpp
         tests/simulation_rng_test.cpp tests/sound_test.cpp tests/net_test.cpp tests/input_contract_test.cpp

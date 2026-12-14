@@ -13,10 +13,15 @@
 
 #include "retreat_engine_assets/asset_path.hpp"
 #include "retreat_engine_assets/loading.hpp"
+#include "retreat_engine_assets/prefab_file.hpp"
 
 namespace retreat::engine_assets {
 
-enum class AssetKind : std::uint8_t { Model, Texture };
+enum class AssetKind : std::uint8_t { Model, Texture, Prefab };
+
+/// Prefab parts sample their textures trilinear with 16x anisotropy and repeating (Rust `prefab_texture_sampler`), so
+/// the same file loads separately for `model.spawn` and for a prefab.
+enum class ModelUse : std::uint8_t { Model, PrefabPart };
 
 struct AssetRequest {
     std::uint64_t ticket = 0;
@@ -26,7 +31,9 @@ struct AssetRequest {
 
 struct AssetResult {
     std::uint64_t ticket = 0;
-    std::expected<std::variant<ImportedModel, std::shared_ptr<TextureAsset>>, std::string> loaded;
+    std::expected<std::variant<ImportedModel, std::shared_ptr<TextureAsset>, PrefabFile>, std::string> loaded;
+    /// The requested file itself does not exist.
+    bool missing = false;
     std::vector<std::string> warnings{};
 };
 
@@ -67,8 +74,22 @@ struct ModelSlot {
     AssetState state = AssetState::Loading;
     std::string path{};
     std::string error{};
+    ModelUse use = ModelUse::Model;
     std::shared_ptr<const ModelData> data{};
 };
+
+/// One prefab file being loaded (its part models are requested by whoever asked).
+struct PrefabSlot {
+    AssetState state = AssetState::Loading;
+    std::string path{};
+    std::string error{};
+    bool missing = false;
+    PrefabFile file{};
+};
+
+/// Whether a model and every texture it uses is there: what "loaded" means for a command that waits for it. `error` is
+/// set when the answer is Failed.
+[[nodiscard]] AssetState loaded_state(const ModelSlot& slot, std::string& error);
 
 /// A resource.
 class AssetServer {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
@@ -80,7 +101,10 @@ public:
         return has_file_system_;
     }
 
-    [[nodiscard]] std::shared_ptr<ModelSlot> request_model(const std::string& path);
+    [[nodiscard]] std::shared_ptr<ModelSlot> request_model(const std::string& path, ModelUse use = ModelUse::Model);
+    [[nodiscard]] std::shared_ptr<PrefabSlot> request_prefab(const std::string& path);
+    /// Distinct prefab files something holds now (`perf.assets`, as the Rust build counts them).
+    [[nodiscard]] std::size_t loaded_prefab_count() const;
     /// The texture of a PNG or JPEG file; `state` turns Ready or Failed on a later `update`.
     [[nodiscard]] std::shared_ptr<TextureAsset> request_texture(const std::string& path);
 
@@ -93,10 +117,13 @@ private:
     std::unique_ptr<AssetBackend> backend_;
     bool has_file_system_;
     std::uint64_t last_ticket_ = 0;
-    std::map<std::uint64_t, std::variant<std::shared_ptr<ModelSlot>, std::shared_ptr<TextureAsset>>> loading_;
+    using Loading =
+        std::variant<std::shared_ptr<ModelSlot>, std::shared_ptr<TextureAsset>, std::shared_ptr<PrefabSlot>>;
+    std::map<std::uint64_t, Loading> loading_;
     std::map<std::string, std::weak_ptr<ModelSlot>> loading_models_;
     std::map<std::string, std::weak_ptr<const ModelData>> models_;
     std::map<std::string, std::weak_ptr<TextureAsset>> textures_;
+    std::map<std::string, std::weak_ptr<PrefabSlot>> prefabs_;
 };
 
 }  // namespace retreat::engine_assets

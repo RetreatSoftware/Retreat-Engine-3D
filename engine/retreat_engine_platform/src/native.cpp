@@ -103,12 +103,20 @@ public:
 
     std::shared_ptr<engine_core::AssetLoad> load(const engine_core::AssetLocation& location) override {
         auto load = std::make_shared<engine_core::AssetLoad>();
-        const std::filesystem::path path = location.kind == engine_core::AssetLocation::Kind::AbsoluteFile
-                                               ? utf8_path(location.path)
-                                               : folder_ / utf8_path(location.path);
+        const std::filesystem::path path =
+            location.kind == engine_core::AssetLocation::Kind::AbsoluteFile
+                ? utf8_path(location.path)
+                : utf8_path(engine_core::asset_file_path(
+                      utf8_text(folder_), utf8_text(engine_core::folder_beside(folder_, engine_core::licensed_folder)),
+                      location.path));
         std::ifstream in(path, std::ios::binary | std::ios::ate);
         if (!in) {
             load->result = read_failed("cannot open " + utf8_text(path));
+            std::error_code ignored;
+            if (!std::filesystem::exists(path, ignored)) {
+                load->result = std::unexpected(engine_core::AssetError{.code = engine_core::AssetErrorCode::NotFound,
+                                                                       .message = "cannot open " + utf8_text(path)});
+            }
             return load;
         }
         const std::streamoff size = in.tellg();

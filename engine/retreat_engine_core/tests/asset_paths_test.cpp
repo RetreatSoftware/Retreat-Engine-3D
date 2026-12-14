@@ -47,5 +47,10 @@ TEST(AssetPaths, wrong_extensions_are_rejected_with_the_kind_and_the_list) {
     }
 }
 
+TEST(AssetPaths, the_folder_beside_ignores_a_trailing_separator) {
+    EXPECT_EQ(folder_beside("x/assets", licensed_folder).generic_string(), "x/assets_licensed");
+    EXPECT_EQ(folder_beside("x/assets/", licensed_folder).generic_string(), "x/assets_licensed");
+}
+
 }  // namespace
 }  // namespace retreat::engine_core

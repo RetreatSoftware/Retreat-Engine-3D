@@ -1,6 +1,7 @@
 #include "retreat_engine_render/mesh_scene.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <glm/glm.hpp>
@@ -8,6 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "render_shaders_generated.hpp"
+#include "retreat_engine_render/culling.hpp"
 #include "shadows.hpp"
 #include "tonemap_generated.hpp"
 
@@ -61,16 +63,21 @@ struct FrameData {
     std::array<LampData, max_lamps> lamps;
 };
 static_assert(sizeof(FrameData) <= engine_gpu::max_uniform_binding_size);
-struct ObjectData {
-    glm::mat4 model;
-    glm::mat4 normal;
+// The shaders' Material block: one slot per material.
+struct MaterialData {
     glm::vec4 color;
     glm::vec4 emissive;
     glm::vec4 params;
-    glm::vec4 flags;
 };
-constexpr std::size_t object_stride = engine_gpu::uniform_offset_alignment;
-static_assert(sizeof(ObjectData) <= object_stride);
+constexpr std::size_t material_stride = engine_gpu::uniform_offset_alignment;
+static_assert(sizeof(MaterialData) <= material_stride);
+// The shaders' per-instance attributes (locations 4 to 11).
+struct InstanceData {
+    glm::mat4 model;
+    std::array<glm::vec4, 3> normal;
+    glm::vec4 flags;  // receives shadows, mirrored
+};
+static_assert(sizeof(InstanceData) == 128);
 
 glm::vec3 to_glm(coresdk_math::Vec3 v) {
     return {v.x, v.y, v.z};
@@ -84,6 +91,15 @@ glm::mat4 to_glm(const engine_api::GlobalTransform& t) {
             glm::vec4(t.translation.x, t.translation.y, t.translation.z, 1.0F)};
 }
 
+glm::mat4 projection_of(const Renderer& renderer, const SceneCamera& camera) {
+    const float aspect = static_cast<float>(renderer.width()) / static_cast<float>(renderer.height());
+    return glm::perspectiveRH_ZO(glm::radians(camera.fov_y_degrees), aspect, camera.near_plane, camera.far_plane);
+}
+
+glm::mat4 view_of(const SceneCamera& camera) {
+    return glm::lookAtRH(to_glm(camera.eye), to_glm(camera.target), to_glm(camera.up));
+}
+
 }  // namespace
 
 MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
@@ -95,9 +111,9 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                       {.binding = 3, .type = BindingType::ComparisonSampler, .stages = ShaderStages::Fragment},
                       {.binding = 4, .type = BindingType::Texture, .stages = ShaderStages::Fragment},
                       {.binding = 5, .type = BindingType::Sampler, .stages = ShaderStages::Fragment}}});
-    object_layout_ = device.create_bind_group_layout(
+    material_layout_ = device.create_bind_group_layout(
         {.bindings = {
-             {.binding = 0, .type = BindingType::Uniform, .dynamic_offset = true, .size = sizeof(ObjectData)}}});
+             {.binding = 0, .type = BindingType::Uniform, .dynamic_offset = true, .size = sizeof(MaterialData)}}});
     texture_layout_ = device.create_bind_group_layout(
         {.bindings = {{.binding = 0, .type = BindingType::Texture, .stages = ShaderStages::Fragment},
                       {.binding = 1, .type = BindingType::Sampler, .stages = ShaderStages::Fragment},
@@ -124,13 +140,19 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                        {.location = 1, .format = VertexFormat::Float32x3, .offset = offsetof(Vertex, normal)},
                        {.location = 2, .format = VertexFormat::Float32x2, .offset = offsetof(Vertex, uv)},
                        {.location = 3, .format = VertexFormat::Float32x4, .offset = offsetof(Vertex, color)}}};
+    VertexBufferLayout instances{.stride = sizeof(InstanceData), .per_instance = true};
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        instances.attributes.push_back({.location = 4 + i,
+                                        .format = VertexFormat::Float32x4,
+                                        .offset = i * static_cast<std::uint32_t>(sizeof(glm::vec4))});
+    }
     constexpr std::array<CullMode, 3> culls{CullMode::Back, CullMode::None, CullMode::Front};
     for (std::size_t blended = 0; blended < 2; ++blended) {
         for (std::size_t cull = 0; cull < culls.size(); ++cull) {
             pipelines_.at(blended).at(cull) =
                 device.create_pipeline({.shader = scene_mesh_shader(),
-                                        .vertex_buffers = {vertices},
-                                        .layouts = {frame_layout_, object_layout_, texture_layout_},
+                                        .vertex_buffers = {vertices, instances},
+                                        .layouts = {frame_layout_, material_layout_, texture_layout_},
                                         .color_formats = {scene_color_format},
                                         .depth = DepthState{.format = scene_depth_format, .write = blended == 0},
                                         .blend = blended == 0 ? BlendMode::Opaque : BlendMode::Alpha,
@@ -138,7 +160,8 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                                         .samples = scene_samples});
         }
     }
-    shadows_ = std::make_unique<ShadowMaps>(device, vertices, object_layout_, texture_layout_);
+    shadows_ =
+        std::make_unique<ShadowMaps>(device, std::vector{vertices, instances}, material_layout_, texture_layout_);
 }
 
 MeshScene::~MeshScene() = default;
@@ -162,6 +185,13 @@ void MeshScene::bind_frame(engine_gpu::TextureId sun_atlas, engine_gpu::TextureI
 
 // Frees the GPU copies of assets nobody holds any more.
 void MeshScene::release_dead() {
+    std::erase_if(materials_, [this](const auto& entry) {
+        if (!entry.second.owner.expired()) {
+            return false;
+        }
+        free_material_slots_.push_back(entry.second.slot);
+        return true;
+    });
     std::erase_if(meshes_, [this](const auto& entry) {
         if (!entry.second.owner.expired()) {
             return false;
@@ -206,6 +236,12 @@ const MeshScene::Mesh& MeshScene::mesh_of(const std::shared_ptr<const engine_ass
         }
         const glm::vec3 center = (low + high) * 0.5F;
         mesh.center = {center.x, center.y, center.z};
+        float farthest = 0.0F;
+        for (const Vertex& v : asset->vertices) {
+            const glm::vec3 away = glm::vec3(v.position[0], v.position[1], v.position[2]) - center;
+            farthest = std::max(farthest, glm::dot(away, away));
+        }
+        mesh.radius = std::sqrt(farthest);
     }
     return meshes_.emplace(asset->id, std::move(mesh)).first->second;
 }
@@ -255,11 +291,12 @@ std::uint32_t MeshScene::sampler_of(const engine_assets::SamplerSpec& spec) {
     }
     const bool linear = spec.filter == engine_gpu::Filter::Linear && spec.mip_filter == engine_gpu::Filter::Linear;
     sampler_specs_.push_back(spec);
-    samplers_.push_back(device_.create_sampler({.filter = spec.filter,
-                                                .mip_filter = spec.mip_filter,
-                                                .address = spec.address_u,
-                                                .address_v = spec.address_v,
-                                                .max_anisotropy = static_cast<std::uint16_t>(linear ? 8 : 1)}));
+    samplers_.push_back(
+        device_.create_sampler({.filter = spec.filter,
+                                .mip_filter = spec.mip_filter,
+                                .address = spec.address_u,
+                                .address_v = spec.address_v,
+                                .max_anisotropy = static_cast<std::uint16_t>(linear ? spec.anisotropy : 1)}));
     return static_cast<std::uint32_t>(samplers_.size() - 1);
 }
 
@@ -284,30 +321,80 @@ engine_gpu::BindGroupId MeshScene::group_of(const engine_assets::MaterialAsset& 
     return id;
 }
 
-void MeshScene::reserve_objects(std::size_t count) {
-    if (count <= object_capacity_) {
+std::uint32_t MeshScene::material_offset(const std::shared_ptr<const engine_assets::MaterialAsset>& asset) {
+    if (const auto found = materials_.find(asset->id); found != materials_.end()) {
+        return static_cast<std::uint32_t>(found->second.slot * material_stride);
+    }
+    const bool blend = asset->alpha_mode == AlphaMode::Blend;
+    const MaterialData data{
+        .color = {asset->base_color[0], asset->base_color[1], asset->base_color[2], asset->base_color[3]},
+        .emissive = {asset->emissive[0], asset->emissive[1], asset->emissive[2], 0.0F},
+        .params = {asset->metallic, asset->roughness,
+                   asset->alpha_mode == AlphaMode::Mask ? asset->alpha_cutoff : -1.0F, blend ? 1.0F : 0.0F}};
+    std::uint32_t slot = 0;
+    if (!free_material_slots_.empty()) {
+        slot = free_material_slots_.back();
+        free_material_slots_.pop_back();
+    } else {
+        slot = static_cast<std::uint32_t>(materials_.size());
+    }
+    const std::size_t offset = slot * material_stride;
+    if (offset + material_stride > material_bytes_.size()) {
+        // A bigger buffer, with every slot written so far.
+        material_bytes_.resize(std::max({offset + material_stride, material_bytes_.size() * 2, 64 * material_stride}));
+        if (material_group_) {
+            device_.destroy(material_group_);
+            device_.destroy(material_uniforms_);
+        }
+        material_uniforms_ = device_.create_buffer(BufferUsage::Uniform, material_bytes_.size());
+        const std::array<BindGroupEntry, 1> entries{BindGroupEntry{.binding = 0, .buffer = material_uniforms_}};
+        material_group_ = device_.create_bind_group(material_layout_, entries);
+        std::memcpy(&material_bytes_[offset], &data, sizeof(data));
+        device_.write_buffer(material_uniforms_, material_bytes_);
+    } else {
+        std::memcpy(&material_bytes_[offset], &data, sizeof(data));
+        device_.write_buffer(material_uniforms_, std::span(material_bytes_).subspan(offset, material_stride), offset);
+    }
+    materials_.emplace(asset->id, Material{.owner = asset, .slot = slot});
+    return static_cast<std::uint32_t>(offset);
+}
+
+void MeshScene::reserve_instances(std::size_t count) {
+    if (count <= instance_capacity_) {
         return;
     }
-    if (object_group_) {
-        device_.destroy(object_group_);
-        device_.destroy(object_uniforms_);
+    if (instances_) {
+        device_.destroy(instances_);
     }
-    object_capacity_ = std::max({count, object_capacity_ * 2, std::size_t{64}});
-    object_uniforms_ = device_.create_buffer(BufferUsage::Uniform, object_capacity_ * object_stride);
-    const std::array<BindGroupEntry, 1> entries{BindGroupEntry{.binding = 0, .buffer = object_uniforms_}};
-    object_group_ = device_.create_bind_group(object_layout_, entries);
+    instance_capacity_ = std::max({count, instance_capacity_ * 2, std::size_t{64}});
+    instances_ = device_.create_buffer(BufferUsage::Vertex, instance_capacity_ * sizeof(InstanceData));
+}
+
+std::size_t MeshScene::count_visible(const Renderer& renderer, const SceneCamera& camera,
+                                     std::span<const SceneItem> items) {
+    release_dead();
+    const Frustum frustum = frustum_of(projection_of(renderer, camera) * view_of(camera));
+    return static_cast<std::size_t>(std::ranges::count_if(items, [this, &frustum](const SceneItem& item) {
+        if (item.mesh == nullptr || item.material == nullptr || item.mesh->indices.empty()) {
+            return false;
+        }
+        const Mesh& mesh = mesh_of(item.mesh);
+        const glm::mat4 model = to_glm(item.transform);
+        return sphere_in_frustum(frustum, glm::vec3(model * glm::vec4(to_glm(mesh.center), 1.0F)),
+                                 transformed_radius(model, mesh.radius));
+    }));
 }
 
 void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const SceneLights& lights,
                        std::span<const SceneItem> items) {
     release_dead();
+    stats_ = {};
     if (items.empty()) {
         return;
     }
     const float aspect = static_cast<float>(renderer.width()) / static_cast<float>(renderer.height());
-    const glm::mat4 projection =
-        glm::perspectiveRH_ZO(glm::radians(camera.fov_y_degrees), aspect, camera.near_plane, camera.far_plane);
-    const glm::mat4 view = glm::lookAtRH(to_glm(camera.eye), to_glm(camera.target), to_glm(camera.up));
+    const glm::mat4 projection = projection_of(renderer, camera);
+    const glm::mat4 view = view_of(camera);
     FrameData frame{};
     frame.view_proj = projection * view;
     frame.view_z = {view[0][2], view[1][2], view[2][2], view[3][2]};
@@ -359,65 +446,116 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
     frame.atlas = {static_cast<float>(sun_columns), static_cast<float>(lamp_columns), static_cast<float>(lamp_rows),
                    0.0F};
     device_.write_buffer(frame_uniform_, std::as_bytes(std::span<const FrameData, 1>(&frame, 1)));
-    reserve_objects(items.size());
 
-    std::vector<std::byte> objects(items.size() * object_stride);
-    std::vector<Draw> blended_draws;
-    std::vector<Draw> casters;
-    std::vector<Draw> opaque_draws;
-    std::vector<std::pair<float, std::size_t>> blended;  // squared distance, index into blended_draws
-    for (std::size_t i = 0; i < items.size(); ++i) {
-        const SceneItem& item = items[i];
+    // One batch is one draw call: every item in it shares the mesh, the material and the pipeline.
+    struct Batch {
+        Draw draw{};
+        std::vector<InstanceData> instances{};
+    };
+    struct Batches {
+        std::vector<Batch> list{};                                     // in the order of their first item
+        std::map<std::array<std::uint64_t, 3>, std::size_t> by_key{};  // lookup only
+
+        Batch& at(const std::array<std::uint64_t, 3>& key, const Draw& draw) {
+            const auto [found, added] = by_key.try_emplace(key, list.size());
+            if (added) {
+                list.push_back({.draw = draw});
+            }
+            return list[found->second];
+        }
+    };
+    Batches opaque;
+    Batches casting;
+    std::vector<Batch> blended_batches;
+    std::vector<std::pair<float, std::size_t>> blended;  // squared distance, index into blended_batches
+    const Frustum frustum = frustum_of(frame.view_proj);
+    for (const SceneItem& item : items) {
         if (item.mesh == nullptr || item.material == nullptr || item.mesh->indices.empty()) {
             continue;
         }
         const engine_assets::MaterialAsset& material = *item.material;
         const Mesh& mesh = mesh_of(item.mesh);
         const glm::mat4 model = to_glm(item.transform);
-        const bool blend = material.alpha_mode == AlphaMode::Blend;
-        const bool mirrored = glm::determinant(glm::mat3(model)) < 0.0F;
-        const bool flat = glm::determinant(glm::mat3(model)) == 0.0F;
-        const ObjectData data{
-            .model = model,
-            .normal = flat ? model : glm::mat4(glm::inverseTranspose(glm::mat3(model))),
-            .color = {material.base_color[0], material.base_color[1], material.base_color[2], material.base_color[3]},
-            .emissive = {material.emissive[0], material.emissive[1], material.emissive[2], mirrored ? 1.0F : 0.0F},
-            .params = {material.metallic, material.roughness,
-                       material.alpha_mode == AlphaMode::Mask ? material.alpha_cutoff : -1.0F, blend ? 1.0F : 0.0F},
-            .flags = {item.receives_shadow ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F}};
-        const auto offset = static_cast<std::uint32_t>(i * object_stride);
-        std::memcpy(&objects[offset], &data, sizeof(data));
-        const std::size_t cull = material.double_sided ? 1 : (mirrored ? 2 : 0);
-        Draw draw{.pipeline = pipelines_.at(blend ? 1 : 0).at(cull),
-                  .groups = {{{}, {.group = object_group_, .dynamic_offset = offset}, {.group = group_of(material)}}},
-                  .vertex_buffers = {{{.buffer = mesh.vertices}}},
-                  .index_buffer = mesh.indices,
-                  .count = mesh.index_count};
-        if (item.casts_shadow) {
-            Draw caster = draw;
-            caster.pipeline = shadows_->pipeline(cull);
-            casters.push_back(caster);
-        }
-        if (!blend) {
-            opaque_draws.push_back(draw);
+        const glm::vec3 center = glm::vec3(model * glm::vec4(to_glm(mesh.center), 1.0F));
+        const bool visible = sphere_in_frustum(frustum, center, transformed_radius(model, mesh.radius));
+        if (!visible && !item.casts_shadow) {
             continue;
         }
-        const glm::vec3 to_eye = glm::vec3(model * glm::vec4(to_glm(mesh.center), 1.0F)) - to_glm(camera.eye);
-        blended.emplace_back(glm::dot(to_eye, to_eye), blended_draws.size());
-        blended_draws.push_back(draw);
+        const bool blend = material.alpha_mode == AlphaMode::Blend;
+        const float determinant = glm::determinant(glm::mat3(model));
+        const bool mirrored = determinant < 0.0F;
+        const glm::mat3 normal = determinant == 0.0F ? glm::mat3(model) : glm::inverseTranspose(glm::mat3(model));
+        const InstanceData instance{
+            .model = model,
+            .normal = {glm::vec4(normal[0], 0.0F), glm::vec4(normal[1], 0.0F), glm::vec4(normal[2], 0.0F)},
+            .flags = {item.receives_shadow ? 1.0F : 0.0F, mirrored ? 1.0F : 0.0F, 0.0F, 0.0F}};
+        const std::size_t cull = material.double_sided ? 1 : (mirrored ? 2 : 0);
+        const std::uint32_t material_at = material_offset(item.material);
+        // The buffers of the material and the instances are set below: they may grow while items are visited.
+        const Draw draw{.pipeline = pipelines_.at(blend ? 1 : 0).at(cull),
+                        .groups = {{{}, {.dynamic_offset = material_at}, {.group = group_of(material)}}},
+                        .vertex_buffers = {{{.buffer = mesh.vertices}}},
+                        .index_buffer = mesh.indices,
+                        .count = mesh.index_count};
+        if (item.casts_shadow) {
+            // Opaque casters only need the depth, whatever their material; cut-out ones need their own texture.
+            const bool cut_out = material.alpha_mode != AlphaMode::Opaque;
+            Draw caster = draw;
+            caster.pipeline = shadows_->pipeline(cull);
+            casting.at({cull, item.mesh->id, cut_out ? material.id : 0}, caster).instances.push_back(instance);
+            ++stats_.casters;
+        }
+        if (!visible) {
+            continue;
+        }
+        ++stats_.visible;
+        if (!blend) {
+            opaque.at({cull, item.mesh->id, material.id}, draw).instances.push_back(instance);
+            continue;
+        }
+        const glm::vec3 to_eye = center - to_glm(camera.eye);
+        blended.emplace_back(glm::dot(to_eye, to_eye), blended_batches.size());
+        blended_batches.push_back({.draw = draw, .instances = {instance}});
     }
-    device_.write_buffer(object_uniforms_, objects);
+
+    std::vector<InstanceData> all;
+    const auto place = [this, &all](std::vector<Batch>& batches) {
+        for (Batch& batch : batches) {
+            batch.draw.groups[1].group = material_group_;
+            batch.draw.vertex_buffers[1] = {.offset = static_cast<std::uint32_t>(all.size() * sizeof(InstanceData))};
+            batch.draw.instance_count = static_cast<std::uint32_t>(batch.instances.size());
+            all.insert(all.end(), batch.instances.begin(), batch.instances.end());
+        }
+    };
+    place(opaque.list);
+    place(blended_batches);
+    place(casting.list);
+    reserve_instances(all.size());
+    if (!all.empty()) {
+        device_.write_buffer(instances_, std::as_bytes(std::span(all)));
+    }
+    std::vector<Draw> casters;
+    casters.reserve(casting.list.size());
+    for (Batch& batch : casting.list) {
+        batch.draw.vertex_buffers[1].buffer = instances_;
+        casters.push_back(batch.draw);
+    }
+    stats_.caster_draws = casters.size();
+    stats_.draws = opaque.list.size() + blended_batches.size();
     // The shadow passes run now, before the frame's passes sample the atlases.
     shadows_->render(cascades, shadowed, casters);
     bind_frame(shadows_->sun_atlas(), shadows_->lamp_atlas());
     const auto add = [this, &renderer](Draw draw) {
         draw.groups[0] = {.group = frame_group_};
+        draw.vertex_buffers[1].buffer = instances_;
         renderer.add_draw(main_pass, draw);
     };
-    std::ranges::for_each(opaque_draws, add);
+    for (const Batch& batch : opaque.list) {
+        add(batch.draw);
+    }
     std::ranges::stable_sort(blended, [](const auto& a, const auto& b) { return a.first > b.first; });
     for (const auto& [distance, index] : blended) {
-        add(blended_draws[index]);
+        add(blended_batches[index].draw);
     }
 }
 

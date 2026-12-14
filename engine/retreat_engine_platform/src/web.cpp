@@ -105,21 +105,26 @@ EM_JS(void, js_bridge_store, (const char* name, const unsigned char* bytes, int 
 // Assets are fetched with `window.fetch` (so a page cache can wrap it) and polled once a frame.
 EM_JS(void, js_fetch_asset, (int id, const char* url), {
     const loads = (Module.retreatAssets = Module.retreatAssets || new Map());
-    const address = UTF8ToString(url);
+    let address = UTF8ToString(url);
+    // Absolute against the page's own address, so a page served under a folder asks (and the art cache keys) the file
+    // it means.
+    if (typeof document !== "undefined") address = new URL(address, document.baseURI).href;
     loads.set(id, null);
+    let status = 0;
     fetch(address)
         .then((response) => {
+            status = response.status;
             if (!response.ok) throw new Error("HTTP " + response.status);
             return response.arrayBuffer();
         })
         .then((buffer) => loads.set(id, { bytes: new Uint8Array(buffer) }))
-        .catch((error) => loads.set(id, { error: "cannot fetch " + address + ": " + error.message }));
+        .catch((error) => loads.set(id, { error: "cannot fetch " + address + ": " + error.message, status }));
 });
-// -2 pending, -1 failed, otherwise the number of bytes.
+// -2 pending, -1 failed, -3 not found (HTTP 404), otherwise the number of bytes.
 EM_JS(int, js_asset_size, (int id), {
     const load = Module.retreatAssets.get(id);
     if (!load) return -2;
-    return load.bytes ? load.bytes.length : -1;
+    return load.bytes ? load.bytes.length : load.status === 404 ? -3 : -1;
 });
 EM_JS(char*, js_asset_error, (int id), { return stringToNewUTF8(Module.retreatAssets.get(id).error); });
 EM_JS(void, js_asset_copy, (int id, unsigned char* target),
@@ -184,7 +189,9 @@ public:
     std::shared_ptr<engine_core::AssetLoad> load(const engine_core::AssetLocation& location) override {
         auto load = std::make_shared<engine_core::AssetLoad>();
         const int id = next_id_++;
-        js_fetch_asset(id, ("assets/" + location.path).c_str());
+        js_fetch_asset(id, engine_core::asset_file_path(engine_core::assets_folder_name, engine_core::licensed_folder,
+                                                        location.path)
+                               .c_str());
         pending_.emplace(id, load);
         return load;
     }
@@ -197,9 +204,10 @@ public:
                 return false;
             }
             if (size < 0) {
-                entry.second->result =
-                    std::unexpected(engine_core::AssetError{.code = engine_core::AssetErrorCode::ReadFailed,
-                                                            .message = take_string(js_asset_error(entry.first))});
+                entry.second->result = std::unexpected(
+                    engine_core::AssetError{.code = size == -3 ? engine_core::AssetErrorCode::NotFound
+                                                               : engine_core::AssetErrorCode::ReadFailed,
+                                            .message = take_string(js_asset_error(entry.first))});
             } else {
                 std::vector<std::byte> bytes(static_cast<std::size_t>(size));
                 js_asset_copy(entry.first, reinterpret_cast<unsigned char*>(bytes.data()));  // NOLINT

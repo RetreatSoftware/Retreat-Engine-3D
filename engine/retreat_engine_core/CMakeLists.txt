@@ -15,7 +15,7 @@ else()
 endif()
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_core
-        tests/runner_test.cpp tests/command_script_test.cpp tests/script_constructs_test.cpp
+        tests/frame_times_test.cpp tests/runner_test.cpp tests/command_script_test.cpp tests/script_constructs_test.cpp
         tests/script_timing_test.cpp tests/pending_work_test.cpp tests/launch_options_test.cpp
         tests/builtin_commands_test.cpp tests/script_status_test.cpp tests/store_commands_test.cpp
         tests/once_queue_test.cpp tests/asset_paths_test.cpp

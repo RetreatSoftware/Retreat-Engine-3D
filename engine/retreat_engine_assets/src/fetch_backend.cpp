@@ -14,6 +14,7 @@ void FetchingAssetBackend::need(Job& job, const std::string& path) {
     ++file.users;
     if (file.id == 0) {
         file.id = ++last_file_;
+        file_of_id_.emplace(file.id, path);
         fetcher_->start(file.id, path);
     }
 }
@@ -50,34 +51,38 @@ bool FetchingAssetBackend::is_complete(const Job& job) const {
 
 std::vector<AssetResult> FetchingAssetBackend::poll() {
     for (Fetched& fetched : fetcher_->poll()) {
-        for (auto& [path, file] : files_) {
-            if (file.id == fetched.id) {
-                file.bytes = std::move(fetched.bytes);
-            }
+        const auto path = file_of_id_.find(fetched.id);
+        if (path == file_of_id_.end()) {
+            continue;
         }
+        files_.at(path->second).bytes = std::move(fetched.bytes);
+        file_of_id_.erase(path);
     }
     for (Job& job : jobs_) {
         expand(job);
     }
-    const auto ready = std::ranges::find_if(jobs_, [this](const Job& job) { return is_complete(job); });
-    if (ready == jobs_.end()) {
-        return {};
-    }
-    const FileReader read = [this](const std::string& path) -> std::expected<Bytes, std::string> {
+    const FileReader read = [this](const std::string& path) -> std::expected<Bytes, ReadError> {
         const auto found = files_.find(path);
         if (found == files_.end() || !found->second.bytes) {
-            return std::unexpected("the file " + path + " was not fetched");
+            return std::unexpected(ReadError("the file " + path + " was not fetched"));
         }
         return *found->second.bytes;
     };
     std::vector<AssetResult> done;
-    done.push_back(load_asset(ready->request, read));
-    for (const std::string& path : ready->files) {
-        if (--files_.at(path).users == 0) {
-            files_.erase(path);
+    const auto start = std::chrono::steady_clock::now();
+    do {
+        const auto ready = std::ranges::find_if(jobs_, [this](const Job& job) { return is_complete(job); });
+        if (ready == jobs_.end()) {
+            break;
         }
-    }
-    jobs_.erase(ready);
+        done.push_back(load_asset(ready->request, read));
+        for (const std::string& path : ready->files) {
+            if (--files_.at(path).users == 0) {
+                files_.erase(path);
+            }
+        }
+        jobs_.erase(ready);
+    } while (std::chrono::steady_clock::now() - start < import_budget_);
     return done;
 }
 

@@ -184,11 +184,11 @@ private:
 };
 
 TEST(Fetching, a_model_and_a_missing_file_arrive_over_later_frames) {
-    FetchingAssetBackend backend(std::make_unique<FolderFetcher>());
+    FetchingAssetBackend backend(std::make_unique<FolderFetcher>(), std::chrono::microseconds(0));
     backend.start({.ticket = 1, .kind = AssetKind::Model, .path = "models/Fox.glb"});
     backend.start({.ticket = 2, .kind = AssetKind::Texture, .path = "textures/nothing.png"});
     const auto first = backend.poll();
-    ASSERT_EQ(first.size(), 1U) << "one import a frame";
+    ASSERT_EQ(first.size(), 1U) << "a zero budget: one import a frame";
     EXPECT_EQ(first[0].ticket, 1U);
     EXPECT_TRUE(first[0].loaded) << first[0].loaded.error();
     const auto second = backend.poll();

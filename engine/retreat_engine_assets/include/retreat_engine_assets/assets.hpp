@@ -35,11 +35,15 @@ struct TextureAsset {
     std::vector<engine_gpu::MipLevel> levels{};
 };
 
+inline constexpr std::uint16_t prefab_anisotropy = 16;
+
 struct SamplerSpec {
     engine_gpu::Filter filter = engine_gpu::Filter::Linear;
     engine_gpu::Filter mip_filter = engine_gpu::Filter::Linear;
     engine_gpu::AddressMode address_u = engine_gpu::AddressMode::ClampToEdge;
     engine_gpu::AddressMode address_v = engine_gpu::AddressMode::ClampToEdge;
+    /// Used only when both filters are linear.
+    std::uint16_t anisotropy = 8;
 
     [[nodiscard]] bool operator==(const SamplerSpec&) const = default;
 };

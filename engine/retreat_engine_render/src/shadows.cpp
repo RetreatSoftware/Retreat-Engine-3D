@@ -42,8 +42,8 @@ std::pair<std::uint32_t, std::uint32_t> lamp_atlas_tiles(std::size_t lamps) {
     return lamps == 1 ? std::pair<std::uint32_t, std::uint32_t>{3, 2} : std::pair<std::uint32_t, std::uint32_t>{4, 3};
 }
 
-ShadowMaps::ShadowMaps(engine_gpu::GpuDevice& device, const engine_gpu::VertexBufferLayout& vertices,
-                       engine_gpu::BindGroupLayoutId object_layout, engine_gpu::BindGroupLayoutId texture_layout)
+ShadowMaps::ShadowMaps(engine_gpu::GpuDevice& device, const std::vector<engine_gpu::VertexBufferLayout>& vertices,
+                       engine_gpu::BindGroupLayoutId material_layout, engine_gpu::BindGroupLayoutId texture_layout)
     : device_(device) {
     tiles_ = device.create_buffer(BufferUsage::Uniform, max_tiles * tile_stride);
     const engine_gpu::BindGroupLayoutId tile_layout =
@@ -57,8 +57,8 @@ ShadowMaps::ShadowMaps(engine_gpu::GpuDevice& device, const engine_gpu::VertexBu
     for (std::size_t cull = 0; cull < culls.size(); ++cull) {
         pipelines_.at(cull) = device.create_pipeline(
             {.shader = shadow_mesh_shader(),
-             .vertex_buffers = {vertices},
-             .layouts = {tile_layout, object_layout, texture_layout},
+             .vertex_buffers = vertices,
+             .layouts = {tile_layout, material_layout, texture_layout},
              .depth = engine_gpu::DepthState{.format = shadow_map_format,
                                              .compare = engine_gpu::CompareFunction::GreaterEqual},
              .cull = culls.at(cull)});

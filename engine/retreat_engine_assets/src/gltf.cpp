@@ -117,7 +117,11 @@ std::expected<std::vector<Bytes>, std::string> load_buffers(cgltf_data& data, co
             if (!file) {
                 return std::unexpected(file.error());
             }
-            bytes = read(*file);
+            auto loaded = read(*file);
+            if (!loaded) {
+                return std::unexpected(loaded.error().message);
+            }
+            bytes = std::move(*loaded);
         }
         if (!bytes) {
             return std::unexpected(bytes.error());
@@ -292,8 +296,8 @@ std::expected<void, std::string> pose(Vertex& vertex, const SkinWeights& weights
 
 class Importer {
 public:
-    Importer(cgltf_data& data, const std::string& path, const FileReader& read, ImportedModel& out)
-        : data_(data), path_(path), read_(read), out_(out), textures_(data.images_count) {}
+    Importer(cgltf_data& data, const std::string& path, ImportedModel& out)
+        : data_(data), path_(path), out_(out), textures_(data.images_count) {}
 
     std::expected<void, std::string> run() {
         for (cgltf_size i = 0; i < data_.materials_count; ++i) {
@@ -325,17 +329,10 @@ public:
     }
 
 private:
-    std::expected<Bytes, std::string> image_bytes(const cgltf_image& image, std::string& file) {
+    // Only for images inside the file: one in a file of its own is a texture asset of its own.
+    std::expected<Bytes, std::string> image_bytes(const cgltf_image& image) {
         if (image.uri != nullptr) {
-            if (is_data_uri(image.uri)) {
-                return decode_data_uri(image.uri, path_);
-            }
-            auto resolved = resolve_uri(path_, image.uri);
-            if (!resolved) {
-                return std::unexpected(resolved.error());
-            }
-            file = std::move(*resolved);
-            return read_(file);
+            return decode_data_uri(image.uri, path_);
         }
         const cgltf_buffer_view* view = image.buffer_view;
         if (view == nullptr || view->buffer->data == nullptr || view->offset + view->size > view->buffer->size) {
@@ -357,13 +354,22 @@ private:
             return fail(path_, "a texture uses a second UV set or KHR_texture_transform, which is not supported");
         }
         const cgltf_size index = cgltf_image_index(&data_, image);
+        if (textures_[index] == nullptr && image->uri != nullptr && !is_data_uri(image->uri)) {
+            // A file beside the model is its own asset: the server loads it once however many models name it.
+            auto resolved = resolve_uri(path_, image->uri);
+            if (!resolved) {
+                return std::unexpected(resolved.error());
+            }
+            textures_[index] = std::make_shared<TextureAsset>();
+            textures_[index]->path = std::move(*resolved);
+            out_.model->textures.push_back(textures_[index]);
+        }
         if (textures_[index] == nullptr) {
-            std::string file;
-            const auto bytes = image_bytes(*image, file);
+            const auto bytes = image_bytes(*image);
             if (!bytes) {
                 return std::unexpected(bytes.error());
             }
-            const std::string label = !file.empty() ? file : path_ + " image " + std::to_string(index);
+            const std::string label = path_ + " image " + std::to_string(index);
             std::string warning;
             auto decoded = decode_texture(*bytes, label, warning);
             if (!decoded) {
@@ -372,7 +378,6 @@ private:
             if (!warning.empty()) {
                 out_.warnings.push_back(warning);
             }
-            (*decoded)->path = file;
             textures_[index] = std::move(*decoded);
             out_.model->textures.push_back(textures_[index]);
         }
@@ -642,7 +647,6 @@ private:
 
     cgltf_data& data_;
     const std::string& path_;
-    const FileReader& read_;
     ImportedModel& out_;
     std::vector<std::shared_ptr<TextureAsset>> textures_;
     std::vector<std::shared_ptr<MaterialAsset>> materials_;
@@ -659,12 +663,9 @@ std::expected<std::vector<std::string>, std::string> gltf_dependencies(std::span
     }
     std::vector<std::string> out;
     std::vector<const char*> uris;
-    uris.reserve((*data)->buffers_count + (*data)->images_count);
+    uris.reserve((*data)->buffers_count);
     for (cgltf_size i = 0; i < (*data)->buffers_count; ++i) {
         uris.push_back((*data)->buffers[i].uri);
-    }
-    for (cgltf_size i = 0; i < (*data)->images_count; ++i) {
-        uris.push_back((*data)->images[i].uri);
     }
     for (const char* uri : uris) {
         if (uri == nullptr || is_data_uri(uri)) {
@@ -701,7 +702,7 @@ std::expected<ImportedModel, std::string> import_gltf(std::span<const std::uint8
         return fail(path, result_text(valid));
     }
     ImportedModel out{.model = std::make_shared<ModelData>()};
-    Importer importer(**data, path, read, out);
+    Importer importer(**data, path, out);
     if (auto done = importer.run(); !done) {
         return std::unexpected(done.error());
     }

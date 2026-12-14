@@ -117,5 +117,40 @@ TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
     EXPECT_EQ(device->error(), "");
 }
 
+// Copies of one mesh and material are one draw call, each at its own place; what is outside the view is not drawn.
+TEST(MeshScene, repeated_meshes_are_instanced_and_culled) {
+    std::unique_ptr<engine_gpu::GpuDevice> device;
+    engine_gpu::create_webgpu_device({.software = true}, [&](std::unique_ptr<engine_gpu::GpuDevice> created,
+                                                             const std::string&) { device = std::move(created); });
+    ASSERT_NE(device, nullptr);
+    Renderer renderer(*device, 64, 48);
+    MeshScene scene(*device);
+    auto mesh = std::make_shared<engine_assets::MeshAsset>();
+    mesh->vertices = {{.position = {-0.3F, -0.3F, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}},
+                      {.position = {0.3F, -0.3F, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}},
+                      {.position = {0, 0.3F, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}}};
+    mesh->indices = {0, 1, 2};
+    auto material = std::make_shared<engine_assets::MaterialAsset>();
+    material->emissive = {1.0F, 1.0F, 1.0F};
+    std::vector<SceneItem> items(3, SceneItem{.mesh = mesh, .material = material});
+    items[0].transform.translation.x = -1.0F;
+    items[1].transform.translation.x = 1.0F;
+    items[2].transform.translation.x = 1000.0F;  // outside the view
+    scene.add_to(renderer, {.eye = {0, 0, 5}}, {}, items);
+    renderer.render_frame();
+    engine_gpu::Pixels pixels;
+    device->read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
+    device->end_frame();
+    ASSERT_EQ(device->error(), "");
+    EXPECT_EQ(scene.stats().visible, 2U);
+    EXPECT_EQ(scene.stats().draws, 1U);
+    EXPECT_EQ(scene.stats().casters, 3U) << "what is outside the view may still cast into it";
+    EXPECT_EQ(scene.stats().caster_draws, 1U);
+    const auto red_at = [&pixels](std::size_t x, std::size_t y) { return pixels.rgba.at((y * 64 + x) * 4); };
+    EXPECT_GT(red_at(21, 25), 100U) << "the left copy";
+    EXPECT_GT(red_at(43, 25), 100U) << "the right copy";
+    EXPECT_LT(red_at(32, 25), 100U) << "nothing between them";
+}
+
 }  // namespace
 }  // namespace retreat::engine_render

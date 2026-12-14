@@ -9,10 +9,9 @@
 #include <utility>
 
 #include "retreat_engine_api/command_registry.hpp"
+#include "retreat_engine_api/drawn.hpp"
 #include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/light.hpp"
-#include "retreat_engine_api/map_zones.hpp"
-#include "retreat_engine_api/retired.hpp"
 #include "retreat_engine_api/time.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/app_exit.hpp"
@@ -143,11 +142,14 @@ std::vector<std::pair<std::string_view, engine_api::Entity>> by_name(World& worl
     return found;
 }
 
-engine_render::SceneLights lights_of(World& world) {
+engine_render::SceneLights lights_of(World& world, engine_api::DrawnCache& drawn_cache) {
     engine_render::SceneLights lights;
     const auto& ambient = world.resource<const engine_api::GlobalAmbientLight>();
     lights.ambient = linear_of(ambient.color, ambient.brightness);
     for (const auto& [name, entity] : by_name<engine_api::DirectionalLight>(world)) {
+        if (!engine_api::is_drawn(world, entity, drawn_cache)) {
+            continue;
+        }
         const auto& sun = world.get<const engine_api::DirectionalLight>(entity);
         const auto* placed = world.try_get<const engine_api::GlobalTransform>(entity);
         // The light shines along -Z, so the sun is towards +Z.
@@ -165,6 +167,9 @@ engine_render::SceneLights lights_of(World& world) {
         }
     }
     for (const auto& [name, entity] : by_name<engine_api::PointLight>(world)) {
+        if (!engine_api::is_drawn(world, entity, drawn_cache)) {
+            continue;
+        }
         const auto& lamp = world.get<const engine_api::PointLight>(entity);
         const auto* placed = world.try_get<const engine_api::GlobalTransform>(entity);
         lights.lamps.push_back({.position = placed != nullptr ? placed->translation : coresdk_math::Vec3{},
@@ -179,16 +184,12 @@ engine_render::SceneLights lights_of(World& world) {
     return lights;
 }
 
-// The world's meshes, seen by the first camera by name (none: nothing, as in the Rust build).
-void add_world_meshes(World& world, RenderHost& host) {
-    const engine_api::ActiveCamera active = engine_api::active_camera(world);
-    if (active.camera == nullptr) {
-        host.meshes->release_dead();
-        return;
-    }
-    const engine_api::GameCamera& game = *active.camera;
-    const engine_render::SceneCamera camera{
-        .eye = game.position, .target = game.target, .up = game.up, .fov_y_degrees = game.projection.fov_degrees};
+engine_render::SceneCamera scene_camera(const engine_api::GameCamera& game) {
+    return {.eye = game.position, .target = game.target, .up = game.up, .fov_y_degrees = game.projection.fov_degrees};
+}
+
+// What is drawn of the world's meshes.
+std::vector<engine_render::SceneItem> mesh_items(World& world, engine_api::DrawnCache& drawn_cache) {
     std::vector<engine_render::SceneItem> items;
     std::vector<std::pair<std::string_view, engine_api::Entity>> drawables;
     world.for_each_unordered<engine_assets::MeshRenderer>(
@@ -197,9 +198,9 @@ void add_world_meshes(World& world, RenderHost& host) {
         });
     // By name, so a picture does not depend on the order entities were made in (unnamed ones keep storage order).
     std::ranges::stable_sort(drawables, {}, [](const auto& drawable) { return drawable.first; });
+    items.reserve(drawables.size());
     for (const auto& [name, entity] : drawables) {
-        // Removed bodies wait out the rollback window unseen, and switched-off map zones are not drawn.
-        if (world.has<engine_api::RetiredEntity>(entity) || world.has<engine_api::HiddenByMapZone>(entity)) {
+        if (!engine_api::is_drawn(world, entity, drawn_cache)) {
             continue;
         }
         const auto& drawn = world.get<const engine_assets::MeshRenderer>(entity);
@@ -213,7 +214,19 @@ void add_world_meshes(World& world, RenderHost& host) {
                              .receives_shadow = drawn.receives_shadow});
         }
     }
-    host.meshes->add_to(*host.renderer, camera, lights_of(world), items);
+    return items;
+}
+
+// The world's meshes, seen by the first camera by name (none: nothing, as in the Rust build).
+void add_world_meshes(World& world, RenderHost& host) {
+    const engine_api::ActiveCamera active = engine_api::active_camera(world);
+    if (active.camera == nullptr) {
+        host.meshes->release_dead();
+        return;
+    }
+    engine_api::DrawnCache drawn_cache;
+    const std::vector<engine_render::SceneItem> items = mesh_items(world, drawn_cache);
+    host.meshes->add_to(*host.renderer, scene_camera(*active.camera), lights_of(world, drawn_cache), items);
 }
 
 void add_scene(World& world, RenderHost& host) {
@@ -267,8 +280,11 @@ CommandResult benchmark_command(World& world, const CommandArgs& args) {
     }
     wait_for_gpu();
     const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+    const engine_render::MeshSceneStats& stats = host.meshes->stats();
     engine_core::log_info(world, std::format("perf-render-benchmark frames={} ms_per_frame={:.3f} adapter={}", *frames,
                                              elapsed.count() / *frames, host.device->adapter_name()));
+    engine_core::log_info(world, std::format("perf-draws visible={} draws={} casters={} caster_draws={}", stats.visible,
+                                             stats.draws, stats.casters, stats.caster_draws));
     return CommandOutcome::proceed();
 }
 
@@ -370,6 +386,16 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
 }
 
 }  // namespace
+
+std::size_t visible_mesh_count(engine_api::World& world) {
+    auto& host = world.resource<RenderHost>();
+    const engine_api::ActiveCamera active = engine_api::active_camera(world);
+    if (host.meshes == nullptr || active.camera == nullptr) {
+        return 0;
+    }
+    engine_api::DrawnCache drawn_cache;
+    return host.meshes->count_visible(*host.renderer, scene_camera(*active.camera), mesh_items(world, drawn_cache));
+}
 
 void resize_render(engine_api::World& world, std::uint32_t width, std::uint32_t height) {
     if (auto& host = world.resource<RenderHost>(); host.renderer != nullptr) {

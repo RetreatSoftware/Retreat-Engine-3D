@@ -30,7 +30,10 @@ public:
             }
             const auto& result = *load->result;
             if (!result) {
-                done.push_back({.id = id, .bytes = std::unexpected(result.error().message)});
+                done.push_back(
+                    {.id = id,
+                     .bytes = std::unexpected(ReadError(
+                         result.error().message, result.error().code == engine_core::AssetErrorCode::NotFound))});
                 return true;
             }
             Bytes bytes(result->size());

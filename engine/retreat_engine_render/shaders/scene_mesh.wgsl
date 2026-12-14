@@ -26,22 +26,18 @@ struct Frame {
     cascades: array<Cascade, 4>,
     lamps: array<Lamp, 64>,
 }
-struct Object {
-    model_matrix: mat4x4<f32>,
-    normal_matrix: mat4x4<f32>,
+struct Material {
     color: vec4<f32>,     // linear RGB, alpha
-    emissive: vec4<f32>,  // linear RGB; w: 1 when the transform mirrors
+    emissive: vec4<f32>,  // linear RGB
     params: vec4<f32>,    // metallic, roughness, alpha cutoff (below 0: no mask), blended (0 or 1)
-    flags: vec4<f32>,     // x: receives shadows
 }
-
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var sun_atlas: texture_depth_2d;
 @group(0) @binding(2) var lamp_atlas: texture_depth_2d;
 @group(0) @binding(3) var shadow_sampler: sampler_comparison;
 @group(0) @binding(4) var tonemap_lut: texture_2d<f32>;
 @group(0) @binding(5) var tonemap_sampler: sampler;
-@group(1) @binding(0) var<uniform> object: Object;
+@group(1) @binding(0) var<uniform> material: Material;
 @group(2) @binding(0) var base_texture: texture_2d<f32>;
 @group(2) @binding(1) var base_sampler: sampler;
 @group(2) @binding(2) var emissive_texture: texture_2d<f32>;
@@ -57,6 +53,15 @@ struct VertexInput {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
+    // Per instance.
+    @location(4) model_0: vec4<f32>,
+    @location(5) model_1: vec4<f32>,
+    @location(6) model_2: vec4<f32>,
+    @location(7) model_3: vec4<f32>,
+    @location(8) normal_0: vec4<f32>,
+    @location(9) normal_1: vec4<f32>,
+    @location(10) normal_2: vec4<f32>,
+    @location(11) flags: vec4<f32>,  // x: receives shadows, y: the transform mirrors
 }
 struct VertexOutput {
     @builtin(position) clip: vec4<f32>,
@@ -64,15 +69,18 @@ struct VertexOutput {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
+    @location(4) flags: vec2<f32>,
 }
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let world = object.model_matrix * vec4<f32>(in.position, 1.0);
+    let model = mat4x4<f32>(in.model_0, in.model_1, in.model_2, in.model_3);
+    let world = model * vec4<f32>(in.position, 1.0);
     out.clip = frame.view_proj * world;
     out.world = world.xyz;
-    out.normal = (object.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
+    out.normal = mat3x3<f32>(in.normal_0.xyz, in.normal_1.xyz, in.normal_2.xyz) * in.normal;
+    out.flags = in.flags.xy;
     out.uv = in.uv;
     out.color = in.color;
     return out;
@@ -319,28 +327,28 @@ fn dithered(color: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let base = textureSample(base_texture, base_sampler, in.uv) * object.color * in.color;
-    let glow = textureSample(emissive_texture, emissive_sampler, in.uv).rgb * object.emissive.rgb;
-    if (base.a < object.params.z) {
+    let base = textureSample(base_texture, base_sampler, in.uv) * material.color * in.color;
+    let glow = textureSample(emissive_texture, emissive_sampler, in.uv).rgb * material.emissive.rgb;
+    if (base.a < material.params.z) {
         discard;
     }
     var normal = normalize(in.normal);
     // The back of a double-sided surface is lit from its own side. A mirrored mesh has its winding reversed, so
     // there the side that faces "front" is the back.
-    if (front == (object.emissive.w > 0.5)) {
+    if (front == (in.flags.y > 0.5)) {
         normal = -normal;
     }
     var surface: Surface;
     surface.normal = normal;
     surface.view = normalize(frame.eye.xyz - in.world);
     surface.n_v = max(dot(normal, surface.view), 0.0001);
-    let metallic = clamp(object.params.x, 0.0, 1.0);
-    let perceptual = clamp(object.params.y, 0.089, 1.0);
+    let metallic = clamp(material.params.x, 0.0, 1.0);
+    let perceptual = clamp(material.params.y, 0.089, 1.0);
     surface.roughness = perceptual * perceptual;
     surface.diffuse = base.rgb * (1.0 - metallic);
     surface.f0 = mix(vec3<f32>(0.04), base.rgb, metallic);
     surface.f_ab = f_ab(perceptual, surface.n_v);
-    let receives = object.flags.x > 0.5;
+    let receives = in.flags.x > 0.5;
 
     let f90 = clamp(dot(surface.f0, vec3<f32>(50.0 * 0.33)), 0.0, 1.0);
     let diffuse_ab = f_ab(1.0, surface.n_v);
@@ -367,7 +375,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0)
     }
     let color = dithered(tony_mc_mapface(lit * frame.counts.w + glow), in.clip.xy);
     var alpha = 1.0;
-    if (object.params.w > 0.5) {
+    if (material.params.w > 0.5) {
         alpha = base.a;
     }
     return vec4<f32>(color, alpha);

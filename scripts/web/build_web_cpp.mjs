@@ -5,22 +5,27 @@
 // scripts/verify, so `?commands=<script>` can fetch a script. Serve it with `run_in_browser.mjs --web-dir <out>`.
 //
 //   node scripts/web/build_web.mjs --cpp web-dev [--app retreat_sandbox] [--title "<title>"] [--out target/web_cpp]
-//        [--scripts <dir> | --no-scripts] [--no-build]
+//        [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--no-build]
 //
 // `--no-build` only assembles the folder from an existing build. `web-release` is the size-optimized build (`-Os`); its
 // sizes are printed with the same rule as the Rust build (`web_sizes.mjs`). The page loads `<app>.js`, which loads
 // `<app>.wasm` beside it.
+// --assets (default sandbox/assets) is copied as assets/, --licensed as assets_licensed/ (`licensed://`) when it exists
+// (a build with it must not be published). The page keeps asset files in the browser's art cache (web/asset_cache.js),
+// named by the asset version.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assetsVersion } from "./asset_version.mjs";
 import { measureWebFolder, megabytes } from "./web_sizes.mjs";
 
 const SCRIPT_FOLDER = dirname(fileURLToPath(import.meta.url));
 const PAGE_TEMPLATE = join(SCRIPT_FOLDER, "..", "..", "web", "index_cpp.html");
+const ASSET_CACHE_SCRIPT = join(SCRIPT_FOLDER, "..", "..", "web", "asset_cache.js");
 const PRESETS = ["web-dev", "web-release"];
 const USAGE =
-  'usage: node build_web.mjs --cpp <web-dev|web-release> [--app <target name>] [--title "<page title>"] [--out <dir>] [--scripts <dir> | --no-scripts] [--assets <dir>] [--no-build]';
+  'usage: node build_web.mjs --cpp <web-dev|web-release> [--app <target name>] [--title "<page title>"] [--out <dir>] [--scripts <dir> | --no-scripts] [--assets <dir>] [--licensed <dir>] [--no-build]';
 
 function fail(message) {
   console.error(`build_web --cpp: ${message}`);
@@ -29,7 +34,7 @@ function fail(message) {
 
 /** Pure: reads the arguments after `--cpp`. Exported for the test. */
 export function parseCppArguments(argv) {
-  const options = { preset: null, app: "retreat_sandbox", title: "Retreat Engine Sandbox", out: "target/web_cpp", scripts: "scripts/verify", assets: "sandbox/assets", build: true, useScripts: true };
+  const options = { preset: null, app: "retreat_sandbox", title: "Retreat Engine Sandbox", out: "target/web_cpp", scripts: "scripts/verify", assets: "sandbox/assets", licensed: null, build: true, useScripts: true };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     const value = () => argv[++index] ?? fail(`${argument} needs a value; ${USAGE}`);
@@ -39,6 +44,7 @@ export function parseCppArguments(argv) {
     else if (argument === "--out") options.out = value();
     else if (argument === "--scripts") options.scripts = value();
     else if (argument === "--assets") options.assets = value();
+    else if (argument === "--licensed") options.licensed = value();
     else if (argument === "--no-scripts") options.useScripts = false;
     else if (argument === "--no-build") options.build = false;
     else fail(`unknown argument ${argument}; ${USAGE}`);
@@ -49,9 +55,9 @@ export function parseCppArguments(argv) {
 }
 
 /** Pure: the page text for an app. */
-export function pageFor(template, title, app) {
+export function pageFor(template, title, app, version) {
   const escaped = title.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  return template.replaceAll("{{TITLE}}", () => escaped).replaceAll("{{WASM_NAME}}", () => app);
+  return template.replaceAll("{{TITLE}}", () => escaped).replaceAll("{{WASM_NAME}}", () => app).replaceAll("{{ASSETS_VERSION}}", () => version);
 }
 
 export function buildWebCpp(argv) {
@@ -74,13 +80,21 @@ export function buildWebCpp(argv) {
   mkdirSync(out, { recursive: true });
   for (const file of [`${options.app}.js`, `${options.app}.wasm`]) cpSync(join(appFolder, file), join(out, file));
   writeFileSync(join(out, "retreat-server.json"), "null\n");
-  writeFileSync(join(out, "index.html"), pageFor(readFileSync(PAGE_TEMPLATE, "utf8"), options.title, options.app));
   if (options.useScripts) {
     mkdirSync(join(out, "scripts"), { recursive: true });
     cpSync(options.scripts, join(out, "scripts", "verify"), { recursive: true });
   }
   if (!existsSync(options.assets)) fail(`the directory \`${options.assets}\` does not exist (run from the repository root)`);
   cpSync(options.assets, join(out, "assets"), { recursive: true });
+  if (options.licensed && existsSync(options.licensed)) {
+    cpSync(options.licensed, join(out, "assets_licensed"), { recursive: true });
+    console.log(`build_web --cpp: copied licensed art from ${options.licensed} (local only: do not publish this build)`);
+  } else if (options.licensed) {
+    console.log(`build_web --cpp: no licensed art at ${options.licensed}; the build uses the placeholders`);
+  }
+  const version = assetsVersion(out, [join(out, "assets"), join(out, "assets_licensed")]);
+  writeFileSync(join(out, "index.html"), pageFor(readFileSync(PAGE_TEMPLATE, "utf8"), options.title, options.app, version));
+  cpSync(ASSET_CACHE_SCRIPT, join(out, "asset_cache.js"));
   const sizes = measureWebFolder(out);
   console.log(`build_web --cpp: built ${options.out} from the ${options.preset} preset`);
   console.log(`build_web --cpp: sizes: wasm ${megabytes(sizes.wasmBytes)}, ${sizes.files} files ${megabytes(sizes.uncompressedBytes)}`);

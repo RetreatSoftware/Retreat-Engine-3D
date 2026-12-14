@@ -4,6 +4,8 @@
 #include <cctype>
 #include <vector>
 
+#include "retreat_engine_core/asset_paths.hpp"
+
 namespace retreat::engine_assets {
 
 namespace {
@@ -55,6 +57,13 @@ std::string percent_decoded(std::string_view text) {
 }  // namespace
 
 std::expected<std::string, std::string> resolve_uri(std::string_view file, std::string_view uri) {
+    if (file.starts_with(engine_core::licensed_prefix)) {
+        auto inner = resolve_uri(file.substr(engine_core::licensed_prefix.size()), uri);
+        if (inner) {
+            inner->insert(0, engine_core::licensed_prefix);
+        }
+        return inner;
+    }
     const std::string decoded = with_forward_slashes(percent_decoded(uri));
     const auto refuse = [&](std::string_view why) {
         return std::unexpected("`" + std::string(file) + "` refers to `" + std::string(uri) + "`, which " +

@@ -5,6 +5,7 @@
 
 #include "bridge.hpp"
 #include "network.hpp"
+#include "retreat_engine_api/art_zones.hpp"
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_assets/asset_commands.hpp"
 #include "retreat_engine_assets/fetch_backend.hpp"
@@ -24,6 +25,14 @@
 #include "retreat_engine_ui/ui.hpp"
 
 namespace retreat::engine_platform {
+
+namespace {
+
+void hold_input_while_art_loads(engine_api::World& world) {
+    world.resource<engine_input::InputGate>().hold_all = world.has_resource<engine_api::ArtLoadingHold>();
+}
+
+}  // namespace
 
 std::expected<std::unique_ptr<Host>, std::string> Host::create(const engine_core::LaunchOptions& options,
                                                                std::optional<ScriptSource> script,
@@ -60,8 +69,20 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     }
     engine_assets::install_asset_commands(app, std::move(backend), has_file_system);
     engine_core::install_view(app);
+    // A machine that never draws loads no art; `--lean-scene` is the game's to read.
+    if (device == nullptr) {
+        app.insert_resource(engine_api::NothingDrawn{});
+    }
+    if (options.lean_scene) {
+        app.insert_resource(engine_api::LeanScene{});
+    }
     install_render_host(app, std::move(device), presents);
+    install_perf(app);
     engine_input::install_input(app);
+    // While a required art zone is not drawn yet, no input acts (the UI draws the loading screen).
+    app.add_system(engine_api::Schedule::PreUpdate,
+                   engine_api::system_desc("art_zone.hold_input", &hold_input_while_art_loads, {}, {},
+                                           {std::string(engine_input::input_ui_gate_set)}));
     // A run nobody watches opens no sound device unless --sound asks for it.
     engine_audio::install_audio(app, options.sound_muted() || options.no_render || (!presents && !options.sound));
     app.world().resource<engine_core::Assets>().source = std::move(assets);

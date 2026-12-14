@@ -3,6 +3,7 @@
 #include <format>
 #include <variant>
 
+#include "retreat_engine_api/art_zones.hpp"
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/error.hpp"
 #include "retreat_engine_api/input_actions.hpp"
@@ -215,11 +216,13 @@ void sync_system(World& world) {
                                       .pointer = state.pointer,
                                       .icons = state.icons,
                                       .viewport = {static_cast<float>(state.width), static_cast<float>(state.height)},
-                                      .label = [actions, capture](const std::string& text) {
-                                          return actions != nullptr && capture != nullptr
-                                                     ? engine_api::expand_key_labels(text, *actions, *capture)
-                                                     : text;
-                                      }});
+                                      .label =
+                                          [actions, capture](const std::string& text) {
+                                              return actions != nullptr && capture != nullptr
+                                                         ? engine_api::expand_key_labels(text, *actions, *capture)
+                                                         : text;
+                                          },
+                                      .art_loading = world.has_resource<engine_api::ArtLoadingHold>()});
     // Hidden: an empty root, so nothing is drawn or clicked; the model is untouched.
     state.runtime->sync(state.hidden ? parts::element("root", "", "") : view, state.width, state.height);
     for (const std::string& message : state.runtime->take_messages()) {

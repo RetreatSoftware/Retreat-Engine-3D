@@ -31,12 +31,12 @@
 // also needs wasm-opt (cargo install wasm-opt --locked). The Cargo profile must exist in the game's
 // workspace. No npm packages.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { dirname, join, relative, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants as zlibConstants, brotliCompressSync } from "node:zlib";
 import { COMPRESSED_SUFFIX, measureWebFolder, megabytes } from "./web_sizes.mjs";
+import { assetsVersion, listFiles } from "./asset_version.mjs";
 
 // The C++ build (migration task E3) is its own small module: `--cpp <web-dev|web-release>` hands every argument to it.
 if (process.argv.includes("--cpp")) {
@@ -162,30 +162,16 @@ if (!flags["no-scripts"]) {
   cpSync(options.scripts, join(out, "scripts", "verify"), { recursive: true });
 }
 
-function listFiles(directory) {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(directory, entry.name);
-    return entry.isDirectory() ? listFiles(path) : [path];
-  });
-}
-
 // The page and its art cache (web/asset_cache.js), written once the art is in place: the cache's
 // name carries a hash of every asset file (path and bytes), so a build with other art never answers
 // from an older build's cache.
-const assetFolders = [join(out, "assets"), join(out, LICENSED_FOLDER)].filter((folder) => existsSync(folder));
-const assetHash = createHash("sha256");
-for (const file of assetFolders.flatMap(listFiles).sort()) {
-  assetHash.update(relative(out, file).replaceAll("\\", "/"));
-  assetHash.update("\0");
-  assetHash.update(readFileSync(file));
-}
-const assetsVersion = assetHash.digest("hex").slice(0, 16);
+const version = assetsVersion(out, [join(out, "assets"), join(out, LICENSED_FOLDER)]);
 const escaped = options.title.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const page = readFileSync(TEMPLATE, "utf8")
   .replaceAll("{{TITLE}}", () => escaped)
   .replaceAll("{{WASM_NAME}}", () => options.bin)
   .replaceAll("{{WASM_BYTES}}", () => String(statSync(wasmFile).size))
-  .replaceAll("{{ASSETS_VERSION}}", () => assetsVersion);
+  .replaceAll("{{ASSETS_VERSION}}", () => version);
 writeFileSync(join(out, "index.html"), page);
 cpSync(ASSET_CACHE_SCRIPT, join(out, "asset_cache.js"));
 

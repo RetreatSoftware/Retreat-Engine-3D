@@ -1,21 +1,28 @@
 #include "retreat_engine_assets/asset_server.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <utility>
 
+#include "retreat_engine_core/asset_paths.hpp"
+
 namespace retreat::engine_assets {
 
 FileReader folder_reader(std::string folder) {
-    return [folder = std::move(folder)](const std::string& path) -> std::expected<Bytes, std::string> {
+    return [folder = std::move(folder)](const std::string& path) -> std::expected<Bytes, ReadError> {
         std::filesystem::path file(path);
-        if (file.is_relative()) {
-            file = std::filesystem::path(folder) / file;
+        if (path.starts_with(engine_core::licensed_prefix) || file.is_relative()) {
+            const std::filesystem::path assets(folder);
+            const std::filesystem::path licensed = engine_core::folder_beside(assets, engine_core::licensed_folder);
+            file = engine_core::asset_file_path(assets.generic_string(), licensed.generic_string(), path);
         }
         std::ifstream in(file, std::ios::binary);
         if (!in) {
-            return std::unexpected("cannot read the file " + file.generic_string());
+            std::error_code ignored;
+            return std::unexpected(
+                ReadError("cannot read the file " + file.generic_string(), !std::filesystem::exists(file, ignored)));
         }
         return Bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     };
@@ -27,7 +34,17 @@ AssetResult load_unchecked(const AssetRequest& request, const FileReader& read) 
     AssetResult result{.ticket = request.ticket, .loaded = std::unexpected(std::string())};
     const auto bytes = read(request.path);
     if (!bytes) {
-        result.loaded = std::unexpected(bytes.error());
+        result.loaded = std::unexpected(bytes.error().message);
+        result.missing = bytes.error().missing;
+        return result;
+    }
+    if (request.kind == AssetKind::Prefab) {
+        auto prefab = parse_prefab_file(*bytes);
+        if (!prefab) {
+            result.loaded = std::unexpected("`" + request.path + "`: " + prefab.error());
+            return result;
+        }
+        result.loaded = std::move(*prefab);
         return result;
     }
     if (request.kind == AssetKind::Model) {
@@ -77,20 +94,60 @@ std::vector<AssetResult> SyncAssetBackend::poll() {
     return done;
 }
 
-std::shared_ptr<ModelSlot> AssetServer::request_model(const std::string& path) {
-    if (const auto loaded = models_[path].lock()) {
+AssetState loaded_state(const ModelSlot& slot, std::string& error) {
+    if (slot.state != AssetState::Ready) {
+        error = slot.error;
+        return slot.state;
+    }
+    for (const std::shared_ptr<TextureAsset>& texture : slot.data->textures) {
+        if (texture->state == AssetState::Failed) {
+            error = texture->error;
+            return AssetState::Failed;
+        }
+        if (texture->state == AssetState::Loading) {
+            return AssetState::Loading;
+        }
+    }
+    return AssetState::Ready;
+}
+
+std::size_t AssetServer::loaded_prefab_count() const {
+    return static_cast<std::size_t>(std::ranges::count_if(prefabs_, [](const auto& entry) {
+        const auto slot = entry.second.lock();
+        return slot != nullptr && slot->state == AssetState::Ready;
+    }));
+}
+
+std::shared_ptr<PrefabSlot> AssetServer::request_prefab(const std::string& path) {
+    // Every placement of one file shares its load; a failed one is tried again.
+    if (auto shared = prefabs_[path].lock(); shared != nullptr && shared->state != AssetState::Failed) {
+        return shared;
+    }
+    auto slot = std::make_shared<PrefabSlot>();
+    prefabs_[path] = slot;
+    slot->path = path;
+    const std::uint64_t ticket = ++last_ticket_;
+    loading_.emplace(ticket, slot);
+    backend_->start({.ticket = ticket, .kind = AssetKind::Prefab, .path = path});
+    return slot;
+}
+
+std::shared_ptr<ModelSlot> AssetServer::request_model(const std::string& path, ModelUse use) {
+    const std::string key = use == ModelUse::PrefabPart ? "prefab\x1f" + path : path;
+    if (const auto loaded = models_[key].lock()) {
         auto slot = std::make_shared<ModelSlot>();
         slot->state = AssetState::Ready;
         slot->path = path;
         slot->data = loaded;
         return slot;
     }
-    if (auto running = loading_models_[path].lock()) {
+    if (auto running = loading_models_[key].lock()) {
         return running;
     }
     auto slot = std::make_shared<ModelSlot>();
     slot->path = path;
-    loading_models_[path] = slot;
+    slot->use = use;
+    loading_models_[key] = slot;
     const std::uint64_t ticket = ++last_ticket_;
     loading_.emplace(ticket, slot);
     backend_->start({.ticket = ticket, .kind = AssetKind::Model, .path = path});
@@ -111,37 +168,48 @@ std::shared_ptr<TextureAsset> AssetServer::request_texture(const std::string& pa
 }
 
 void AssetServer::finish_model(ModelSlot& slot, AssetResult& result) {
-    loading_models_.erase(slot.path);
+    const std::string key = slot.use == ModelUse::PrefabPart ? "prefab\x1f" + slot.path : slot.path;
+    loading_models_.erase(key);
     if (!result.loaded) {
         slot.state = AssetState::Failed;
         slot.error = result.loaded.error();
         return;
     }
     const std::shared_ptr<ModelData> model = std::get<ImportedModel>(*result.loaded).model;
-    // A texture file that several models use is held (and uploaded) once.
+    // A texture file beside the model is requested on its own, so it is read, decoded and uploaded once.
     for (std::shared_ptr<TextureAsset>& texture : model->textures) {
-        if (texture->path.empty()) {
+        if (texture->path.empty() || texture->state != AssetState::Loading) {
             continue;
         }
-        const auto cached = textures_[texture->path].lock();
-        if (cached == nullptr || cached->state != AssetState::Ready) {
-            textures_[texture->path] = texture;
-            continue;
-        }
+        std::shared_ptr<TextureAsset> shared = request_texture(texture->path);
         for (const ModelNode& node : model->nodes) {
             for (const ModelPrimitive& primitive : node.primitives) {
                 for (TextureRef* ref : {&primitive.material->base_texture, &primitive.material->emissive_texture}) {
                     if (ref->texture == texture) {
-                        ref->texture = cached;
+                        ref->texture = shared;
                     }
                 }
             }
         }
-        texture = cached;
+        texture = std::move(shared);
+    }
+    if (slot.use == ModelUse::PrefabPart) {
+        // The materials were imported for this use alone, and are not published yet.
+        for (const ModelNode& node : model->nodes) {
+            for (const ModelPrimitive& primitive : node.primitives) {
+                for (TextureRef* ref : {&primitive.material->base_texture, &primitive.material->emissive_texture}) {
+                    ref->sampler = {.filter = engine_gpu::Filter::Linear,
+                                    .mip_filter = engine_gpu::Filter::Linear,
+                                    .address_u = engine_gpu::AddressMode::Repeat,
+                                    .address_v = engine_gpu::AddressMode::Repeat,
+                                    .anisotropy = prefab_anisotropy};
+                }
+            }
+        }
     }
     slot.data = model;
     slot.state = AssetState::Ready;
-    models_[slot.path] = model;
+    models_[key] = model;
 }
 
 std::vector<std::string> AssetServer::update() {
@@ -154,6 +222,16 @@ std::vector<std::string> AssetServer::update() {
         warnings.insert(warnings.end(), result.warnings.begin(), result.warnings.end());
         if (const auto* model = std::get_if<std::shared_ptr<ModelSlot>>(&found->second)) {
             finish_model(**model, result);
+        } else if (const auto* prefab = std::get_if<std::shared_ptr<PrefabSlot>>(&found->second)) {
+            PrefabSlot& slot = **prefab;
+            if (result.loaded) {
+                slot.file = std::move(std::get<PrefabFile>(*result.loaded));
+                slot.state = AssetState::Ready;
+            } else {
+                slot.state = AssetState::Failed;
+                slot.error = result.loaded.error();
+                slot.missing = result.missing;
+            }
         } else {
             TextureAsset& texture = *std::get<std::shared_ptr<TextureAsset>>(found->second);
             if (result.loaded) {

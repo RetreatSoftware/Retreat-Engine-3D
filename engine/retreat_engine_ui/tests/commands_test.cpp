@@ -8,6 +8,7 @@
 
 #include "files.hpp"
 #include "retreat_engine_api/error.hpp"
+#include "retreat_engine_ui/view.hpp"
 #include "ui_app.hpp"
 
 namespace retreat::engine_ui {
@@ -31,6 +32,33 @@ std::vector<std::string> entry_ids(const engine_api::UiPanels& panels) {
         ids.push_back(entry.id);
     }
     return ids;
+}
+
+TEST(UiView, the_loading_screen_covers_everything_while_art_loads) {
+    const engine_api::UiPanels panels;
+    const engine_api::UiHud hud;
+    const engine_api::UiTheme theme;
+    const engine_api::UiTextFields fields;
+    const engine_api::UiGrids grids;
+    const engine_api::GridLayout grid_layout;
+    const std::set<std::string, std::less<>> icons;
+    ViewInput input{.panels = panels,
+                    .hud = hud,
+                    .theme = theme,
+                    .fields = fields,
+                    .grids = grids,
+                    .grid_layout = grid_layout,
+                    .pointer = std::nullopt,
+                    .icons = icons,
+                    .viewport = {800.0F, 600.0F},
+                    .label = [](const std::string& text) { return text; }};
+    const ViewNode without = build_view(input);
+    input.art_loading = true;
+    const ViewNode with = build_view(input);
+    ASSERT_EQ(with.children.size(), without.children.size() + 1);
+    const ViewNode& screen = with.children.back();
+    EXPECT_EQ(screen.key, "art_loading_screen");
+    EXPECT_NE(screen.style.find("width:800px"), std::string::npos) << screen.style;
 }
 
 TEST(UiCommands, show_and_hide_change_the_panel_and_its_entries) {

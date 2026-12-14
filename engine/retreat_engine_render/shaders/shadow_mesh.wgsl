@@ -8,17 +8,13 @@ struct Tile {
     forward: vec4<f32>,            // lamp: w is the near plane
     mode: vec4<f32>,               // x: 0 sun, 1 lamp
 }
-struct Object {
-    model_matrix: mat4x4<f32>,
-    normal_matrix: mat4x4<f32>,
+struct Material {
     color: vec4<f32>,
     emissive: vec4<f32>,
     params: vec4<f32>,  // metallic, roughness, alpha cutoff (below 0: no mask), blended (0 or 1)
-    flags: vec4<f32>,
 }
-
 @group(0) @binding(0) var<uniform> tile: Tile;
-@group(1) @binding(0) var<uniform> object: Object;
+@group(1) @binding(0) var<uniform> material: Material;
 @group(2) @binding(0) var base_texture: texture_2d<f32>;
 @group(2) @binding(1) var base_sampler: sampler;
 
@@ -32,9 +28,10 @@ struct VertexOutput {
 
 @vertex
 fn vs_main(@location(0) position: vec3<f32>, @location(2) uv: vec2<f32>,
-           @location(3) color: vec4<f32>) -> VertexOutput {
+           @location(3) color: vec4<f32>, @location(4) model_0: vec4<f32>, @location(5) model_1: vec4<f32>,
+           @location(6) model_2: vec4<f32>, @location(7) model_3: vec4<f32>) -> VertexOutput {
     var out: VertexOutput;
-    let world = (object.model_matrix * vec4<f32>(position, 1.0)).xyz;
+    let world = (mat4x4<f32>(model_0, model_1, model_2, model_3) * vec4<f32>(position, 1.0)).xyz;
     if (tile.mode.x > 0.5) {
         let d = world - tile.light.xyz;
         out.clip = vec4<f32>(dot(d, tile.right.xyz), dot(d, tile.up.xyz), tile.forward.w, dot(d, tile.forward.xyz));
@@ -45,15 +42,15 @@ fn vs_main(@location(0) position: vec3<f32>, @location(2) uv: vec2<f32>,
         out.clip.z = min(out.clip.z, 1.0);
     }
     out.uv = uv;
-    out.alpha = object.color.a * color.a;
+    out.alpha = material.color.a * color.a;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @builtin(frag_depth) f32 {
     let alpha = textureSample(base_texture, base_sampler, in.uv).a * in.alpha;
-    var cutoff = object.params.z;
-    if (object.params.w > 0.5) {
+    var cutoff = material.params.z;
+    if (material.params.w > 0.5) {
         cutoff = 0.05;
     }
     if (alpha < cutoff) {

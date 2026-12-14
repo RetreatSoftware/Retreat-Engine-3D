@@ -18,6 +18,6 @@ test("--no-build and --out are read", () => {
 });
 
 test("the page fills the title (escaped) and the wasm name", () => {
-  const page = pageFor("<title>{{TITLE}}</title>{{WASM_NAME}}.js", "A <b>", "app");
-  assert.equal(page, "<title>A &lt;b></title>app.js");
+  const page = pageFor("<title>{{TITLE}}</title>{{WASM_NAME}}.js{{ASSETS_VERSION}}", "A <b>", "app", "v1");
+  assert.equal(page, "<title>A &lt;b></title>app.jsv1");
 });

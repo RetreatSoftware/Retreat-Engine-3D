@@ -164,6 +164,14 @@ window.addEventListener("unhandledrejection", (event) => pageFailed(String(event
 
 var Module = { canvas: document.getElementById("retreat-canvas") };
 </script>
-<script src="{{WASM_NAME}}.js"></script>
+<!-- The art cache wraps window.fetch before the app asks for its first asset, so the app is added after it. -->
+<script type="module">
+import { installAssetCache } from "./asset_cache.js";
+installAssetCache(window, "{{ASSETS_VERSION}}");
+const app = document.createElement("script");
+app.src = "{{WASM_NAME}}.js";
+app.onerror = () => pageFailed("could not load " + app.src);
+document.body.appendChild(app);
+</script>
 </body>
 </html>

@@ -17,8 +17,17 @@
 namespace retreat::engine_assets {
 
 using Bytes = std::vector<std::uint8_t>;
-/// Reads one file by normalized path; the error says why not.
-using FileReader = std::function<std::expected<Bytes, std::string>(const std::string& path)>;
+struct ReadError {
+    std::string message{};
+    /// The file does not exist (as opposed to: exists but cannot be read).
+    bool missing = false;
+
+    ReadError(std::string text, bool is_missing = false) : message(std::move(text)), missing(is_missing) {}  // NOLINT
+    ReadError(const char* text) : message(text) {}                                                           // NOLINT
+};
+
+/// Reads one file by normalized path (`licensed://` kept, see engine_core::asset_file_path); the error says why not.
+using FileReader = std::function<std::expected<Bytes, ReadError>(const std::string& path)>;
 
 /// PNG or JPEG bytes into a Ready texture with its mip chain. Levels larger than max_texture_size are dropped
 /// (`warning` then says so).

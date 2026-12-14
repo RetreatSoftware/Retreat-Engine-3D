@@ -4,6 +4,10 @@
 // Shading is Bevy's standard material for what glTF assets here use: base color (times texture and vertex color),
 // metallic and roughness, emissive, alpha opaque / mask / blend, double sided; suns, point lights and flat ambient
 // with shadow maps (shadows.hpp), then TonyMcMapface tonemapping (scene_mesh.wgsl).
+//
+// Instancing: items with the same mesh, material and pipeline are one draw, their transforms in a per-instance vertex
+// buffer. Draws keep the order of their first item and instances the item order, so a picture does not depend on
+// asset ids. Blended items are drawn singly, far to near. Meshes outside the view are left out of the main pass.
 #pragma once
 
 #include <array>
@@ -30,6 +34,14 @@ struct SceneItem {
     bool receives_shadow = true;
 };
 
+/// What the last `add_to` drew.
+struct MeshSceneStats {
+    std::size_t visible = 0;       // items drawn into the main pass
+    std::size_t draws = 0;         // main pass draw calls
+    std::size_t casters = 0;       // items that cast shadows
+    std::size_t caster_draws = 0;  // draw calls per shadow tile
+};
+
 class ShadowMaps;
 
 class MeshScene {
@@ -49,6 +61,14 @@ public:
     void add_to(Renderer& renderer, const SceneCamera& camera, const SceneLights& lights,
                 std::span<const SceneItem> items);
 
+    /// How many of the items are inside the camera's view (what `add_to` would draw), without drawing.
+    [[nodiscard]] std::size_t count_visible(const Renderer& renderer, const SceneCamera& camera,
+                                            std::span<const SceneItem> items);
+
+    [[nodiscard]] const MeshSceneStats& stats() const {
+        return stats_;
+    }
+
     /// Meshes and textures on the GPU now (tests).
     [[nodiscard]] std::size_t uploaded_meshes() const {
         return meshes_.size();
@@ -64,6 +84,12 @@ private:
         engine_gpu::BufferId indices{};
         std::uint32_t index_count = 0;
         coresdk_math::Vec3 center{};
+        float radius = 0.0F;  // of the sphere around `center`
+    };
+    /// A material's constants, written once into its slot of `material_uniforms_` (materials never change).
+    struct Material {
+        std::weak_ptr<const engine_assets::MaterialAsset> owner{};
+        std::uint32_t slot = 0;
     };
     struct Texture {
         std::weak_ptr<const engine_assets::TextureAsset> owner{};
@@ -89,15 +115,20 @@ private:
     engine_gpu::TextureId texture_of(const engine_assets::TextureRef& ref);
     std::uint32_t sampler_of(const engine_assets::SamplerSpec& spec);
     engine_gpu::BindGroupId group_of(const engine_assets::MaterialAsset& material);
-    void reserve_objects(std::size_t count);
+    std::uint32_t material_offset(const std::shared_ptr<const engine_assets::MaterialAsset>& asset);
+    void reserve_instances(std::size_t count);
     void bind_frame(engine_gpu::TextureId sun_atlas, engine_gpu::TextureId lamp_atlas);
 
     engine_gpu::GpuDevice& device_;
     engine_gpu::BufferId frame_uniform_{};
-    engine_gpu::BufferId object_uniforms_{};
-    std::size_t object_capacity_ = 0;
+    engine_gpu::BufferId instances_{};
+    std::size_t instance_capacity_ = 0;
+    engine_gpu::BufferId material_uniforms_{};
+    /// The uniform buffer's bytes, kept to fill a bigger one.
+    std::vector<std::byte> material_bytes_;
+    std::vector<std::uint32_t> free_material_slots_;
     engine_gpu::BindGroupLayoutId frame_layout_{};
-    engine_gpu::BindGroupLayoutId object_layout_{};
+    engine_gpu::BindGroupLayoutId material_layout_{};
     engine_gpu::BindGroupLayoutId texture_layout_{};
     engine_gpu::BindGroupId frame_group_{};
     engine_gpu::TextureId bound_sun_atlas_{};
@@ -105,16 +136,18 @@ private:
     engine_gpu::SamplerId shadow_sampler_{};
     engine_gpu::TextureId tonemap_{};
     engine_gpu::SamplerId tonemap_sampler_{};
-    engine_gpu::BindGroupId object_group_{};
+    engine_gpu::BindGroupId material_group_{};
     /// [blended][cull: back, none, front]
     std::array<std::array<engine_gpu::PipelineId, 3>, 2> pipelines_{};
     engine_gpu::TextureId white_{};
     std::vector<engine_assets::SamplerSpec> sampler_specs_;
     std::vector<engine_gpu::SamplerId> samplers_;
     std::map<std::uint64_t, Mesh> meshes_;
+    std::map<std::uint64_t, Material> materials_;
     std::map<std::uint64_t, Texture> textures_;
     std::map<GroupKey, Group> groups_;
     std::unique_ptr<ShadowMaps> shadows_;
+    MeshSceneStats stats_{};
 };
 
 }  // namespace retreat::engine_render

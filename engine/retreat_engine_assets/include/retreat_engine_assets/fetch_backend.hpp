@@ -2,6 +2,7 @@
 // names, then import. The platform supplies the Fetcher; nothing here blocks.
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <map>
@@ -16,7 +17,7 @@ namespace retreat::engine_assets {
 
 struct Fetched {
     std::uint64_t id = 0;
-    std::expected<Bytes, std::string> bytes;
+    std::expected<Bytes, ReadError> bytes;
 };
 
 class Fetcher {
@@ -35,16 +36,21 @@ public:
 
 class FetchingAssetBackend : public AssetBackend {
 public:
-    explicit FetchingAssetBackend(std::unique_ptr<Fetcher> fetcher) : fetcher_(std::move(fetcher)) {}
+    /// The web imports on the only thread there is: a frame imports until this much time has passed (and always at
+    /// least one asset), so a burst of arrivals is spread over frames.
+    static constexpr std::chrono::microseconds default_import_budget{8000};
+
+    explicit FetchingAssetBackend(std::unique_ptr<Fetcher> fetcher,
+                                  std::chrono::microseconds import_budget = default_import_budget)
+        : fetcher_(std::move(fetcher)), import_budget_(import_budget) {}
 
     void start(AssetRequest request) override;
-    /// At most one asset is imported per call, so a burst of arrivals is spread over frames.
     [[nodiscard]] std::vector<AssetResult> poll() override;
 
 private:
     struct File {
         std::uint64_t id = 0;
-        std::optional<std::expected<Bytes, std::string>> bytes{};
+        std::optional<std::expected<Bytes, ReadError>> bytes{};
         int users = 0;
     };
     struct Job {
@@ -58,6 +64,8 @@ private:
     [[nodiscard]] bool is_complete(const Job& job) const;
 
     std::unique_ptr<Fetcher> fetcher_;
+    std::chrono::microseconds import_budget_;
+    std::map<std::uint64_t, std::string> file_of_id_;
     std::map<std::string, File> files_;
     std::vector<Job> jobs_;
     std::uint64_t last_file_ = 0;
