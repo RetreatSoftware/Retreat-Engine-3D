@@ -30,9 +30,8 @@ struct VertexOutput {
     @location(2) depth: f32,
 }
 
-@vertex
-fn vs_main(@location(0) position: vec3<f32>, @location(2) uv: vec2<f32>,
-           @location(3) color: vec4<f32>) -> VertexOutput {
+// `vs_main` is in the vertex part appended to this file (static_shadow.wgsl or skinned_shadow.wgsl).
+fn vertex_output(position: vec3<f32>, uv: vec2<f32>, color: vec4<f32>) -> VertexOutput {
     var out: VertexOutput;
     let world = (object.model_matrix * vec4<f32>(position, 1.0)).xyz;
     if (tile.mode.x > 0.5) {

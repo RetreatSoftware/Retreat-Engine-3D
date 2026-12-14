@@ -445,7 +445,7 @@ Migration task R2, 2026-12-13. `engine/retreat_engine_assets/` (`retreat::engine
 - **One path rule, one folder (with the core's `asset_paths` / `AssetSource`):** natively `--assets <dir>`, else `assets/` beside the executable (`$RETREAT_ASSET_ROOT/assets`), for models, textures and sounds alike; the native worker thread reads the files itself. In the browser models and textures are fetched through the same `AssetSource` as sounds (`SourceFetcher`).
 - **Entities** mirror Bevy's: model root -> `<model>/<scene>` -> nodes `<model>/<node>` -> one entity per primitive (`<mesh>.<material>`) with `MeshRenderer`. `GltfNode` keeps the file's node index for animation (R4). `World::set_parent` / `children_of` exist; `despawn` takes descendants. `Transform` / `GlobalTransform` propagate in PostUpdate (`transform.propagate`), before `render.systems`.
 - **Copy on write:** meshes and materials are immutable; `material.*` gives each target its own material. A texture still loading or failed draws white.
-- **Imported:** triangles with positions, normals (flat when missing), UV set 0, vertex colors, joints and weights; glb, external and data: buffers and images; samplers; base color, metallic and roughness factors, emissive (with `KHR_materials_emissive_strength`), alpha opaque/mask/blend, double sided. **Refused, naming file and node:** other required extensions, normal/occlusion/metallic-roughness textures, a second UV set, texture transforms, morph targets, Draco, lines and points. Tangents are not read. A skinned mesh is baked to the file's rest pose and placed by the model root until R4. All 534 models of the games and sandbox import (`RETREAT_ASSET_SCAN_DIRS`, the skipped test).
+- **Imported:** triangles with positions, normals (flat when missing), UV set 0, vertex colors, joints and weights; glb, external and data: buffers and images; samplers; base color, metallic and roughness factors, emissive (with `KHR_materials_emissive_strength`), alpha opaque/mask/blend, double sided. **Refused, naming file and node:** other required extensions, normal/occlusion/metallic-roughness textures, a second UV set, texture transforms, morph targets, Draco, lines and points. Tangents are not read. Skins and animations are imported too ("C++ animation"). All 534 models of the games and sandbox import (`RETREAT_ASSET_SCAN_DIRS`, the skipped test).
 - **Textures over 2048 px** (WebGL2's limit, `max_texture_size`) are downscaled by dropping top mips, logged once per load; `GpuDevice` refuses larger sampled textures (render targets are not limited). Every texture gets mips (Rust: only `.mip.png`).
 - **Order:** blended draws go after opaque ones, far to near. A proof scene replaces the world's picture while on. Shading is in "C++ lighting and cameras".
 - **Read-back timeout** (native): 30 s (`DeviceRequest::read_timeout_ms`), reported in `Pixels::error` and by `snapshot`; the callback runs exactly once.
@@ -484,6 +484,42 @@ atlases and renders them with `GpuDevice::render` before the frame's passes; `sc
 
 **Left for later:** `DistanceFog`, `ColorGrading` and `ClearColor` settings the games use (port with the games);
 a second shadowed sun; caster and cascade culling when a game's scene shows the cost.
+
+## C++ animation, skinning and outfits
+
+Migration task R4, 2026-12-14. Ports "Animation" and "Outfits" above (same command ids, messages, contract names);
+`animation`, `skinned_layers` and `cpp_outfit` pictures match the Rust references to the eye on D3D12, WARP, WebGPU
+and WebGL2. Two Opus advisor reviews.
+
+**Where.** Contract: `animation_playback.hpp` (`AnimationPlayback`, `ClipPlayback`, `AnimationSetup`, `BoneMask`),
+`character_visual.hpp` (`CharacterVisual`, `CharacterOutfit`, `VisualAttachment`, `AttachmentMount`). Library
+`retreat_engine_animation`: `pose.hpp` (pure sampling and blending), `animation.cpp` (rigs, `animation.*`),
+`character.cpp` (`visual.*` for characters and outfits). Joints are ordinary entities: clips write their `Transform`,
+so attachments follow by parenting and no renderer state is animated.
+
+**Playback.** The engine owns clip times (FixedUpdate, plus the overstep when drawing); pose = f(tick), render-only,
+`state.hash` unchanged. Blending follows Bevy: a weighted running average per node (quaternions normalized along the
+shorter arc), a masked layer replacing its share; a property no clip moves is left alone (never blended with the rest
+pose) and zero weights write nothing. A clip's duration ignores single-key channels. Crossfades are a module's
+changing weights. One difference: C++ holds the script while a `clips_from` file loads (pending work), Rust did not.
+
+**Skinning is on the GPU** (vertex shader). A palette of at most 256 matrices per mesh
+(`max_skin_joints`, one 16 KB uniform block, the WebGL2 minimum), bound by dynamic offset at group 3 and shared by the
+main and shadow passes; matrices are relative to the entity that places the mesh, the model root (`joint_palette`), normals use the cofactor matrix
+times the sign of the determinant. Meshes with the same skin and placement share one palette. Shader variants are
+concatenated parts (`name=a.wgsl+b.wgsl`, `retreat_embed_shaders`). A file with more joints is refused at import.
+
+**Outfits.** A skinned piece takes the character's joints of the same glTF names (its own skeleton stays unposed); a
+rigid piece is re-parented onto the named joint. A piece is hidden (`HiddenByOutfit`) until bound.
+
+**Cost** (RX 7600, 1280x720, release, the sandbox's human running, `render.benchmark 2000`): 0.61 ms a frame with no
+character, 0.63 with 1, 1.85 with 20, 4.24 with 50 (about 0.07 ms a character, palettes and shadows included). Browser, same scene: WebGPU 5.5 ms with 50 (CPU submission only); WebGL2
+2.2 / 2.4 / 11.3 / 16.8 ms with 0 / 1 / 20 / 50, so about 0.3 ms a character there. Not profiled; suspect ANGLE's
+D3D11 path for the 16 KB palette ranges. Measure that first if a game shows many characters.
+
+Web release of the sandbox: wasm +228 KB (+41 KB Brotli) over the build without it, JS unchanged.
+
+**Limits.** No animation events, no morph targets, no skinned bounds (nothing is culled yet).
 
 ## C++ renderer
 

@@ -69,6 +69,16 @@ struct ObjectData {
     glm::vec4 params;
     glm::vec4 flags;
 };
+constexpr std::size_t joint_bytes = sizeof(JointPalette::value_type);
+// The shader's block is always the whole array, so that much of the buffer is bound from every palette's offset.
+constexpr std::size_t palette_block = engine_assets::max_skin_joints * joint_bytes;
+static_assert(palette_block <= engine_gpu::max_uniform_binding_size);
+// engine_assets::SkinWeights as the GPU reads it.
+struct SkinVertex {
+    std::array<std::uint8_t, 4> joints;
+    std::array<float, 4> weights;
+};
+
 constexpr std::size_t object_stride = engine_gpu::uniform_offset_alignment;
 static_assert(sizeof(ObjectData) <= object_stride);
 
@@ -85,6 +95,22 @@ glm::mat4 to_glm(const engine_api::GlobalTransform& t) {
 }
 
 }  // namespace
+
+JointPalette joint_palette(const engine_api::GlobalTransform& placed,
+                           std::span<const engine_api::GlobalTransform> joints,
+                           std::span<const std::array<float, 16>> inverse_bind) {
+    const glm::mat4 root = to_glm(placed);
+    // A flattened model (a zero scale) has no inverse and draws nothing anyway.
+    const glm::mat4 to_root = glm::determinant(root) == 0.0F ? glm::mat4(0.0F) : glm::inverse(root);
+    JointPalette out(std::min({joints.size(), inverse_bind.size(), engine_assets::max_skin_joints}));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        glm::mat4 bind{};
+        std::memcpy(&bind, inverse_bind[i].data(), sizeof(bind));
+        const glm::mat4 joint = to_root * to_glm(joints[i]) * bind;
+        std::memcpy(out[i].data(), &joint, sizeof(joint));
+    }
+    return out;
+}
 
 MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
     frame_uniform_ = device.create_buffer(BufferUsage::Uniform, sizeof(FrameData));
@@ -103,6 +129,11 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                       {.binding = 1, .type = BindingType::Sampler, .stages = ShaderStages::Fragment},
                       {.binding = 2, .type = BindingType::Texture, .stages = ShaderStages::Fragment},
                       {.binding = 3, .type = BindingType::Sampler, .stages = ShaderStages::Fragment}}});
+    joint_layout_ = device.create_bind_group_layout({.bindings = {{.binding = 0,
+                                                                   .type = BindingType::Uniform,
+                                                                   .stages = ShaderStages::Vertex,
+                                                                   .dynamic_offset = true,
+                                                                   .size = palette_block}}});
     shadow_sampler_ = device.create_sampler({.mip_filter = engine_gpu::Filter::Nearest,
                                              .address = engine_gpu::AddressMode::ClampToEdge,
                                              .compare = engine_gpu::CompareFunction::GreaterEqual});
@@ -124,6 +155,10 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                        {.location = 1, .format = VertexFormat::Float32x3, .offset = offsetof(Vertex, normal)},
                        {.location = 2, .format = VertexFormat::Float32x2, .offset = offsetof(Vertex, uv)},
                        {.location = 3, .format = VertexFormat::Float32x4, .offset = offsetof(Vertex, color)}}};
+    const VertexBufferLayout skin{
+        .stride = sizeof(SkinVertex),
+        .attributes = {{.location = 4, .format = VertexFormat::Uint8x4, .offset = offsetof(SkinVertex, joints)},
+                       {.location = 5, .format = VertexFormat::Float32x4, .offset = offsetof(SkinVertex, weights)}}};
     constexpr std::array<CullMode, 3> culls{CullMode::Back, CullMode::None, CullMode::Front};
     for (std::size_t blended = 0; blended < 2; ++blended) {
         for (std::size_t cull = 0; cull < culls.size(); ++cull) {
@@ -136,9 +171,18 @@ MeshScene::MeshScene(engine_gpu::GpuDevice& device) : device_(device) {
                                         .blend = blended == 0 ? BlendMode::Opaque : BlendMode::Alpha,
                                         .cull = culls.at(cull),
                                         .samples = scene_samples});
+            skinned_pipelines_.at(blended).at(cull) =
+                device.create_pipeline({.shader = skinned_mesh_shader(),
+                                        .vertex_buffers = {vertices, skin},
+                                        .layouts = {frame_layout_, object_layout_, texture_layout_, joint_layout_},
+                                        .color_formats = {scene_color_format},
+                                        .depth = DepthState{.format = scene_depth_format, .write = blended == 0},
+                                        .blend = blended == 0 ? BlendMode::Opaque : BlendMode::Alpha,
+                                        .cull = culls.at(cull),
+                                        .samples = scene_samples});
         }
     }
-    shadows_ = std::make_unique<ShadowMaps>(device, vertices, object_layout_, texture_layout_);
+    shadows_ = std::make_unique<ShadowMaps>(device, vertices, skin, object_layout_, texture_layout_, joint_layout_);
 }
 
 MeshScene::~MeshScene() = default;
@@ -168,6 +212,9 @@ void MeshScene::release_dead() {
         }
         device_.destroy(entry.second.vertices);
         device_.destroy(entry.second.indices);
+        if (entry.second.skin) {
+            device_.destroy(entry.second.skin);
+        }
         return true;
     });
     std::erase_if(textures_, [this](const auto& entry) {
@@ -195,6 +242,16 @@ const MeshScene::Mesh& MeshScene::mesh_of(const std::shared_ptr<const engine_ass
               .vertices = device_.create_buffer(BufferUsage::Vertex, std::as_bytes(std::span(asset->vertices))),
               .indices = device_.create_buffer(BufferUsage::Index, std::as_bytes(std::span(asset->indices))),
               .index_count = static_cast<std::uint32_t>(asset->indices.size())};
+    if (!asset->skin.empty() && asset->skin.size() == asset->vertices.size()) {
+        std::vector<SkinVertex> skin(asset->skin.size());
+        for (std::size_t i = 0; i < skin.size(); ++i) {
+            for (std::size_t k = 0; k < 4; ++k) {
+                skin[i].joints.at(k) = static_cast<std::uint8_t>(asset->skin[i].joints.at(k));
+            }
+            skin[i].weights = asset->skin[i].weights;
+        }
+        mesh.skin = device_.create_buffer(BufferUsage::Vertex, std::as_bytes(std::span(skin)));
+    }
     if (!asset->vertices.empty()) {
         glm::vec3 low(asset->vertices.front().position[0], asset->vertices.front().position[1],
                       asset->vertices.front().position[2]);
@@ -298,6 +355,39 @@ void MeshScene::reserve_objects(std::size_t count) {
     object_group_ = device_.create_bind_group(object_layout_, entries);
 }
 
+std::map<const JointPalette*, std::uint32_t> MeshScene::write_palettes(std::span<const SceneItem> items) {
+    std::map<const JointPalette*, std::uint32_t> offsets;
+    std::vector<std::byte> bytes;
+    for (const SceneItem& item : items) {
+        const JointPalette* palette = item.joints.get();
+        if (palette == nullptr || palette->empty() || offsets.contains(palette)) {
+            continue;
+        }
+        const std::size_t at = bytes.size();
+        const std::size_t size = palette->size() * joint_bytes;
+        offsets.emplace(palette, static_cast<std::uint32_t>(at));
+        bytes.resize(at + ((size + object_stride - 1) / object_stride) * object_stride);
+        std::memcpy(&bytes[at], palette->data(), size);
+    }
+    if (bytes.empty()) {
+        return offsets;
+    }
+    // The last palette's block must still lie inside the buffer.
+    const std::size_t needed = bytes.size() + palette_block;
+    if (needed > joint_capacity_) {
+        if (joint_group_) {
+            device_.destroy(joint_group_);
+            device_.destroy(joint_uniforms_);
+        }
+        joint_capacity_ = std::max(needed, joint_capacity_ * 2);
+        joint_uniforms_ = device_.create_buffer(BufferUsage::Uniform, joint_capacity_);
+        const std::array<BindGroupEntry, 1> entries{BindGroupEntry{.binding = 0, .buffer = joint_uniforms_}};
+        joint_group_ = device_.create_bind_group(joint_layout_, entries);
+    }
+    device_.write_buffer(joint_uniforms_, bytes);
+    return offsets;
+}
+
 void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const SceneLights& lights,
                        std::span<const SceneItem> items) {
     release_dead();
@@ -360,6 +450,7 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
                    0.0F};
     device_.write_buffer(frame_uniform_, std::as_bytes(std::span<const FrameData, 1>(&frame, 1)));
     reserve_objects(items.size());
+    const std::map<const JointPalette*, std::uint32_t> palettes = write_palettes(items);
 
     std::vector<std::byte> objects(items.size() * object_stride);
     std::vector<Draw> blended_draws;
@@ -388,14 +479,20 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
         const auto offset = static_cast<std::uint32_t>(i * object_stride);
         std::memcpy(&objects[offset], &data, sizeof(data));
         const std::size_t cull = material.double_sided ? 1 : (mirrored ? 2 : 0);
-        Draw draw{.pipeline = pipelines_.at(blend ? 1 : 0).at(cull),
+        const auto palette = mesh.skin ? palettes.find(item.joints.get()) : palettes.end();
+        const bool skinned = palette != palettes.end();
+        Draw draw{.pipeline = (skinned ? skinned_pipelines_ : pipelines_).at(blend ? 1 : 0).at(cull),
                   .groups = {{{}, {.group = object_group_, .dynamic_offset = offset}, {.group = group_of(material)}}},
                   .vertex_buffers = {{{.buffer = mesh.vertices}}},
                   .index_buffer = mesh.indices,
                   .count = mesh.index_count};
+        if (skinned) {
+            draw.groups[3] = {.group = joint_group_, .dynamic_offset = palette->second};
+            draw.vertex_buffers[1] = {.buffer = mesh.skin};
+        }
         if (item.casts_shadow) {
             Draw caster = draw;
-            caster.pipeline = shadows_->pipeline(cull);
+            caster.pipeline = shadows_->pipeline(cull, skinned);
             casters.push_back(caster);
         }
         if (!blend) {

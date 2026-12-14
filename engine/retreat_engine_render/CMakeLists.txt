@@ -6,7 +6,10 @@ retreat_add_library(retreat_engine_render src/render_graph.cpp src/renderer.cpp 
     src/mesh_scene.cpp src/lighting.cpp src/shadows.cpp)
 retreat_embed_shaders(retreat_engine_render NAMESPACE retreat::engine_render HEADER render_shaders_generated.hpp
                       SHADERS shaders/mesh.wgsl shaders/shadow_depth.wgsl shaders/instanced.wgsl
-                              shaders/scene_mesh.wgsl shaders/shadow_mesh.wgsl)
+                              scene_mesh=shaders/scene_mesh.wgsl+shaders/static_vertex.wgsl
+                              skinned_mesh=shaders/scene_mesh.wgsl+shaders/skin.wgsl+shaders/skinned_vertex.wgsl
+                              shadow_mesh=shaders/shadow_mesh.wgsl+shaders/static_shadow.wgsl
+                              skinned_shadow_mesh=shaders/shadow_mesh.wgsl+shaders/skin.wgsl+shaders/skinned_shadow.wgsl)
 
 # The tonemapping LUT as a header (tools/gen_tonemap.mjs), made at configure time like the shaders.
 set(tonemap_source "${CMAKE_CURRENT_SOURCE_DIR}/assets/tony_mc_mapface.ktx2")

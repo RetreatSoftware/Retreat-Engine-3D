@@ -22,11 +22,12 @@ inline constexpr std::uint32_t lamp_tile_size = 1024;
 class ShadowMaps {
 public:
     ShadowMaps(engine_gpu::GpuDevice& device, const engine_gpu::VertexBufferLayout& vertices,
-               engine_gpu::BindGroupLayoutId object_layout, engine_gpu::BindGroupLayoutId texture_layout);
+               const engine_gpu::VertexBufferLayout& skin, engine_gpu::BindGroupLayoutId object_layout,
+               engine_gpu::BindGroupLayoutId texture_layout, engine_gpu::BindGroupLayoutId joint_layout);
 
     /// The shadow pipeline for a cull mode (0 back, 1 none, 2 front).
-    [[nodiscard]] engine_gpu::PipelineId pipeline(std::size_t cull) const {
-        return pipelines_.at(cull);
+    [[nodiscard]] engine_gpu::PipelineId pipeline(std::size_t cull, bool skinned) const {
+        return skinned ? skinned_pipelines_.at(cull) : pipelines_.at(cull);
     }
 
     /// Draws `casters` (their pipeline from `pipeline`, groups 1 and 2 set) into every cascade and lamp face. The
@@ -54,6 +55,7 @@ private:
     engine_gpu::BufferId tiles_{};
     engine_gpu::BindGroupId tile_group_{};
     std::array<engine_gpu::PipelineId, 3> pipelines_{};
+    std::array<engine_gpu::PipelineId, 3> skinned_pipelines_{};
     Atlas sun_{};
     Atlas lamp_{};
 };

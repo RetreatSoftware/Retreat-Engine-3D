@@ -22,12 +22,22 @@
 
 namespace retreat::engine_render {
 
+/// A skinned draw's joint matrices, column major: bind pose to the current pose in the space of the item's transform.
+using JointPalette = std::vector<std::array<float, 16>>;
+
+/// The palette of a skin whose mesh is placed at `placed`: inverse(placed) * joint * inverse bind, per joint.
+[[nodiscard]] JointPalette joint_palette(const engine_api::GlobalTransform& placed,
+                                         std::span<const engine_api::GlobalTransform> joints,
+                                         std::span<const std::array<float, 16>> inverse_bind);
+
 struct SceneItem {
     std::shared_ptr<const engine_assets::MeshAsset> mesh{};
     std::shared_ptr<const engine_assets::MaterialAsset> material{};
     engine_api::GlobalTransform transform{};
     bool casts_shadow = true;
     bool receives_shadow = true;
+    /// Set for a skinned mesh that is posed; items of one skin share one. None: the mesh is drawn as it is.
+    std::shared_ptr<const JointPalette> joints{};
 };
 
 class ShadowMaps;
@@ -62,6 +72,7 @@ private:
         std::weak_ptr<const engine_assets::MeshAsset> owner{};
         engine_gpu::BufferId vertices{};
         engine_gpu::BufferId indices{};
+        engine_gpu::BufferId skin{};  // none for a mesh without a skin
         std::uint32_t index_count = 0;
         coresdk_math::Vec3 center{};
     };
@@ -90,12 +101,18 @@ private:
     std::uint32_t sampler_of(const engine_assets::SamplerSpec& spec);
     engine_gpu::BindGroupId group_of(const engine_assets::MaterialAsset& material);
     void reserve_objects(std::size_t count);
+    /// Writes every palette once and returns each one's byte offset in the joint buffer.
+    std::map<const JointPalette*, std::uint32_t> write_palettes(std::span<const SceneItem> items);
     void bind_frame(engine_gpu::TextureId sun_atlas, engine_gpu::TextureId lamp_atlas);
 
     engine_gpu::GpuDevice& device_;
     engine_gpu::BufferId frame_uniform_{};
     engine_gpu::BufferId object_uniforms_{};
     std::size_t object_capacity_ = 0;
+    engine_gpu::BufferId joint_uniforms_{};
+    std::size_t joint_capacity_ = 0;  // bytes
+    engine_gpu::BindGroupLayoutId joint_layout_{};
+    engine_gpu::BindGroupId joint_group_{};
     engine_gpu::BindGroupLayoutId frame_layout_{};
     engine_gpu::BindGroupLayoutId object_layout_{};
     engine_gpu::BindGroupLayoutId texture_layout_{};
@@ -108,6 +125,7 @@ private:
     engine_gpu::BindGroupId object_group_{};
     /// [blended][cull: back, none, front]
     std::array<std::array<engine_gpu::PipelineId, 3>, 2> pipelines_{};
+    std::array<std::array<engine_gpu::PipelineId, 3>, 2> skinned_pipelines_{};
     engine_gpu::TextureId white_{};
     std::vector<engine_assets::SamplerSpec> sampler_specs_;
     std::vector<engine_gpu::SamplerId> samplers_;

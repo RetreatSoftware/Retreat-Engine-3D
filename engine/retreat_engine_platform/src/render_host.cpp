@@ -4,10 +4,14 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <map>
+#include <memory>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <utility>
 
+#include "retreat_engine_api/character_visual.hpp"
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/light.hpp"
@@ -179,6 +183,50 @@ engine_render::SceneLights lights_of(World& world) {
     return lights;
 }
 
+// Hidden by an outfit (a replaced part, a piece not yet bound), itself or through a parent.
+bool is_hidden_by_outfit(const World& world, engine_api::Entity entity) {
+    for (engine_api::Entity one = entity; world.is_alive(one); one = world.parent_of(one)) {
+        if (world.has<engine_api::HiddenByOutfit>(one)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The joint matrices of the skins drawn this frame: one palette per (skin, joints, placement), shared by the
+// primitives of a mesh.
+class Palettes {
+public:
+    std::shared_ptr<const engine_render::JointPalette> of(World& world, const engine_assets::SkinnedMesh& skinned,
+                                                          engine_api::Entity placed,
+                                                          const engine_api::GlobalTransform& at) {
+        std::vector<std::uint32_t> joints;
+        joints.reserve(skinned.joints.size());
+        for (const engine_api::Entity joint : skinned.joints) {
+            joints.push_back(joint.bits);
+        }
+        auto& palette = made_[{skinned.skin.get(), placed.bits, std::move(joints)}];
+        if (palette == nullptr) {
+            std::vector<engine_api::GlobalTransform> posed;
+            posed.reserve(skinned.joints.size());
+            for (const engine_api::Entity joint : skinned.joints) {
+                const auto* transform =
+                    world.is_alive(joint) ? world.try_get<engine_api::GlobalTransform>(joint) : nullptr;
+                posed.push_back(transform != nullptr ? *transform : at);
+            }
+            palette = std::make_shared<const engine_render::JointPalette>(
+                engine_render::joint_palette(at, posed, skinned.skin->inverse_bind));
+        }
+        return palette;
+    }
+
+private:
+    // Looked up only: the order of its keys (entity bits, pointers) decides nothing.
+    std::map<std::tuple<const engine_assets::ModelSkin*, std::uint32_t, std::vector<std::uint32_t>>,
+             std::shared_ptr<const engine_render::JointPalette>>
+        made_;
+};
+
 // The world's meshes, seen by the first camera by name (none: nothing, as in the Rust build).
 void add_world_meshes(World& world, RenderHost& host) {
     const engine_api::ActiveCamera active = engine_api::active_camera(world);
@@ -197,9 +245,11 @@ void add_world_meshes(World& world, RenderHost& host) {
         });
     // By name, so a picture does not depend on the order entities were made in (unnamed ones keep storage order).
     std::ranges::stable_sort(drawables, {}, [](const auto& drawable) { return drawable.first; });
+    Palettes palettes;
     for (const auto& [name, entity] : drawables) {
         // Removed bodies wait out the rollback window unseen, and switched-off map zones are not drawn.
-        if (world.has<engine_api::RetiredEntity>(entity) || world.has<engine_api::HiddenByMapZone>(entity)) {
+        if (world.has<engine_api::RetiredEntity>(entity) || world.has<engine_api::HiddenByMapZone>(entity) ||
+            is_hidden_by_outfit(world, entity)) {
             continue;
         }
         const auto& drawn = world.get<const engine_assets::MeshRenderer>(entity);
@@ -211,6 +261,9 @@ void add_world_meshes(World& world, RenderHost& host) {
                              .transform = *transform,
                              .casts_shadow = drawn.casts_shadow,
                              .receives_shadow = drawn.receives_shadow});
+            if (const auto* skinned = world.try_get<engine_assets::SkinnedMesh>(entity); skinned != nullptr) {
+                items.back().joints = palettes.of(world, *skinned, placed, *transform);
+            }
         }
     }
     host.meshes->add_to(*host.renderer, camera, lights_of(world), items);

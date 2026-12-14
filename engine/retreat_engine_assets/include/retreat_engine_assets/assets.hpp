@@ -84,11 +84,10 @@ struct SkinWeights {
 
 struct MeshAsset {
     std::uint64_t id = next_asset_id();
-    /// What is drawn. A skinned mesh holds its rest pose here, in the model's space.
+    /// What is drawn. A skinned mesh holds the file's vertices (the bind pose); the GPU poses them by their joints.
     std::vector<Vertex> vertices{};
     std::vector<std::uint32_t> indices{};
-    /// Skinned meshes only (for animation, task R4): the file's vertices and their joints and weights.
-    std::vector<Vertex> bind_vertices{};
+    /// Skinned meshes only: per vertex, the joints (indices into the skin's joint list) and weights (sum 1).
     std::vector<SkinWeights> skin{};
 };
 
@@ -114,17 +113,47 @@ struct ModelSkin {
     std::vector<std::array<float, 16>> inverse_bind{};  // column major
 };
 
+enum class AnimationPath : std::uint8_t { Translation, Rotation, Scale };
+enum class Interpolation : std::uint8_t { Linear, Step, CubicSpline };
+
+/// One curve: the keys of one property of one node.
+struct AnimationChannel {
+    std::uint32_t node = 0;  // index into ModelData::nodes
+    AnimationPath path = AnimationPath::Translation;
+    Interpolation interpolation = Interpolation::Linear;
+    std::vector<float> times{};  // seconds, never decreasing
+    /// xyz (translation, scale) or xyzw (rotation). Cubic splines hold three per key: in tangent, value, out tangent.
+    std::vector<std::array<float, 4>> values{};
+};
+
+struct ModelAnimation {
+    std::string name{};
+    float duration = 0.0F;
+    std::vector<AnimationChannel> channels{};
+};
+
+/// The most joints one skin may have (the joint matrices of a draw fill one uniform block).
+inline constexpr std::size_t max_skin_joints = 256;
+
 /// One glTF file: every node (by file index), and the roots of scene 0.
 struct ModelData {
     std::string scene_name{};
     std::vector<std::uint32_t> roots{};
     std::vector<ModelNode> nodes{};
     std::vector<ModelSkin> skins{};
+    /// Named animations, sorted by name (of two with one name the later wins).
+    std::vector<ModelAnimation> animations{};
     /// Every texture the materials use, each once.
     std::vector<std::shared_ptr<TextureAsset>> textures{};
 };
 
 // ---- components ----
+/// Beside a MeshRenderer of a skinned mesh: the entities of its skin's joints, in the skin's order.
+struct SkinnedMesh {
+    std::shared_ptr<const ModelSkin> skin{};
+    std::vector<engine_api::Entity> joints{};
+};
+
 /// Draws `mesh` at the entity's GlobalTransform, or at `placed_by`'s when that is set (a skinned mesh is placed by
 /// its model's root, whatever node it hangs on).
 struct MeshRenderer {

@@ -52,12 +52,6 @@ const SQRT_2 = 1.41421356;
 const SUN_TILE = 2048.0;
 const LAMP_TILE = 1024.0;
 
-struct VertexInput {
-    @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) color: vec4<f32>,
-}
 struct VertexOutput {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
@@ -66,15 +60,15 @@ struct VertexOutput {
     @location(3) color: vec4<f32>,
 }
 
-@vertex
-fn vs_main(in: VertexInput) -> VertexOutput {
+// `vs_main` is in the vertex part appended to this file (static_vertex.wgsl or skinned_vertex.wgsl).
+fn vertex_output(position: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, color: vec4<f32>) -> VertexOutput {
     var out: VertexOutput;
-    let world = object.model_matrix * vec4<f32>(in.position, 1.0);
+    let world = object.model_matrix * vec4<f32>(position, 1.0);
     out.clip = frame.view_proj * world;
     out.world = world.xyz;
-    out.normal = (object.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
-    out.uv = in.uv;
-    out.color = in.color;
+    out.normal = (object.normal_matrix * vec4<f32>(normal, 0.0)).xyz;
+    out.uv = uv;
+    out.color = color;
     return out;
 }
 
