@@ -1,6 +1,6 @@
 # The C++ Engine Sandbox executable (task E3): `retreat_sandbox`, run by the C++ verify lane
 # (`scripts/verify/<stem>.cmds`) natively and, built for the web, by `scripts/web/build_web.mjs --cpp`.
-add_executable(retreat_sandbox src/main.cpp src/tally.cpp src/walker.cpp src/walker_combat.cpp src/walker_rocket.cpp src/stripes.cpp src/ui_demo.cpp src/ui_demo_items.cpp)
+add_executable(retreat_sandbox src/main.cpp src/tally.cpp src/walker.cpp src/walker_combat.cpp src/walker_rocket.cpp src/stripes.cpp src/ui_demo.cpp src/ui_demo_items.cpp src/boxes.cpp src/pickup.cpp)
 target_link_libraries(retreat_sandbox PRIVATE retreat_engine_platform retreat_engine_physics_app retreat_engine_ui)
 retreat_apply_options(retreat_sandbox)
 retreat_embed_material_shader(retreat_sandbox retreat::sandbox stripes_shader_generated.hpp stripes

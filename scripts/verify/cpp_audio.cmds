@@ -1,9 +1,7 @@
-# C++ port of audio.cmds: what is "playing" comes from the fixed simulation clock, so the asserts hold on a machine
-# with no speakers and in the browser. Sounds are muted under a script; see cpp_audio_sound.cmds for a real device.
-# Expected picture:
-#   cpp_audio_playing.png: the usual C++ sandbox scene: sound draws nothing.
-audio.status
+# C++ port of audio.cmds. A script runs muted (no sound device); the state hash is the C++ physics' own.
+# Expected picture: cpp_audio_playing: the usual scene and toolbar; sound draws nothing.
 assert.audio_output silent
+audio.status
 # beep.wav lasts 0.25 s = 16 fixed ticks.
 audio.play click sounds/beep.wav 0.2 once
 assert.audio_playing click
@@ -26,4 +24,7 @@ assert.audio_playing theme2
 audio.status
 audio.stop_all
 assert.audio_not_playing theme2
+# Sound has no effect on the simulation: only the sandbox's ground and cube have bodies.
+state.hash
+assert.state_hash 0xf8362af0c6bbcb38
 quit

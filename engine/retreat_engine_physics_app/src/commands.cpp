@@ -388,6 +388,15 @@ void install_once(engine_api::App& app) {
 
 }  // namespace
 
+std::expected<void, CommandError> spawn_physics_box(World& world, const CommandArgs& args, const std::string& name,
+                                                    Vec3 position, float size) {
+    const auto spawned = spawn(world, args, name, PhysicsBody::dynamic_cube(size), {.translation = position});
+    if (!spawned) {
+        return std::unexpected(spawned.error());
+    }
+    return {};
+}
+
 void register_physics_commands(engine_api::App& app) {
     using engine_api::register_command;
     register_command(app, "physics.spawn_box", "physics.spawn_box <name> <x> <y> <z> <size>", &spawn_box_command);

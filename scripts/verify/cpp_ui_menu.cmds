@@ -1,14 +1,6 @@
-# The menu module (retreat_module_menu, from Retreat-Modules): a pause menu declared with the UI
-# toolkit, toggled with Escape, whose buttons run command lines.
-# Run: retreat_sandbox --headless --commands scripts/verify/cpp_ui_menu.cmds
-# Expected pictures:
-#   cpp_menu_hidden.png:   the usual scene and toolbar, no menu.
-#   cpp_menu_shown.png:    a centered column: the title "Paused" and three buttons, Resume, Reset boxes,
-#                      Quit, one under the other; the toolbar and the scene behind it.
-#   cpp_menu_reflowed.png: the same menu without the "Reset boxes" button: two buttons, the panel
-#                      smaller and still centered (no gap where the button was).
-#   cpp_menu_closed.png:   no menu again, after the Resume button closed it, (boxes come with later tasks).
-
+# C++ port of module_menu.cmds (the sandbox's own pause menu); the state hash is the C++ physics' own.
+# Expected pictures: cpp_menu_hidden: no menu. cpp_menu_shown: a centered column, "Paused" and three buttons.
+# cpp_menu_reflowed: two buttons, still centered, no gap. cpp_menu_closed: no menu, two boxes at rest.
 snapshot cpp_menu_hidden
 # Escape is bound to the module action menu_toggle, which runs menu.toggle.
 input.tap Escape
@@ -18,13 +10,15 @@ ui.hide_entry pause_menu reset
 wait 2
 snapshot cpp_menu_reflowed
 ui.show_entry pause_menu reset
-# A toolbar button first, then the Resume button closes the menu.
+# Boxes first (toolbar button), then the Resume button closes the menu.
 ui.press toolbar drop_box
 ui.press toolbar drop_box
 wait 2
 ui.press pause_menu resume
 wait 2
-snapshot cpp_menu_closed
 assert.ui_panel_state pause_menu hidden
-assert.sandbox_demo_presses 2
+wait 190
+snapshot cpp_menu_closed
+state.hash
+assert.state_hash 0xd71aa0bba3736cd8
 quit

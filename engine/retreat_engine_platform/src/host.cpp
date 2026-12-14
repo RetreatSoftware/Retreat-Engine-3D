@@ -15,6 +15,7 @@
 #include "retreat_engine_core/app_exit.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_install.hpp"
+#include "retreat_engine_core/motion_record.hpp"
 #include "retreat_engine_core/pending_work.hpp"
 #include "retreat_engine_core/platform_install.hpp"
 #include "retreat_engine_core/script_status.hpp"
@@ -72,6 +73,7 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     engine_assets::install_asset_commands(app, std::move(backend), has_file_system);
     engine_animation::install_animation(app, !options.no_render);
     engine_core::install_view(app);
+    engine_core::install_motion_record(app);
     // A machine that never draws loads no art; `--lean-scene` is the game's to read.
     if (device == nullptr) {
         app.insert_resource(engine_api::NothingDrawn{});

@@ -504,7 +504,7 @@ and listened from; none draws no world), `light.hpp` (`DirectionalLight`, `Point
 
 **Smoothing** swaps the drawn pose into `Transform` around transform propagation and puts the simulation pose back, so
 simulation state never sees it. Task N3 calls `poses_before_correction` / `absorb_correction` around a replay and
-fills `DrawnPast`. `motion.record` / `assert.motion_even` are not ported (they need the walker: N5).
+fills `DrawnPast`. `motion.record` / `assert.motion_even` are in `motion_record.hpp` (task S).
 
 **Drawing (`retreat_engine_render`).** `lighting.hpp` is pure (lamp picking, cascade bounds); `shadows.cpp` owns the
 atlases and renders them with `GpuDevice::render` before the frame's passes; `scene_mesh.wgsl` lights and tonemaps.
@@ -850,8 +850,8 @@ slow-client cases of `net_slow_clients` / `net_harness`); `cpp_net_game` scenari
 and browser (RX 7600, debug builds, 2026-12-14): server late inputs 0 / 26 / 0 (Rust reference: `boxes` 29,
 `walkers` 0), no client late input or refusal; client corrections 1 to 5 (Rust 6 to 13).
 
-**Not ported:** `motion.record` / `assert.motion_even` (no network scenario uses them); bots (with their first user,
-the crawler's load run). **Scenarios waiting for modules:** `players` and `preset_players` need the `players`,
+**Not ported:** bots (with their first user, the crawler's load run).
+**Scenarios waiting for modules:** `players` and `preset_players` need the `players`,
 `orbit_camera` and `menu` modules (tasks MA1..MA4).
 
 ## C++ UI
@@ -1054,6 +1054,13 @@ is linked; every other app keeps `NoPlatform`. Opus advisor reviewed the design.
   connection to rejoined.
 - **Not done:** players behind NATs that block direct UDP (no STUN/TURN, no announced public address); several website
   instances; Brotli on the LAN page (the C++ web build writes no `.br`); Firefox, Safari and a second device untested.
+
+## C++ parity with the Rust sandbox
+
+Task S, 2026-12-14: phase 3 is closed. The inventory (every Rust check and its C++ version), the picture, hash and
+tick-timing verdicts and **what module and game tasks must still run** are in `migration/parity.md`. A sandbox demo a
+script needs lives in its own file (`engine/sandbox/src/boxes.cpp`, `pickup.cpp`). `format` runs clang-format in
+batches: the engine's file list passed Windows' command line limit (CoreSDK `cpp/tools/batches.mjs`).
 
 ## Open decisions (do not assume an answer)
 

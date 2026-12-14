@@ -8,6 +8,8 @@
 #include <expected>
 #include <string>
 
+#include "boxes.hpp"
+#include "pickup.hpp"
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/input_actions.hpp"
@@ -93,6 +95,8 @@ void add_sandbox_plugins(api::App& app) {
     app.add_system(api::Schedule::Startup, api::system_desc("sandbox.spawn_scene", &spawn_scene));
     retreat::engine_physics_app::install_physics_app(app);
     retreat::sandbox::install_tally(app);
+    retreat::sandbox::install_drop_box(app);
+    retreat::sandbox::install_pickup(app);
     retreat::sandbox::register_stripes(app);
     retreat::sandbox::install_walker(app);
     retreat::sandbox::install_walker_combat(app);

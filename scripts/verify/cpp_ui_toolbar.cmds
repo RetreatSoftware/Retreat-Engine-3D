@@ -1,23 +1,19 @@
-# Drives the toolbar through its buttons (ui.press toolbar fires the same Activate event a click
-# does) and checks that hiding a button re-flows the others.
-# Run: retreat_sandbox --headless --commands scripts/verify/cpp_ui_toolbar.cmds
-# Expected pictures:
-#   cpp_toolbar_all.png:            four buttons in a row at the top left: Drop box, Reset boxes,
-#                               Stripes, Checker floor; the usual scene below.
-#   cpp_toolbar_pressed.png:        the same: C++ has no boxes or shaders yet, so the buttons count presses.
-#   cpp_toolbar_without_reset.png:  three buttons, Drop box then Stripes then Checker floor, with no
-#                               gap where Reset boxes was.
-#   cpp_toolbar_reset.png:          four buttons again; nothing else changed.
-
+# C++ port of toolbar.cmds: the same flow; the state hash is the C++ physics' own (recorded once).
+# Expected pictures: cpp_toolbar_all: four buttons in a row at the top left. cpp_toolbar_pressed: striped cube,
+# checkerboard floor, three red boxes at rest. cpp_toolbar_without_reset: three buttons with no gap.
+# cpp_toolbar_reset: four buttons again, the boxes gone.
 snapshot cpp_toolbar_all
 ui.press toolbar stripes
 ui.press toolbar checker
 ui.press toolbar drop_box
 ui.press toolbar drop_box
 ui.press toolbar drop_box
-wait 2
+# 3 s of simulation time: the boxes land and settle.
+wait 192
 snapshot cpp_toolbar_pressed
-assert.sandbox_demo_presses 5
+# Box positions come from SimulationRng (seed 0), so the result is the same everywhere.
+state.hash
+assert.state_hash 0x146274455d3ce33b
 ui.hide_entry toolbar reset
 snapshot cpp_toolbar_without_reset
 ui.show_entry toolbar reset

@@ -1,5 +1,5 @@
-// Ports of sandbox/src/toolbar.rs, hud_boxes.rs, ui_theme_demo.rs and the menu module's panel. Buttons whose Rust
-// commands need what C++ does not have yet (boxes, shaders) count their presses instead.
+// Ports of sandbox/src/toolbar.rs, hud_boxes.rs, ui_theme_demo.rs and the menu module's panel. The debug panel's
+// button counts its presses (`sandbox.demo_press`).
 #include "ui_demo.hpp"
 
 #include <cstdint>
@@ -200,22 +200,24 @@ api::CommandResult ui_theme_command(api::World& world, const api::CommandArgs& a
 }
 
 void add_panels(api::App& app) {
-    api::register_panel(app,
-                        {.id = "toolbar",
-                         .title = std::nullopt,
-                         .anchor = api::PanelAnchor::TopLeft,
-                         .direction = api::PanelDirection::Row,
-                         .entries = {{.id = "drop_box", .label = "Drop box", .command_line = "sandbox.demo_press"},
-                                     {.id = "reset", .label = "Reset boxes", .command_line = "sandbox.demo_press"},
-                                     {.id = "stripes", .label = "Stripes", .command_line = "sandbox.demo_press"},
-                                     {.id = "checker", .label = "Checker floor", .command_line = "sandbox.demo_press"}},
-                         .visible = true});
+    api::register_panel(
+        app, {.id = "toolbar",
+              .title = std::nullopt,
+              .anchor = api::PanelAnchor::TopLeft,
+              .direction = api::PanelDirection::Row,
+              .entries = {{.id = "drop_box", .label = "Drop box", .command_line = "sandbox.drop_box"},
+                          {.id = "reset", .label = "Reset boxes", .command_line = "physics.reset"},
+                          {.id = "stripes", .label = "Stripes", .command_line = "shader.apply sandbox_cube stripes"},
+                          {.id = "checker",
+                           .label = "Checker floor",
+                           .command_line = "material.set_texture sandbox_ground textures/checker.png"}},
+              .visible = true});
     api::register_panel(app, {.id = "pause_menu",
                               .title = "Paused",
                               .anchor = api::PanelAnchor::Center,
                               .direction = api::PanelDirection::Column,
                               .entries = {{.id = "resume", .label = "Resume", .command_line = "menu.toggle"},
-                                          {.id = "reset", .label = "Reset boxes", .command_line = "sandbox.demo_press"},
+                                          {.id = "reset", .label = "Reset boxes", .command_line = "physics.reset"},
                                           {.id = "quit", .label = "Quit", .command_line = "quit"}},
                               .visible = false});
     api::register_panel(app, {.id = "demo_test",

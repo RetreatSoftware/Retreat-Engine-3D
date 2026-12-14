@@ -9,6 +9,7 @@
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/net.hpp"
 #include "retreat_engine_api/net_state.hpp"
+#include "retreat_engine_api/retired.hpp"
 
 namespace retreat::sandbox {
 namespace {
@@ -29,7 +30,8 @@ struct Tally {
 
 Tally* find_tally(World& world, const std::string& name) {
     const auto entity = world.find_by_name(name);
-    return entity ? world.try_get<Tally>(*entity) : nullptr;
+    // A removed counter is retired, not gone, until the rollback window ends: it is not there any more.
+    return entity && !world.has<engine_api::RetiredEntity>(*entity) ? world.try_get<Tally>(*entity) : nullptr;
 }
 
 CommandResult add_command(World& world, const CommandArgs& args) {

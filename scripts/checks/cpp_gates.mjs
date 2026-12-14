@@ -21,7 +21,7 @@ export function cppBuildJobs(threads = availableParallelism()) {
  * `simulationFolders` are the folders of simulation code: the gate `cpp_libm` (from "low", also in `--fast`)
  * fails when one calls libm math (`libm_scan.mjs`).
  */
-export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = null, appEnv = {}, simulationMath = [], simulationFolders = [] } = {}) {
+export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = null, appEnv = {}, simulationMath = [], simulationFolders = [], verifyUses = {} } = {}) {
   const env = { CMAKE_BUILD_PARALLEL_LEVEL: String(cppBuildJobs()) };
   // One resource per `vcpkg_installed` folder (native, web): two configures must not write into one.
   const gate = (name, uses, args, extra = {}) => ({ name, pool: "cpp", uses: [uses], env, run: ["node", script, ...args], ...extra });
@@ -49,6 +49,7 @@ export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = nu
       name: `cpp_verify:${stem}`,
       pool: "native",
       needs: ["cpp_native"],
+      uses: verifyUses[stem] ?? [],
       env: appEnv,
       run: [app, "--headless", "--commands", `scripts/verify/${stem}.cmds`],
     })),

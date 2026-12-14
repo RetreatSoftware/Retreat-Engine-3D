@@ -1,0 +1,14 @@
+# C++ port of module_state.cmds: the counter is module state; the state hash is the C++ physics' own.
+sandbox.tally_add tally 2
+sandbox.tally_add tally 3
+assert.tally tally 5
+assert.entity_exists tally
+net.states
+# The hash covers module state: it is checked on Windows, Linux and in the browser.
+state.hash
+assert.state_hash 0xebe592ba9ac371f3
+net.remove tally
+wait 2
+assert.tally_absent tally
+state.hash
+quit

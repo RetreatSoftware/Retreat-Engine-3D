@@ -12,11 +12,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "retreat_engine_api/app.hpp"
+#include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/physics_body.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_physics/world.hpp"
@@ -64,6 +67,13 @@ void add_body_mesh(engine_api::World& world, engine_api::Entity entity, const en
 // Copies every moving body's pose and velocity to its entity. Run after anything that changes the physics world
 // outside a step (a rewind, a server correction).
 void sync_body_readouts(engine_api::World& world);
+
+// A dynamic cube made the way `physics.spawn_box` makes one (replicated, removed by `physics.reset`); the error
+// names what is wrong, as a failure of the running command `args`.
+[[nodiscard]] std::expected<void, engine_api::CommandError> spawn_physics_box(engine_api::World& world,
+                                                                              const engine_api::CommandArgs& args,
+                                                                              const std::string& name,
+                                                                              coresdk_math::Vec3 position, float size);
 
 // The hash of `state.hash`, and how many bodies it covers (retired ones are not covered).
 struct StateHash {

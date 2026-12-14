@@ -120,13 +120,22 @@ function networkCheck(name, scenario, { browser = false, servedPage = false } = 
 export const ENGINE_RUST_GATES = ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:", "browser:", "net:"];
 
 export const ENGINE_GATES = [
-  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationMath: CPP_SIMULATION_MATH, simulationFolders: CPP_SIMULATION_FOLDERS }),
+  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationMath: CPP_SIMULATION_MATH, simulationFolders: CPP_SIMULATION_FOLDERS,
+    // storage.cmds writes the real save backend in `saves/`, as the Rust gate does.
+    verifyUses: { storage: ["saves-folder"] } }),
   // A failing script fails the run (exit code 1 with the line and the reason), natively.
   {
     name: "cpp_verify_fails:cpp_fail_probe",
     pool: "native",
     needs: ["cpp_native"],
     run: ["node", "scripts/verify/expect_failure.mjs", "cpp_fail_probe.cmds:2:", CPP_SANDBOX, "--headless", "--commands", "scripts/verify/cpp_fail_probe.cmds"],
+  },
+  // A texture file changed while the app runs shows up in the picture (native only).
+  {
+    name: "cpp_verify:hot_reload",
+    pool: "native",
+    needs: ["cpp_native"],
+    run: ["node", "scripts/verify/cpp_hot_reload.mjs", CPP_SANDBOX],
   },
   // The C++ page: the web-dev build (made by `cpp_web`) and index_cpp.html in one folder for the runner.
   { name: "cpp_web_page", pool: "tool", minRisk: "high", needs: ["cpp_web"], run: ["node", "scripts/web/build_web.mjs", "--cpp", "web-dev", "--no-build", "--out", CPP_WEB_DIR] },

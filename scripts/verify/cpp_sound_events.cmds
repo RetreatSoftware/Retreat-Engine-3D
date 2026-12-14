@@ -1,8 +1,7 @@
-# C++ port of sound_events.cmds: each id once, placed in the world (quieter with distance, from its side). The
-# listener is the camera.
-# Expected picture:
-#   cpp_sound_events.png: the usual C++ sandbox scene: sound draws nothing.
+# C++ port of sound_events.cmds; the state hash is the C++ physics' own.
+# Expected picture: cpp_sound_events: the usual scene seen level from the front.
 camera.set_position sandbox_camera 0 2 10
+camera.look_at sandbox_camera 0 2 0
 # 8 units to the right: gain ((50 - 8) / 46) squared, fully right.
 audio.event boom_right sounds/tone.wav 0.2 8 2 10 50
 wait 2
@@ -20,10 +19,13 @@ assert.audio_mix sound/boom_left 1 -1
 assert.audio_mix sound/boom_far 0 0
 # The listener moves: the mix of a playing sound follows.
 camera.set_position sandbox_camera 0 2 30
+camera.look_at sandbox_camera 0 2 0
 wait 2
 assert.audio_mix sound/boom_right 0.383 0.371
 snapshot cpp_sound_events
 wait 200
 assert.audio_not_playing sound/boom_right
 assert.audio_events 3
+state.hash
+assert.state_hash 0xf8362af0c6bbcb38
 quit
