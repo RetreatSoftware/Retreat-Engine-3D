@@ -1,0 +1,14 @@
+# ui.hide_all hides every UI (panels, HUD) and brings it back.
+# Run: retreat_sandbox --headless --commands scripts/verify/cpp_ui_hide_all.cmds
+# Expected pictures (as the Rust script of the same name):
+#   cpp_ui_hide_all_before.png: the toolbar over the scene; _on.png: no UI; _off.png: as before.
+
+wait 2
+snapshot cpp_ui_hide_all_before
+ui.hide_all on
+wait 2
+snapshot cpp_ui_hide_all_on
+ui.hide_all off
+wait 2
+snapshot cpp_ui_hide_all_off
+quit

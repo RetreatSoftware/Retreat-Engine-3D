@@ -248,13 +248,13 @@ void add_hud(api::App& app) {
 
 void install_ui_demo(api::App& app) {
     app.insert_resource(ButtonPresses{});
-    app.world().resource<retreat::engine_ui::UiAssetFolder>().path = RETREAT_SANDBOX_ASSETS;
     api::register_command(app, "sandbox.demo_press", "sandbox.demo_press", &demo_press);
     api::register_command(app, "assert.sandbox_demo_presses", "assert.sandbox_demo_presses <n>", &assert_presses);
     api::register_command(app, "menu.toggle", "menu.toggle", &menu_toggle);
     api::register_command(app, "sandbox.ui_theme", "sandbox.ui_theme <demo|art|default>", &ui_theme_command);
     add_panels(app);
     add_hud(app);
+    install_ui_demo_items(app);
 }
 
 }  // namespace sandbox

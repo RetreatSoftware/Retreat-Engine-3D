@@ -39,7 +39,9 @@ engine_api::UiTheme fonts(const char* title, const char* body) {
 // The script's failure with this theme, the sandbox's assets and a device (null: an app that draws nothing).
 std::string run_with_theme(engine_gpu::GpuDevice* device, const engine_api::UiTheme& theme, const std::string& script) {
     engine_api::App app;
-    testing::install_test_ui(app, script, {.device = device, .assets = folder_asset_reader(RETREAT_SANDBOX_ASSETS)});
+    testing::install_test_ui(app, script, {.device = device});
+    app.world().resource<engine_core::Assets>().source =
+        std::make_unique<testing::FolderSource>(RETREAT_SANDBOX_ASSETS);
     app.world().resource<engine_api::UiTheme>() = theme;
     return testing::run(app);
 }
@@ -56,6 +58,34 @@ TEST(UiDrawing, themes_load_their_fonts_and_a_missing_one_fails_naming_it) {
     EXPECT_EQ(device->error(), "");
 }
 
+struct LateFiles {
+    testing::FolderSource* source = nullptr;  // owned by engine_core::Assets
+    std::uint32_t frames = 0;
+};
+
+TEST(UiDrawing, a_theme_whose_files_arrive_later_holds_the_script_until_it_is_on_screen) {
+    const auto device = software_device();
+    ASSERT_NE(device, nullptr);
+    engine_api::App app;
+    testing::install_test_ui(app, "test.theme\nassert.ui_fonts_loaded\nquit\n", {.device = device.get()});
+    auto source = std::make_unique<testing::FolderSource>(RETREAT_SANDBOX_ASSETS, true);
+    app.insert_resource(LateFiles{.source = source.get()});
+    app.world().resource<engine_core::Assets>().source = std::move(source);
+    engine_api::register_command(
+        app, "test.theme", "test.theme", [](engine_api::World& world, const engine_api::CommandArgs& /*args*/) {
+            world.resource<engine_api::UiTheme>() = fonts("fonts/Cinzel.ttf", "fonts/AlegreyaSans-Medium.ttf");
+            return engine_api::CommandResult(engine_api::CommandOutcome::proceed());
+        });
+    app.add_system(engine_api::Schedule::Last, engine_api::system_desc("test.deliver", [](engine_api::World& world) {
+                       auto& late = world.resource<LateFiles>();
+                       if (++late.frames % 5 == 0) {
+                           late.source->deliver();
+                       }
+                   }));
+    EXPECT_EQ(testing::run(app), "");
+    EXPECT_GE(app.world().resource<const LateFiles>().frames, 10U) << "the script waited for both files";
+}
+
 TEST(UiDrawing, an_app_that_draws_nothing_needs_no_font) {
     EXPECT_EQ(run_with_theme(nullptr, fonts("fonts/Nowhere.ttf", ""), "wait 3\nassert.ui_fonts_loaded\nquit\n"), "");
 }
@@ -65,8 +95,7 @@ TEST(UiDrawing, a_shown_panel_is_on_screen_in_the_same_frame) {
     ASSERT_NE(device, nullptr);
     engine_render::Renderer renderer(*device, 320, 240);
     engine_api::App app;
-    testing::install_test_ui(app, "ui.show_panel menu\nquit\n",
-                             {.device = device.get(), .assets = {}, .width = 320, .height = 240});
+    testing::install_test_ui(app, "ui.show_panel menu\nquit\n", {.device = device.get(), .width = 320, .height = 240});
     ASSERT_EQ(testing::run(app), "");
     draw_ui(app.world(), renderer);
     renderer.render_frame();
@@ -97,7 +126,7 @@ TEST(UiDrawing, a_button_wears_its_state_art_or_else_the_normal_art) {
 engine_gpu::Pixels drawn(engine_gpu::GpuDevice& device, const std::string& script) {
     engine_render::Renderer renderer(device, 320, 240);
     engine_api::App app;
-    testing::install_test_ui(app, script, {.device = &device, .assets = {}, .width = 320, .height = 240});
+    testing::install_test_ui(app, script, {.device = &device, .width = 320, .height = 240});
     EXPECT_EQ(testing::run(app), "");
     draw_ui(app.world(), renderer);
     renderer.render_frame();
@@ -125,7 +154,7 @@ TEST(UiDrawing, a_click_survives_another_element_appearing_while_the_button_is_h
                              "ui.show_panel menu\nwait 2\ninput.pointer_move 640 350\nwait 2\n"
                              "input.pointer_press left\nwait 2\nui.set_text status appears\nwait 2\n"
                              "input.pointer_release left\nwait 3\nassert.test_presses 1\nquit\n",
-                             {.device = device.get(), .assets = {}});
+                             {.device = device.get()});
     app.world().resource<engine_input::PointerFacts>().has_window = true;  // as the platform says of a window
     EXPECT_EQ(testing::run(app), "");
 }

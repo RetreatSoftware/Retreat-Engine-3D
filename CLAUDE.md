@@ -644,21 +644,41 @@ Task U1 (2026-12-13), after spike U (`engine/spikes/ui/`, throwaway; task U chos
 - **Frame:** `ui.pointer` (PreUpdate, set `input.ui_gate`, writes `InputGate::pointer_over_ui`: over a button), `ui.run_presses` (Update: a command cannot run another), `ui.sync` (PostUpdate, before `render.draw_frame`), then `draw_ui` adds to the `ui` pass. So a snapshot shows what the same frame's command changed.
 - **Colour:** RmlUi gives premultiplied sRGB; textures store `encode(linear(c)*a)` in `Rgba8UnormSrgb`, `ui.wgsl` linearizes vertex colors, blending is linear (as Bevy's, so `panel_min_alpha` holds). Gradients are Oklab strips; box shadows and the badge diamond are baked images (RmlUi has no `box-shadow` here: no layers or filters in the render interface, no clip mask).
 - **Frame art covers the content box**, inside border and padding, as the Rust image nodes did.
-- **Fonts and art** are read through `UiAssetFolder` (default `assets`; absolute paths and `..` refused); the built-in font is Fira Mono (`assets/font_license.txt`), embedded. Loading is synchronous, so `ui.wait_theme_loaded` only waits for the next sync. The sandbox embeds its fonts and art into the web build; a game with large art will want to fetch them.
+- **Fonts and art** come through `AssetSource` (below); the built-in font is Fira Mono (`assets/font_license.txt`), embedded.
 - **View size:** logical pixels (what pointer positions use), the renderer draws at physical pixels. The platform sets it: the window's size (native, on resize and display-scale events; web, the canvas, which the page's CSS fills the browser window with and SDL follows), or the render size headless (`render.resize`). The web draws at CSS pixels (no device pixel ratio), as before U1. `assert.ui_viewport <w> <h>` checks it.
 - **Credits** for a shipped build: RmlUi (MIT), FreeType (FTL), stb (public domain), Fira Mono and the sandbox fonts (OFL).
 
-**Sandbox** (`sandbox/src/ui_demo.cpp`): the Rust toolbar, pause menu (`menu.toggle`, Escape), HUD demo widgets and `sandbox.ui_theme demo|art|default`, plus a debug panel `demo_test`. Buttons whose Rust commands need boxes or shaders run `sandbox.demo_press`.
+**Sandbox** (`sandbox/src/ui_demo.cpp`, `ui_demo_items.cpp`): the Rust toolbar, pause menu (`menu.toggle`, Escape), HUD demo widgets and `sandbox.ui_theme demo|art|default`, plus a debug panel `demo_test`. Buttons whose Rust commands need boxes or shaders run `sandbox.demo_press`.
 
 **Checks.** Scripts `cpp_ui_{toolbar,menu,hud_boxes,hud_stack,theme,debug}.cmds` (gate `cpp_verify`, browser WebGPU and WebGL2) and `cpp_ui_resize.cmds` (gates `cpp_browser_resize:*`; `run_in_browser.mjs --resize-view-to`, which pins the viewport for `--web-dir` pages). Unit tests `retreat_engine_ui_test` replace `tests/engine/ui_commands.rs` (but `hide_all`, U2), the tests of `ui_theme.rs` and `ui_panels.rs`'s button-art test; `retreat_engine_api_test` `Ui*` replaces the unit tests of `ui_panel.rs`, `ui_hud.rs`, `ui_theme.rs`, `ui_art.rs`.
 
 **Native real input (spike U's flaky check, decided U1): no native foreground check.** Windows gives a background window no typed text and may refuse to raise it, so it cannot gate. The gates are the command scripts, U3's SDL event-queue tests, a drawing test that clicks through `input.pointer_*`, and real DevTools input in the browser (same SDL translation).
 
 **Numbers** (RX 7600, 1280x720, release, `render.benchmark 2000` headless): demo screen (toolbar, menu, HUD, art theme) 0.28 ms a frame against 0.19 ms with no UI (WARP 15.7 against 10.8 ms); the per-frame view diff (CPU, `ui.sync`) is not in that figure. Web: **+0.83 MB Brotli** (+2.7 MB raw wasm and js) over the same sandbox without the UI, embedded fonts and art included.
+U2 (same PC and benchmark): no UI 0.18 ms, demo screen 0.20 ms, grid windows with tooltip and text field 0.25 ms.
+The web code (js + wasm + html) is 1.40 MB Brotli, 0.12 MB less than before U2, because fonts and art are no longer
+embedded (they are fetched from `assets/`).
 
-**Assets:** the UI reads fonts and art synchronously from `UiAssetFolder`, not through the core `AssetSource` (task U4, asynchronous on the web); U2 should move it there with the art loading screen.
-
-**Left for U2:** item grids and tooltips, text field widgets and click focus (`InputGate::typing`, `SDL_StartTextInput`, the web's page `<input>` for IME and phone keyboards), key capture, `ui.hide_all`, `input.pointer_move_to`, the art loading screen. Text is not measured by the layouts: the Rust grid layout widens a window for its title.
+**Grids, text fields and the rest (task U2, 2026-12-13).** Contract `ui_grid.hpp` (the whole of `ui_grid.rs`, goldens in
+`tests/ui_grid_test.cpp`), engine `src/grid_view.cpp` (elements), `grids.cpp` (pointer, `ui.*` grid commands),
+`text_fields.cpp`, `text_edit.cpp`, `extra_commands.cpp` (`ui.hide_all`, `input.pointer_move_to`), `files.cpp`.
+- **The model owns text and focus** (`UiTextFields`). Natively our own pure editor edits it from U3's events; RmlUi only
+  draws. While a field has the focus, every key pressed goes into `UiCapturedKeys` (no action sees it) and
+  `InputGate::typing` is set. SDL text input runs natively only while a field is focused; Ctrl+V pastes.
+- **Lost against Bevy's `TextInput`, on purpose:** no selection or clipboard copy, a click puts the caret at the end, no
+  native IME composition. In the browser none of that applies: the page keeps one transparent `<input>` over each shown
+  field (`window.__retreatText`, `web/index_cpp.html`; `use_page_text_fields`, `page_text_fields`,
+  `apply_page_field_event` in `ui.hpp`), for phone keyboards and IME, and the game draws no caret.
+- **Grids:** the pointer is read from the ordered input events (a fast click is not lost), keys from `just_pressed`
+  (scripts add no events). Hover and target change only when the pointer moves. Drops are queued and run by
+  `ui.grid_pointer`, never inside a command. Grid windows count as UI for the game's mouse.
+- **Assets:** fonts, art and item icons come through the engine's `AssetSource` (`assets/` beside the executable;
+  fetched in the browser), so a theme holds the script until its files are on screen and an icon appears when it has
+  arrived (`assert.ui_images_loaded`). Paths are the Rust asset path rule.
+- **Checks:** `cpp_ui_{item_grids,text_field,hide_all,theme}.cmds` (native, browser WebGPU and WebGL2), gates
+  `cpp_browser_input:text_field:*` (typing through the page input) and, by hand in a window,
+  `scripts/verify/windowed/cpp_text_field_pointer.cmds`.
+- **Not ported:** the art loading screen (with art streaming, `art_zones.rs`).
 
 ## C++ engine core
 
@@ -756,7 +776,7 @@ Task U3, 2026-12-12. Opus advisor reviewed the design.
 
 **Real input.** Natively `tests/sdl_input_test.cpp` puts events into SDL's queue (`SDL_PushEvent`), which needs no window or foreground; window messages (the spike's `PostMessageW`) were unreliable. End to end is the browser, with trusted DevTools input: gates `cpp_browser_input:devices:webgpu|webgl2` (`run_in_browser.mjs --real-input`) and `cpp_browser_input:pointer_lock:webgpu` (`--click-for-pointer-lock`). Native pointer lock in a window has no automated check.
 
-**Left for later tasks.** U2: `input.pointer_move_to <element>`, key capture UI, saving bindings (`keys` / `set_keys`). U1 reads pointer events and writes `InputGate::pointer_over_ui` ("C++ UI"). No gamepad, no `state.hash` check for input until physics (`input_actions.cmds` needs the sandbox boxes).
+**Left for later tasks.** Key capture UI and saving bindings (`keys` / `set_keys`) come with the keybindings module; no gamepad.
 
 ## C++ audio
 

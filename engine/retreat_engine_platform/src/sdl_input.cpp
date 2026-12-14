@@ -1,8 +1,12 @@
 #include "sdl_input.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 
+#include "retreat_engine_api/ui_panel.hpp"
 #include "retreat_engine_input/input.hpp"
 #include "retreat_engine_platform/render_host.hpp"
 #include "retreat_engine_ui/ui.hpp"
@@ -84,6 +88,11 @@ std::optional<InputKey> button_of(Uint8 button) {
     }
 }
 
+std::string clipboard_text() {
+    const std::unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(), &SDL_free);
+    return text ? std::string(text.get()) : std::string();
+}
+
 }  // namespace
 
 // SDL_Event is a C union; the member read is the one its `type` names.
@@ -97,6 +106,14 @@ void append_input_events(const SDL_Event& event, std::vector<engine_input::Input
                 out.push_back(engine_input::key_event(*key, down, event.key.repeat));
             } else if (const auto edit = edit_key_of(event.key.scancode)) {
                 out.push_back(engine_input::edit_key_event(*edit, down, event.key.repeat));
+            } else if (event.key.scancode == SDL_SCANCODE_RSHIFT) {
+                engine_input::KeyEvent shift{
+                    .key = std::nullopt, .edit = std::nullopt, .down = down, .repeat = false, .right_shift = true};
+                out.emplace_back(shift);
+            }
+            // SDL sends no text for Ctrl+V (the layout's V): paste is ours (a page input pastes by itself).
+            if (down && event.key.key == SDLK_V && (event.key.mod & SDL_KMOD_CTRL) != 0) {
+                out.push_back(engine_input::text_event(clipboard_text()));
             }
             break;
         }
@@ -154,6 +171,18 @@ bool poll_sdl_input(engine_api::World& world) {
         }
     }
     return window_closed;
+}
+
+void apply_text_input(engine_api::World& world, SDL_Window* window) {
+    const auto* fields = world.try_resource<engine_api::UiTextFields>();
+    const bool typing = fields != nullptr && fields->is_typing();
+    if (typing != SDL_TextInputActive(window)) {
+        if (typing) {
+            SDL_StartTextInput(window);
+        } else {
+            SDL_StopTextInput(window);
+        }
+    }
 }
 
 void apply_cursor_request(engine_api::World& world, SDL_Window* window) {

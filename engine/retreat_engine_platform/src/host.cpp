@@ -66,7 +66,6 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     engine_audio::install_audio(app, options.sound_muted() || options.no_render || (!presents && !options.sound));
     app.world().resource<engine_core::Assets>().source = std::move(assets);
     engine_ui::install_ui(app, {.device = app.world().resource<RenderHost>().device.get(),
-                                .assets = {},
                                 .width = default_render_width,
                                 .height = default_render_height,
                                 .draw_systems = {"render.draw_frame"}});

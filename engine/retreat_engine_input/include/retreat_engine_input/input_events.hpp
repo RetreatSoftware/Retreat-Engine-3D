@@ -22,6 +22,8 @@ struct KeyEvent {
     bool down = false;
     // An operating system key repeat: never changes which keys are down.
     bool repeat = false;
+    // The right Shift key, which is no `InputKey`.
+    bool right_shift = false;
 };
 
 // Typed text (UTF-8), for text fields.

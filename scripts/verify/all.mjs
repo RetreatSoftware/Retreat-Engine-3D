@@ -41,12 +41,12 @@ function cppBrowserCheck(stem, backend) {
 }
 
 /** A C++ page check that needs trusted input from the runner (`option`), with its script in scripts/verify/browser/. */
-function cppPageInputCheck(name, script, option, backend) {
+function cppPageInputCheck(name, script, option, backend, ...values) {
   return {
     name: `cpp_browser_input:${name}:${backend}`,
     pool: "browser",
     needs: ["cpp_web_page"],
-    run: ["node", RUNNER, `scripts/verify/browser/${script}.cmds`, "--web-dir", CPP_WEB_DIR, "--snapshot-dir", `target/snapshots/web_cpp_${name}`, "--timeout", "600", "--query", `gpu=${backend}`, option],
+    run: ["node", RUNNER, `scripts/verify/browser/${script}.cmds`, "--web-dir", CPP_WEB_DIR, "--snapshot-dir", `target/snapshots/web_cpp_${name}`, "--timeout", "600", "--query", `gpu=${backend}`, option, ...values],
   };
 }
 
@@ -134,6 +134,9 @@ export const ENGINE_GATES = [
   cppPageInputCheck("devices", "cpp_input_page", "--real-input", "webgpu"),
   cppPageInputCheck("devices", "cpp_input_page", "--real-input", "webgl2"),
   cppPageInputCheck("pointer_lock", "cpp_pointer_lock", "--click-for-pointer-lock", "webgpu"),
+  // Typing into a text field goes through the page's own <input>.
+  cppPageInputCheck("text_field", "cpp_text_field_page", "--type-into-field", "webgpu", "Ada"),
+  cppPageInputCheck("text_field", "cpp_text_field_page", "--type-into-field", "webgl2", "Ada"),
   // The canvas follows the browser window and the UI lays out again (the script waits for the new size).
   ...["webgpu", "webgl2"].map((backend) => ({
     name: `cpp_browser_resize:${backend}`,

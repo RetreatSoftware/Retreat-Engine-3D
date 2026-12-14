@@ -307,6 +307,7 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
                         (*host)->frame(delta);
                         if (window != nullptr) {
                             apply_cursor_request(world, window);
+                            apply_text_input(world, window);
                         }
                         if (options->headless && wait.count() > 0) {
                             std::this_thread::sleep_for(wait);

@@ -1,0 +1,30 @@
+# Real mouse and keyboard on a text field and a button. Needs a window: not headless.
+# Run: retreat_sandbox --headless --commands scripts/verify/windowed/cpp_text_field_pointer.cmds (without --headless)
+# Expected pictures (as the Rust script of the same name):
+#   cpp_pointer_focused.png: the field focused, still showing the hint; cpp_pointer_greeted.png: "Hello, Ada!".
+
+ui.show_panel greeting
+wait 2
+assert.ui_not_focused
+input.pointer_move_to ui/greeting/name
+wait 1
+input.pointer_press
+wait 1
+input.pointer_release
+wait 2
+assert.ui_focused greeting name
+snapshot cpp_pointer_focused
+input.type_keys Ada
+wait 2
+assert.ui_field greeting name Ada
+# The button's centre is on its label; the click still belongs to the button.
+input.pointer_move_to ui/greeting/greet
+wait 1
+input.pointer_press
+wait 1
+input.pointer_release
+wait 2
+assert.ui_text greeting_text Hello, Ada!
+assert.ui_not_focused
+snapshot cpp_pointer_greeted
+quit
