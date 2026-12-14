@@ -1,15 +1,19 @@
 #include "retreat_engine_netcore/replicated.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <format>
 #include <map>
 #include <utility>
 #include <vector>
 
+#include "retreat_engine_api/net_pose.hpp"
+
 #include "retreat_engine_api/physics_contract.hpp"
 #include "retreat_engine_api/retired.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/engine_log.hpp"
+#include "retreat_engine_netcore/quantize.hpp"
 #include "retreat_engine_physics_app/physics_app.hpp"
 
 namespace retreat::engine_netcore {
@@ -75,7 +79,10 @@ void move_body(World& world, Entity entity, const BodyState& server) {
     }
 }
 
-void apply_bodies(World& world, const std::vector<BodyState>& server) {
+// Applies `server`'s bodies; with `only`, just the entities named there. Despawned entities go to `removed`.
+void apply_bodies(World& world, const std::vector<BodyState>& server, const std::set<std::string>* only,
+                  std::vector<Entity>& removed) {
+    const auto wanted = [only](const std::string& name) { return only == nullptr || only->contains(name); };
     std::map<std::string, Entity, std::less<>> live;
     std::set<std::string, std::less<>> retired;
     world.for_each_named_in_name_order<const PhysicsBody>([&](Entity entity, const PhysicsBody&) {
@@ -89,7 +96,7 @@ void apply_bodies(World& world, const std::vector<BodyState>& server) {
     std::vector<std::pair<Entity, const BodyState*>> made;
     for (const BodyState& state : server) {
         // A retired body is not part of the shared state: not matched and never made again.
-        if (retired.contains(state.name)) {
+        if (retired.contains(state.name) || !wanted(state.name)) {
             continue;
         }
         if (const auto found = live.find(state.name); found != live.end()) {
@@ -121,13 +128,15 @@ void apply_bodies(World& world, const std::vector<BodyState>& server) {
     }
     for (const auto& [name, entity] : live) {
         const bool listed = std::ranges::binary_search(server, name, {}, &BodyState::name);
-        if (!listed && world.is_alive(entity) && is_replicated_body(world, entity)) {
+        if (!listed && wanted(name) && world.is_alive(entity) && is_replicated_body(world, entity)) {
+            removed.push_back(entity);
             static_cast<void>(world.despawn(entity));
         }
     }
 }
 
-void apply_values(World& world, const std::vector<NetValue>& server, const std::set<std::string>& keep) {
+void apply_values(World& world, const std::vector<NetValue>& server, const std::set<std::string>& keep,
+                  const std::set<std::string>* only, std::vector<Entity>& removed) {
     const auto* registry = world.try_resource<engine_api::NetStateRegistry>();
     if (registry == nullptr) {
         return;
@@ -153,7 +162,8 @@ void apply_values(World& world, const std::vector<NetValue>& server, const std::
     }
     for (const Entity entity : holders) {
         const auto name_view = world.name_of(entity);
-        if (!name_view || world.has<RetiredEntity>(entity) || keep.contains(std::string(*name_view))) {
+        if (!name_view || world.has<RetiredEntity>(entity) || keep.contains(std::string(*name_view)) ||
+            (only != nullptr && !only->contains(std::string(*name_view)))) {
             continue;
         }
         const std::string name(*name_view);
@@ -164,12 +174,13 @@ void apply_values(World& world, const std::vector<NetValue>& server, const std::
         }
         // An entity without a body exists through its values (a body is removed only by the body list).
         if (!listed.contains(name) && !world.has<PhysicsBody>(entity)) {
+            removed.push_back(entity);
             static_cast<void>(world.despawn(entity));
         }
     }
     for (const NetValue& value : server) {
         const engine_api::NetStateType* type = registry->find(value.id);
-        if (type == nullptr) {
+        if (type == nullptr || (only != nullptr && !only->contains(value.entity))) {
             continue;
         }
         auto found = by_name.find(value.entity);
@@ -191,8 +202,11 @@ void apply_values(World& world, const std::vector<NetValue>& server, const std::
 
 // An entity the server still lists is alive, even if this client removed it (bodies are only brought back by a
 // rewind: a disabled body fell through its contacts).
-void revive_retired(World& world, const std::vector<NetValue>& server) {
+void revive_retired(World& world, const std::vector<NetValue>& server, const std::set<std::string>* only) {
     for (const NetValue& value : server) {
+        if (only != nullptr && !only->contains(value.entity)) {
+            continue;
+        }
         const auto found = world.find_by_name(value.entity);
         if (found.has_value() && world.has<RetiredEntity>(*found) && !world.has<PhysicsBody>(*found)) {
             world.remove<RetiredEntity>(*found);
@@ -229,7 +243,7 @@ ReplicatedState read_replicated_state(World& world, std::size_t* oversized) {
                 one.sleeping = body.asleep;
             }
             engine_api::ByteWriter encoded;
-            write_sent_body(encoded, {.state = one, .with_shape = true});
+            write_sent_body(encoded, quantize_body(one));
             if (encoded.bytes().size() > max_state_payload_bytes) {
                 if (oversized != nullptr) {
                     ++*oversized;
@@ -267,11 +281,67 @@ std::size_t drop_unusable_values(World& world, ReplicatedState& state) {
 }
 
 void apply_server_state(World& world, const ReplicatedState& server, const std::set<std::string>& keep) {
-    revive_retired(world, server.values);
+    std::vector<Entity> removed;
+    revive_retired(world, server.values, nullptr);
     // Bodies first, so a body made here gets its values.
-    apply_bodies(world, server.bodies);
-    apply_values(world, server.values, keep);
+    apply_bodies(world, server.bodies, nullptr, removed);
+    apply_values(world, server.values, keep, nullptr, removed);
     engine_physics_app::sync_body_readouts(world);
+}
+
+std::vector<Entity> apply_server_driven(World& world, const ReplicatedState& server,
+                                        const std::set<std::string>& only) {
+    std::vector<Entity> removed;
+    if (only.empty()) {
+        return removed;
+    }
+    revive_retired(world, server.values, &only);
+    apply_bodies(world, server.bodies, &only, removed);
+    apply_values(world, server.values, {}, &only, removed);
+    engine_api::sync_net_poses(world);
+    engine_physics_app::sync_body_readouts(world);
+    return removed;
+}
+
+void snap_replicated_bodies(World& world) {
+    auto& physics = world.resource<PhysicsScene>().world;
+    bool moved = false;
+    world.for_each_named_in_name_order<const PhysicsBody, const PhysicsLink>(
+        [&](Entity entity, const PhysicsBody&, const PhysicsLink& link) {
+            if (world.has<RetiredEntity>(entity) || link.body.is_static() || !is_replicated_body(world, entity)) {
+                return;
+            }
+            const auto* replicated = world.try_get<const Replicated>(entity);
+            if (replicated != nullptr && !replicated->syncs(SyncedKind::Pose)) {
+                return;
+            }
+            const auto& body = physics.bodies().moving(link.body);
+            const auto position = dequantize_vec3(quantize_vec3(body.position, position_step), position_step);
+            const auto rotation = dequantize_rotation(quantize_rotation(body.rotation));
+            // To the bit: -0 and +0 hash differently.
+            const auto bits = [](float value) { return std::bit_cast<std::uint32_t>(value); };
+            if (bits(position.x) == bits(body.position.x) && bits(position.y) == bits(body.position.y) &&
+                bits(position.z) == bits(body.position.z) && bits(rotation.x) == bits(body.rotation.x) &&
+                bits(rotation.y) == bits(body.rotation.y) && bits(rotation.z) == bits(body.rotation.z) &&
+                bits(rotation.w) == bits(body.rotation.w)) {
+                return;
+            }
+            const engine_physics::Motion motion{.position = position,
+                                                .rotation = rotation,
+                                                .linear = body.linear,
+                                                .angular = body.angular,
+                                                .sleep_time = body.sleep_time,
+                                                .asleep = body.asleep};
+            if (const auto applied = physics.apply_motion(link.body, motion); applied.has_value()) {
+                moved = true;
+            } else {
+                engine_core::log_error(world, std::format("net: cannot snap a body to the wire's steps: {}",
+                                                          engine_physics::describe(applied.error())));
+            }
+        });
+    if (moved) {
+        engine_physics_app::sync_body_readouts(world);
+    }
 }
 
 }  // namespace retreat::engine_netcore

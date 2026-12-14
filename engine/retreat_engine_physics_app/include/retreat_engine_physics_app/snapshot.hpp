@@ -9,6 +9,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -57,8 +58,10 @@ struct RollbackError {  // NOLINT(bugprone-exception-escape): the implicit move 
 // Puts the world back. Bodies and replicated entities spawned since are despawned (a predicted spawn is retired
 // instead, so the replay takes the same entity again) and retired ones come back. Refused, changing nothing, when a
 // body or replicated entity of the snapshot was despawned (or a body lost its PhysicsBody) since. A static body that
-// was already retired at the capture may be gone (purged).
-[[nodiscard]] std::expected<void, RollbackError> restore_physics(engine_api::World& world,
-                                                                 const PhysicsSnapshot& snapshot);
+// was already retired at the capture may be gone (purged), and so may an entity in `removed_on_purpose` (a network
+// client drops server-driven entities outside its rewinds).
+[[nodiscard]] std::expected<void, RollbackError> restore_physics(
+    engine_api::World& world, const PhysicsSnapshot& snapshot,
+    std::span<const engine_api::Entity> removed_on_purpose = {});
 
 }  // namespace retreat::engine_physics_app

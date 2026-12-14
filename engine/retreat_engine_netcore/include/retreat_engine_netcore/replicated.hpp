@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "retreat_engine_api/world.hpp"
 #include "retreat_engine_netcore/state_delta.hpp"
@@ -16,6 +17,11 @@ namespace retreat::engine_netcore {
 // `oversized`.
 [[nodiscard]] ReplicatedState read_replicated_state(engine_api::World& world, std::size_t* oversized = nullptr);
 
+// Snaps the pose of every replicated body to the wire's steps, after the physics step of every tick of a networked
+// app: the server and a predicting client then hold exactly the pose a message carries. Velocities are left alone
+// (rounding a resting body's leftover velocity disturbs its contacts); they travel within velocity_tolerance.
+void snap_replicated_bodies(engine_api::World& world);
+
 // Values this build can use (type registered, same version, decodable); returns how many were dropped.
 [[nodiscard]] std::size_t drop_unusable_values(engine_api::World& world, ReplicatedState& state);
 
@@ -23,5 +29,12 @@ namespace retreat::engine_netcore {
 // removes component values and the entities made of them. Predicted spawns named in `keep` (the server cannot list
 // them yet) are left alone.
 void apply_server_state(engine_api::World& world, const ReplicatedState& server, const std::set<std::string>& keep);
+
+// Writes the server's newest values of the entities named in `only` (server-driven ones) into the present: the
+// same as apply_server_state for them and nothing else. Returns the entities it despawned, which older rewind
+// snapshots still hold.
+[[nodiscard]] std::vector<engine_api::Entity> apply_server_driven(engine_api::World& world,
+                                                                  const ReplicatedState& server,
+                                                                  const std::set<std::string>& only);
 
 }  // namespace retreat::engine_netcore

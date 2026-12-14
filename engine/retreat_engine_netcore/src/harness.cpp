@@ -41,7 +41,8 @@ NetHarness::NetHarness(const HarnessConfig& config, std::uint32_t client_count, 
                    ServerConfig{.allowed_commands = config.allowed_commands,
                                 .state_interval_ticks = config.state_interval_ticks,
                                 .limits = config.limits,
-                                .goodbye_delay_ticks = ServerConfig{}.goodbye_delay_ticks},
+                                .goodbye_delay_ticks = ServerConfig{}.goodbye_delay_ticks,
+                                .send_budget_bytes = config.send_budget_bytes},
                    network_->server());
     finish_and_start(*server_app_);
     for (std::uint32_t index = 0; index < client_count; ++index) {

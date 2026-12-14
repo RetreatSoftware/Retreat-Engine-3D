@@ -135,7 +135,7 @@ TEST(Join, NetCommandsSendReportAndCheckRoles) {
     EXPECT_TRUE(has(run(client, "assert.net_refusals_at_most 0"), "only exists on a network server"));
     EXPECT_EQ(run(server, "net.stats"), "");
     EXPECT_EQ(run(client, "net.status"), "");
-    EXPECT_TRUE(has(server.world().resource<engine_core::EngineLog>().lines.back(), "net-stats-detail"));
+    EXPECT_TRUE(has(server.world().resource<engine_core::EngineLog>().lines.back(), "net-send broadcasts="));
 }
 
 TEST(Join, BandwidthOfAQuietSessionIsSmall) {

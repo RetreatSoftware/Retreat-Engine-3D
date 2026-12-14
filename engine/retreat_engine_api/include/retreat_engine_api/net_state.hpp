@@ -230,6 +230,13 @@ struct NetValue {
 // snapshot remembers, so a restore can tell the entities created since.
 [[nodiscard]] std::vector<Entity> net_state_holders(World& world);
 
+// On a replicated entity, on the server: its replicated components are sent only to this client (a player's bag or
+// balance), and other clients never create the entity. Not replicated itself; when a player's connection changes, the
+// module that owns the entity updates the client id. Bodies are never private.
+struct NetPrivateTo {
+    std::uint32_t client_id = 0;
+};
+
 // Removes every registered component from the entity.
 void remove_net_states(World& world, Entity entity);
 

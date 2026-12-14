@@ -4,11 +4,13 @@
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <tuple>
 #include <utility>
 #include <variant>
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/net.hpp"
+#include "retreat_engine_api/net_interest.hpp"
 #include "retreat_engine_api/net_pose.hpp"
 #include "retreat_engine_api/net_view.hpp"
 #include "retreat_engine_api/predicted_spawn.hpp"
@@ -56,6 +58,47 @@ std::set<std::string> awaited_spawns(World& world, std::uint64_t input_tick, con
             }
         });
     return awaited;
+}
+
+// The entities only the server simulates, by the values of either side.
+std::set<std::string> server_driven_names(const ReplicatedState& server, const ReplicatedState& predicted) {
+    std::set<std::string> names;
+    for (const ReplicatedState* state : {&server, &predicted}) {
+        for (const engine_api::NetValue& value : state->values) {
+            if (value.id == engine_api::NetServerDriven::net.id) {
+                names.insert(value.entity);
+            }
+        }
+    }
+    return names;
+}
+
+// A held-back entity's values in `server` are older than its tick: this client's own history of that tick stands in,
+// so they are no difference.
+void keep_own_stale(ReplicatedState& server, const ReplicatedState& own,
+                    const std::set<std::string, std::less<>>& stale) {
+    if (stale.empty()) {
+        return;
+    }
+    for (BodyState& body : server.bodies) {
+        if (!stale.contains(body.name)) {
+            continue;
+        }
+        const auto mine = std::ranges::lower_bound(own.bodies, body.name, {}, &BodyState::name);
+        if (mine != own.bodies.end() && mine->name == body.name) {
+            body = *mine;
+        }
+    }
+    const auto key = [](const engine_api::NetValue& value) { return std::tie(value.entity, value.id); };
+    for (engine_api::NetValue& value : server.values) {
+        if (!stale.contains(value.entity)) {
+            continue;
+        }
+        const auto mine = std::ranges::lower_bound(own.values, key(value), {}, key);
+        if (mine != own.values.end() && key(*mine) == key(value)) {
+            value = *mine;
+        }
+    }
 }
 
 engine_api::DrawnPose between(const engine_api::DrawnPose& a, const engine_api::DrawnPose& b, float fraction) {
@@ -234,6 +277,7 @@ void NetClient::reset_replication() {
     full_asked_at_.reset();
     poses_.clear();
     view_.reset();
+    removed_.clear();
 }
 
 void NetClient::add_state_chunk(World& world, const State& chunk) {
@@ -267,6 +311,7 @@ void NetClient::add_state_chunk(World& world, const State& chunk) {
         std::ranges::move(piece->lists.bodies, std::back_inserter(received.lists.bodies));
         std::ranges::move(piece->lists.values, std::back_inserter(received.lists.values));
         std::ranges::move(piece->lists.removed, std::back_inserter(received.lists.removed));
+        std::ranges::move(piece->lists.deferred, std::back_inserter(received.lists.deferred));
     }
     partial_states_.erase(found);
     std::optional<Assembled> assembled = assembler_.assemble(chunk.tick, received);
@@ -283,9 +328,11 @@ void NetClient::add_state_chunk(World& world, const State& chunk) {
         return;
     }
     stats_.unusable_values += drop_unusable_values(world, assembled->state);
-    record_poses(chunk.tick, assembled->state);
-    pending_states_.push_back(
-        {.tick = chunk.tick, .input_tick = chunk.input_tick, .state = std::move(assembled->state)});
+    record_poses(chunk.tick, assembled->state, assembled->stale);
+    pending_states_.push_back({.tick = chunk.tick,
+                               .input_tick = chunk.input_tick,
+                               .state = std::move(assembled->state),
+                               .stale = std::move(assembled->stale)});
 }
 
 // Only the newest state the client has reached is compared: each is whole, so it supersedes the older ones.
@@ -304,29 +351,49 @@ void NetClient::process_states(World& world) {
         stats_.states_discarded += static_cast<std::uint64_t>(dropped);
     }
     if (newest.has_value()) {
-        receive_state(world, newest->tick, newest->input_tick, newest->state);
+        stats_.stale_entities += newest->stale.size();
+        receive_state(world, newest->tick, newest->input_tick, std::move(newest->state), newest->stale);
     }
 }
 
-void NetClient::receive_state(World& world, std::uint64_t server_tick, std::uint64_t input_tick,
-                              const ReplicatedState& server) {
+void NetClient::receive_state(World& world, std::uint64_t server_tick, std::uint64_t input_tick, ReplicatedState server,
+                              const std::set<std::string, std::less<>>& stale) {
     const std::set<std::string> awaited = awaited_spawns(world, input_tick, server);
     const auto entry = history_.find(server_tick);
     if (entry == history_.end()) {
         ++stats_.states_without_history;
         return;
     }
-    // What the server has not been able to make yet is not a difference.
-    std::vector<engine_api::NetValue> predicted = entry->second.state.values;
-    std::erase_if(predicted, [&awaited](const engine_api::NetValue& value) { return awaited.contains(value.entity); });
-    if (body_lists_match(entry->second.state.bodies, server.bodies) &&
-        value_lists_match(world.init_resource<engine_api::NetStateRegistry>(), predicted, server.values)) {
+    keep_own_stale(server, entry->second.state, stale);
+    const std::set<std::string> driven = server_driven_names(server, entry->second.state);
+    // Neither side of the comparison has what only the server simulates or could not make yet.
+    ReplicatedState predicted = entry->second.state;
+    ReplicatedState listed = server;
+    for (ReplicatedState* state : {&predicted, &listed}) {
+        std::erase_if(state->bodies, [&driven](const BodyState& body) { return driven.contains(body.name); });
+        std::erase_if(state->values,
+                      [&driven](const engine_api::NetValue& value) { return driven.contains(value.entity); });
+    }
+    std::erase_if(predicted.values,
+                  [&awaited](const engine_api::NetValue& value) { return awaited.contains(value.entity); });
+    if (body_lists_match(predicted.bodies, listed.bodies) &&
+        value_lists_match(world.init_resource<engine_api::NetStateRegistry>(), predicted.values, listed.values)) {
         ++stats_.states_matching;
         // Ticks before the confirmed one can never need a rollback again.
         history_.erase(history_.begin(), entry);
-        return;
+    } else {
+        correct(world, server_tick, server, awaited);
     }
-    correct(world, server_tick, server, awaited);
+    apply_driven(world, server, driven, stale);
+}
+
+void NetClient::apply_driven(World& world, const ReplicatedState& server, const std::set<std::string>& driven,
+                             const std::set<std::string, std::less<>>& stale) {
+    std::set<std::string> fresh = driven;
+    std::erase_if(fresh, [&stale](const std::string& name) { return stale.contains(name); });
+    for (const engine_api::Entity entity : apply_server_driven(world, server, fresh)) {
+        removed_.emplace_back(tick_, entity);
+    }
 }
 
 void NetClient::correct(World& world, std::uint64_t server_tick, const ReplicatedState& server,
@@ -337,7 +404,12 @@ void NetClient::correct(World& world, std::uint64_t server_tick, const Replicate
     }
     const auto before = engine_core::poses_before_correction(world);
     HistoryEntry& entry = history_.at(server_tick);
-    if (const auto restored = engine_physics_app::restore_physics(world, entry.snapshot); !restored.has_value()) {
+    std::vector<engine_api::Entity> removed;
+    for (const auto& [tick, entity] : removed_) {
+        removed.push_back(entity);
+    }
+    if (const auto restored = engine_physics_app::restore_physics(world, entry.snapshot, removed);
+        !restored.has_value()) {
         // Something was despawned directly: take the server's state as it is.
         ++stats_.refused_rollbacks;
         engine_core::log_error(world, std::format("net client: cannot rewind: {}", restored.error().message));
@@ -374,17 +446,19 @@ void NetClient::correct(World& world, std::uint64_t server_tick, const Replicate
     engine_core::absorb_correction(world, before);
 }
 
-void NetClient::record_poses(std::uint64_t tick, const ReplicatedState& state) {
-    auto& poses = poses_[tick];
+void NetClient::record_poses(std::uint64_t tick, const ReplicatedState& state,
+                             const std::set<std::string, std::less<>>& stale) {
+    PoseRecord& record = poses_[tick];
+    record.held = stale;
     for (const BodyState& body : state.bodies) {
-        if (body.synced.syncs(engine_api::SyncedKind::Pose)) {
-            poses[body.name] = {.translation = body.translation, .rotation = body.rotation};
+        if (body.synced.syncs(engine_api::SyncedKind::Pose) && !stale.contains(body.name)) {
+            record.poses[body.name] = {.translation = body.translation, .rotation = body.rotation};
         }
     }
     for (const engine_api::NetValue& value : state.values) {
-        if (value.id == engine_api::NetPose::net.id) {
+        if (value.id == engine_api::NetPose::net.id && !stale.contains(value.entity)) {
             if (const auto pose = engine_api::decode_net_state<engine_api::NetPose>(value.data)) {
-                poses[value.entity] = {.translation = pose->translation, .rotation = pose->rotation};
+                record.poses[value.entity] = {.translation = pose->translation, .rotation = pose->rotation};
             }
         }
     }
@@ -393,7 +467,8 @@ void NetClient::record_poses(std::uint64_t tick, const ReplicatedState& state) {
     }
 }
 
-// The view time follows the clock, a little behind the newest state.
+// The view time follows the clock, a little behind the newest state. An entity held back at a tick is drawn between
+// its records on either side of the held ticks.
 void NetClient::advance_view(World& world) {
     if (poses_.empty()) {
         return;
@@ -409,18 +484,34 @@ void NetClient::advance_view(World& world) {
     world.init_resource<engine_api::NetViewTick>().view = view_;
     auto& past = world.init_resource<engine_api::DrawnPast>();
     past.bodies.clear();
-    auto above = poses_.upper_bound(static_cast<std::uint64_t>(*view_));
+    const auto above = poses_.upper_bound(static_cast<std::uint64_t>(*view_));
     if (above == poses_.begin()) {
         return;
     }
     const auto below = std::prev(above);
-    for (const auto& [name, pose] : below->second) {
-        engine_api::DrawnPose drawn = pose;
-        if (above != poses_.end()) {
-            if (const auto next_pose = above->second.find(name); next_pose != above->second.end()) {
-                const auto span = static_cast<double>(above->first - below->first);
-                const double fraction = (*view_ - static_cast<double>(below->first)) / span;
-                drawn = between(pose, next_pose->second, static_cast<float>(fraction));
+    std::set<std::string_view> names(below->second.held.begin(), below->second.held.end());
+    for (const auto& [name, pose] : below->second.poses) {
+        names.insert(name);
+    }
+    for (const std::string_view name : names) {
+        auto first = below;
+        while (!first->second.poses.contains(name) && first->second.held.contains(name) && first != poses_.begin()) {
+            --first;
+        }
+        const auto a = first->second.poses.find(name);
+        if (a == first->second.poses.end()) {
+            continue;
+        }
+        engine_api::DrawnPose drawn = a->second;
+        auto last = above;
+        while (last != poses_.end() && !last->second.poses.contains(name) && last->second.held.contains(name)) {
+            ++last;
+        }
+        if (last != poses_.end()) {
+            if (const auto b = last->second.poses.find(name); b != last->second.poses.end()) {
+                const auto span = static_cast<double>(last->first - first->first);
+                const double fraction = (*view_ - static_cast<double>(first->first)) / span;
+                drawn = between(a->second, b->second, static_cast<float>(fraction));
             }
         }
         past.bodies.emplace(name, drawn);
@@ -510,6 +601,7 @@ void NetClient::after_tick(World& world) {
     if (!replaying_) {
         advance_view(world);
     }
+    snap_replicated_bodies(world);
     ++tick_;
     history_.insert_or_assign(tick_, HistoryEntry{.snapshot = engine_physics_app::capture_physics(world),
                                                   .state = read_replicated_state(world),
@@ -517,6 +609,8 @@ void NetClient::after_tick(World& world) {
     while (history_.size() > history_ticks) {
         history_.erase(history_.begin());
     }
+    // A removal older than every kept snapshot can no longer be rewound over.
+    std::erase_if(removed_, [oldest = history_.begin()->first](const auto& one) { return one.first < oldest; });
     if (replaying_) {
         return;
     }

@@ -76,6 +76,7 @@ struct ClientStats {
     std::uint64_t refused_rollbacks = 0;
     std::uint64_t unusable_values = 0;
     std::uint64_t full_requests = 0;
+    std::uint64_t stale_entities = 0;  // held back by the server's budget in a state that was used
 };
 
 class NetClient {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
@@ -143,10 +144,13 @@ private:
     void add_state_chunk(engine_api::World& world, const State& chunk);
     void process_states(engine_api::World& world);
     void receive_state(engine_api::World& world, std::uint64_t server_tick, std::uint64_t input_tick,
-                       const ReplicatedState& server);
+                       ReplicatedState server, const std::set<std::string, std::less<>>& stale);
+    void apply_driven(engine_api::World& world, const ReplicatedState& server, const std::set<std::string>& driven,
+                      const std::set<std::string, std::less<>>& stale);
     void correct(engine_api::World& world, std::uint64_t server_tick, const ReplicatedState& server,
                  const std::set<std::string>& awaited);
-    void record_poses(std::uint64_t tick, const ReplicatedState& state);
+    void record_poses(std::uint64_t tick, const ReplicatedState& state,
+                      const std::set<std::string, std::less<>>& stale);
     void advance_view(engine_api::World& world);
     void run_lines(engine_api::World& world, const std::vector<std::string>& lines);
     void reset_replication();
@@ -160,6 +164,12 @@ private:
         std::uint64_t tick = 0;
         std::uint64_t input_tick = 0;
         ReplicatedState state;
+        std::set<std::string, std::less<>> stale;
+    };
+    // The server's poses of one state tick; an entity in `held` has no news there.
+    struct PoseRecord {
+        std::map<std::string, engine_api::DrawnPose, std::less<>> poses;
+        std::set<std::string, std::less<>> held;
     };
 
     ClientConfig config_;
@@ -192,7 +202,9 @@ private:
     bool replaying_ = false;
     std::vector<std::string> replay_lines_;
     // The server's poses by state tick, and the past one other players are drawn at.
-    std::map<std::uint64_t, std::map<std::string, engine_api::DrawnPose>> poses_;
+    std::map<std::uint64_t, PoseRecord> poses_;
+    // Entities despawned outside a rewind, with the tick: snapshots up to it still hold them.
+    std::vector<std::pair<std::uint64_t, engine_api::Entity>> removed_;
     std::optional<double> view_;
 };
 

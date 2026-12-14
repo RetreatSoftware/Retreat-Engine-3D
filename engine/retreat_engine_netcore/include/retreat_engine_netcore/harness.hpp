@@ -20,6 +20,7 @@ struct HarnessConfig {
     // Ticks clients add to the measured round trip; it must cover jitter plus one tick (negative: inputs are late).
     std::int64_t margin_ticks = 2;
     std::uint64_t state_interval_ticks = 2;
+    std::size_t send_budget_bytes = default_send_budget_bytes;
     engine_net::LinkConditions up;    // client to server
     engine_net::LinkConditions down;  // server to client
     std::uint64_t seed = 1;

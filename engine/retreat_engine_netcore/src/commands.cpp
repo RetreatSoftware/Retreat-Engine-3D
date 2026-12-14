@@ -262,6 +262,15 @@ CommandResult stats_command(World& world, const CommandArgs& args) {
                         "connections_replaced={} undecodable_packets={}",
                         stats.refusal_breakdown(), stats.inputs_too_old, stats.inputs_recovered, stats.identity_pending,
                         stats.connections_replaced, server->undecodable_packets()));
+        const SendStats& sent = server->send_stats();
+        engine_core::log_info(
+            world,
+            std::format("net-send broadcasts={} full_states={} over_budget={} held_back={} payload_bytes={}",
+                        sent.broadcasts, sent.full_states, sent.over_budget, sent.held_back, sent.payload_bytes));
+    }
+    if (const auto* client = world.try_resource<NetClient>()) {
+        engine_core::log_info(world, std::format("net-receive stale_entities={} full_requests={}",
+                                                 client->stats().stale_entities, client->stats().full_requests));
     }
     return CommandOutcome::proceed();
 }

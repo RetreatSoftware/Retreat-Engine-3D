@@ -71,6 +71,14 @@ State read_state(ByteReader& reader) {
     for (std::size_t index = 0; index < count && reader.ok(); ++index) {
         state.lists.removed.push_back(read_removed_key(reader));
     }
+    count = reader.read_count("state.deferred", max_decoded_count);
+    for (std::size_t index = 0; index < count && reader.ok(); ++index) {
+        const std::uint32_t tag = reader.read_u32("state.deferred");
+        if (tag > 0xFFFFU) {
+            reader.fail("state.deferred", "is not a name tag");
+        }
+        state.lists.deferred.push_back(static_cast<std::uint16_t>(tag));
+    }
     count = reader.read_count("state.bodies", max_decoded_count);
     for (std::size_t index = 0; index < count && reader.ok(); ++index) {
         state.lists.bodies.push_back(read_sent_body(reader));
@@ -160,6 +168,10 @@ std::vector<std::uint8_t> encode_server_message(const ServerMessage& message) {
         writer.write_u64(state.lists.removed.size());
         for (const RemovedKey& key : state.lists.removed) {
             write_removed_key(writer, key);
+        }
+        writer.write_u64(state.lists.deferred.size());
+        for (const std::uint16_t tag : state.lists.deferred) {
+            writer.write_u32(tag);
         }
         writer.write_u64(state.lists.bodies.size());
         for (const SentBody& body : state.lists.bodies) {

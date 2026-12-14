@@ -8,8 +8,12 @@
 
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/net.hpp"
+#include "retreat_engine_api/net_interest.hpp"
+#include "retreat_engine_api/retired.hpp"
+#include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_log.hpp"
+#include "retreat_engine_netcore/interest_grid.hpp"
 #include "retreat_engine_netcore/replicated.hpp"
 
 namespace retreat::engine_netcore {
@@ -84,6 +88,80 @@ std::array<RefusalCounter, 13> refusal_counters(const ServerStats& stats) {
              {.name = "identity_denied", .count = stats.identity_denied}}};
 }
 
+// What one broadcast knows about every entity it may send, read from the world once for all clients. Entities are
+// the names in the prepared state, in order.
+struct Picture {
+    std::vector<std::string_view> names;
+    std::vector<InterestEntity> entities;
+    std::vector<std::size_t> body_entity;   // of each prepared body
+    std::vector<std::size_t> value_entity;  // of each prepared value
+    std::map<std::string, coresdk_math::Vec3, std::less<>> positions;
+    std::map<std::uint32_t, std::vector<std::string_view>> private_names;
+};
+
+// Where a client sees from.
+struct Viewer {
+    std::string name;
+    std::string zone;
+    coresdk_math::Vec3 position;
+};
+
+Picture picture_of(World& world, const PreparedState& state) {
+    Picture picture;
+    std::size_t body = 0;
+    std::size_t value = 0;
+    while (body < state.bodies.size() || value < state.values.size()) {
+        const bool take_body =
+            body < state.bodies.size() &&
+            (value >= state.values.size() || state.bodies[body].wire.name <= state.values[value].value.entity);
+        const std::string& name = take_body ? state.bodies[body].wire.name : state.values[value].value.entity;
+        const std::size_t index = picture.names.size();
+        picture.names.emplace_back(name);
+        if (take_body) {
+            picture.body_entity.push_back(index);
+            picture.positions.insert_or_assign(name,
+                                               dequantize_vec3(state.bodies[body].wire.translation, position_step));
+            ++body;
+        }
+        while (value < state.values.size() && state.values[value].value.entity == name) {
+            picture.value_entity.push_back(index);
+            ++value;
+        }
+        InterestEntity entity;
+        if (const auto found = world.find_by_name(name); found.has_value()) {
+            if (const auto* owner = world.try_get<const engine_api::NetPrivateTo>(*found)) {
+                entity.private_to = owner->client_id;
+                picture.private_names[owner->client_id].emplace_back(name);
+            }
+            const auto* zone = world.try_get<const engine_api::NetInterestZone>(*found);
+            if (zone != nullptr) {
+                const auto* transform = world.try_get<const engine_api::Transform>(*found);
+                const coresdk_math::Vec3 at = transform == nullptr ? coresdk_math::Vec3{} : transform->translation;
+                entity.zoned = ZonedPlace{.at = {.zone = zone->zone, .position = at},
+                                          .zone_wide = world.has<engine_api::NetZoneWide>(*found)};
+                picture.positions.try_emplace(name, at);
+            }
+        }
+        picture.entities.push_back(entity);
+    }
+    return picture;
+}
+
+std::map<std::uint32_t, Viewer> viewers_of(World& world) {
+    std::map<std::uint32_t, Viewer> viewers;
+    world.for_each_named_in_name_order<const engine_api::NetViewer, const engine_api::NetInterestZone,
+                                       const engine_api::Transform>(
+        [&](engine_api::Entity entity, const engine_api::NetViewer& viewer, const engine_api::NetInterestZone& zone,
+            const engine_api::Transform& transform) {
+            if (!world.has<engine_api::RetiredEntity>(entity)) {
+                viewers.try_emplace(viewer.client_id, Viewer{.name = std::string(*world.name_of(entity)),
+                                                             .zone = zone.zone,
+                                                             .position = transform.translation});
+            }
+        });
+    return viewers;
+}
+
 // Sets NetCommandSender for one command, also when the command throws.
 class SenderScope {
 public:
@@ -143,7 +221,8 @@ NetServer::NetServer(const ServerConfig& config, std::unique_ptr<engine_net::Ser
     : transport_(std::move(transport)),
       limits_(config.limits),
       state_interval_(std::max<std::uint64_t>(config.state_interval_ticks, 1)),
-      goodbye_delay_(config.goodbye_delay_ticks) {}
+      goodbye_delay_(config.goodbye_delay_ticks),
+      send_budget_(config.send_budget_bytes) {}
 
 std::size_t NetServer::client_count() const {
     return static_cast<std::size_t>(
@@ -218,9 +297,11 @@ void NetServer::before_tick(World& world) {
                                        connected->connection, connections_.size()));
                 drop(world, connected->connection, GoodbyeReason::ServerFull);
             } else {
-                connections_.insert_or_assign(
-                    connected->connection,
-                    Connection{.guard = ConnectionGuard(next), .connected_at = next, .received = {}, .encoder = {}});
+                connections_.insert_or_assign(connected->connection, Connection{.guard = ConnectionGuard(next),
+                                                                                .connected_at = next,
+                                                                                .received = {},
+                                                                                .encoder = {},
+                                                                                .seen = {}});
             }
         } else if (const auto* gone = std::get_if<engine_net::ServerDisconnected>(&event)) {
             forget(world, gone->connection);
@@ -269,6 +350,7 @@ void NetServer::before_tick(World& world) {
 }
 
 void NetServer::after_tick(World& world) {
+    snap_replicated_bodies(world);
     ++tick_;
     std::erase_if(closing_, [&](const Closing& closing) {
         if (closing.at_tick > tick_) {
@@ -277,9 +359,12 @@ void NetServer::after_tick(World& world) {
         transport_->disconnect(closing.id);
         return true;
     });
-    if (tick_ % state_interval_ != 0 || client_count() == 0) {
-        return;
+    if (tick_ % state_interval_ == 0 && client_count() > 0) {
+        broadcast(world);
     }
+}
+
+void NetServer::broadcast(World& world) {
     std::size_t oversized = 0;
     const ReplicatedState state = read_replicated_state(world, &oversized);
     if (oversized > 0) {
@@ -290,11 +375,52 @@ void NetServer::after_tick(World& world) {
             oversized, engine_api::max_module_state_bytes, max_state_payload_bytes);
         engine_core::fail_running_script(world, message);
     }
+    const PreparedState prepared = prepare_state(state);
+    const Picture picture = picture_of(world, prepared);
+    const std::map<std::uint32_t, Viewer> viewers = viewers_of(world);
+    const auto* limit = world.try_resource<engine_api::NetInterestRadius>();
+    const std::optional<float> radius = limit == nullptr ? std::nullopt : limit->radius;
+    const InterestGrid grid(picture.entities, radius);
     for (auto& [id, connection] : connections_) {
         if (!connection.joined || transport_->unreliable_backlogged(id)) {
             continue;
         }
-        EncodedState encoded = connection.encoder.encode(state);
+        const auto viewer = viewers.find(id);
+        std::optional<engine_api::ZonePosition> from;
+        SendContext context;
+        context.budget = send_budget_;
+        context.positions = &picture.positions;
+        if (viewer != viewers.end()) {
+            from = engine_api::ZonePosition{.zone = viewer->second.zone, .position = viewer->second.position};
+            context.viewer = viewer->second.position;
+            context.must.insert(viewer->second.name);
+        }
+        if (const auto mine = picture.private_names.find(id); mine != picture.private_names.end()) {
+            context.must.insert(mine->second.begin(), mine->second.end());
+        }
+        const InterestAudience audience =
+            grid.audience(id, from, [&](std::size_t index) { return connection.seen.contains(picture.names[index]); });
+        connection.seen.clear();
+        for (const std::size_t index : audience.zoned_visible) {
+            connection.seen.emplace(picture.names[index]);
+        }
+        StateView view;
+        for (std::size_t index = 0; index < prepared.bodies.size(); ++index) {
+            if (audience.visible[picture.body_entity[index]]) {
+                view.bodies.push_back(&prepared.bodies[index]);
+            }
+        }
+        for (std::size_t index = 0; index < prepared.values.size(); ++index) {
+            if (audience.visible[picture.value_entity[index]]) {
+                view.values.push_back(&prepared.values[index]);
+            }
+        }
+        EncodedState encoded = connection.encoder.encode(view, context);
+        ++send_stats_.broadcasts;
+        send_stats_.full_states += encoded.full ? 1U : 0U;
+        send_stats_.over_budget += encoded.bytes > send_budget_ ? 1U : 0U;
+        send_stats_.held_back += encoded.lists.deferred.size();
+        send_stats_.payload_bytes += encoded.bytes;
         const bool full = encoded.full;
         const std::uint32_t roster = encoded.roster;
         std::vector<StateLists> chunks = split_into_chunks(std::move(encoded));

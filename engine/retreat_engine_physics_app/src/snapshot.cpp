@@ -27,16 +27,20 @@ using engine_api::World;
            (snapshot.world.bodies().static_flags(body) & engine_physics::static_state::retired) != 0;
 }
 
-[[nodiscard]] std::optional<RollbackError> missing_bodies(World& world, const PhysicsSnapshot& snapshot) {
+[[nodiscard]] std::optional<RollbackError> missing_bodies(World& world, const PhysicsSnapshot& snapshot,
+                                                          std::span<const Entity> removed_on_purpose) {
+    const auto on_purpose = [removed_on_purpose](Entity entity) {
+        return std::ranges::any_of(removed_on_purpose, [entity](Entity one) { return one.bits == entity.bits; });
+    };
     std::vector<std::string> names;
     for (const BodyEntry& entry : *snapshot.bodies) {
         const bool gone = !world.is_alive(entry.entity) || !world.has<PhysicsBody>(entry.entity);
-        if (gone && !retired_static(snapshot, entry.body)) {
+        if (gone && !retired_static(snapshot, entry.body) && !on_purpose(entry.entity)) {
             names.push_back(name_in(snapshot.world, entry.body));
         }
     }
     for (const StateEntity& state : snapshot.states) {
-        if (!state.retired && !world.is_alive(state.entity)) {
+        if (!state.retired && !world.is_alive(state.entity) && !on_purpose(state.entity)) {
             names.push_back(state.name);
         }
     }
@@ -129,8 +133,9 @@ PhysicsSnapshot capture_physics(World& world) {
             .named = named_entities(world)};
 }
 
-std::expected<void, RollbackError> restore_physics(World& world, const PhysicsSnapshot& snapshot) {
-    if (auto refused = missing_bodies(world, snapshot)) {
+std::expected<void, RollbackError> restore_physics(World& world, const PhysicsSnapshot& snapshot,
+                                                   std::span<const Entity> removed_on_purpose) {
+    if (auto refused = missing_bodies(world, snapshot, removed_on_purpose)) {
         return std::unexpected(std::move(*refused));
     }
     const std::vector<Entity> made = new_state_entities(world, snapshot);
@@ -149,7 +154,7 @@ std::expected<void, RollbackError> restore_physics(World& world, const PhysicsSn
     auto& scene = world.resource<PhysicsScene>();
     scene.world = snapshot.world;
     scene.bodies = snapshot.bodies;
-    // Retired pieces purged since the capture are gone for good.
+    // Retired pieces purged since the capture, and bodies removed on purpose, are gone for good.
     if (std::ranges::any_of(*snapshot.bodies,
                             [&world](const BodyEntry& entry) { return !world.is_alive(entry.entity); })) {
         std::vector<BodyEntry> alive;
@@ -157,7 +162,8 @@ std::expected<void, RollbackError> restore_physics(World& world, const PhysicsSn
             if (world.is_alive(entry.entity)) {
                 alive.push_back(entry);
             } else {
-                expect_done(world, scene.world.release(entry.body));
+                expect_done(world,
+                            entry.body.is_static() ? scene.world.release(entry.body) : scene.world.remove(entry.body));
             }
         }
         scene.bodies = std::make_shared<const std::vector<BodyEntry>>(std::move(alive));

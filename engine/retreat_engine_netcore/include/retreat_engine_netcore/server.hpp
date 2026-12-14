@@ -15,6 +15,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,17 @@ struct ServerConfig {
     ServerLimits limits;
     // Ticks between a Goodbye and the close, so the Goodbye is sent first.
     std::uint64_t goodbye_delay_ticks = 32;
+    // Bytes of state one broadcast sends a client beyond what must arrive (state_delta.hpp).
+    std::size_t send_budget_bytes = default_send_budget_bytes;
+};
+
+// What the broadcasts did, added over every client.
+struct SendStats {
+    std::uint64_t broadcasts = 0;
+    std::uint64_t full_states = 0;
+    std::uint64_t over_budget = 0;  // broadcasts over the budget: more had to arrive
+    std::uint64_t held_back = 0;    // entities left for a later broadcast
+    std::uint64_t payload_bytes = 0;
 };
 
 // How often the server refused something. Every counter only grows.
@@ -86,6 +98,9 @@ public:
     [[nodiscard]] const ServerStats& stats() const {
         return stats_;
     }
+    [[nodiscard]] const SendStats& send_stats() const {
+        return send_stats_;
+    }
     [[nodiscard]] std::uint64_t late_inputs() const {
         return late_inputs_;
     }
@@ -111,7 +126,8 @@ private:
         ReceivedInputs received;
         bool joined = false;
         DeltaEncoder encoder;
-        std::uint64_t full_served = 0;  // the newest full-state request answered
+        std::set<std::string, std::less<>> seen;  // the zoned entities it was last sent (interest hysteresis)
+        std::uint64_t full_served = 0;            // the newest full-state request answered
     };
     struct BufferedInput {
         std::uint32_t client_id = 0;
@@ -123,6 +139,7 @@ private:
         std::uint64_t at_tick = 0;
     };
 
+    void broadcast(engine_api::World& world);
     void send(engine_net::ConnectionId to, engine_net::Channel channel, const ServerMessage& message);
     void forget(engine_api::World& world, engine_net::ConnectionId id);
     void drop(engine_api::World& world, engine_net::ConnectionId id, GoodbyeReason reason);
@@ -139,6 +156,8 @@ private:
     ServerLimits limits_;
     std::uint64_t state_interval_ = 2;
     std::uint64_t goodbye_delay_ = 32;
+    std::size_t send_budget_ = default_send_budget_bytes;
+    SendStats send_stats_;
     std::uint64_t tick_ = 0;
     std::map<engine_net::ConnectionId, Connection> connections_;
     std::map<std::uint64_t, std::vector<BufferedInput>> buffered_;  // by the tick they run on

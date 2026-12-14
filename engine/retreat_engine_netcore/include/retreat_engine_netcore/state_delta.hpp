@@ -1,12 +1,16 @@
-// Delta encoding of server states (port of net/state_delta.rs without the send budget, priority, quantization and
-// held-back entities, which are task N4). Pure: no World.
+// Delta encoding of server states with a byte budget per client (port of net/state_delta.rs). Pure: no World.
 //
-// - A value (a body's state or a module value) equal to the one listed last is *resting*: it is listed
+// - A value (a body's quantized state or a module value) equal to the one listed last is *resting*: it is listed
 //   listed_unchanged_broadcasts more broadcasts (loss) and then omitted. Omitted means unchanged.
-// - Removals are explicit, repeated as often, and cancelled if the key comes back.
+// - Values are grouped by entity name; an entity is listed or held back as a whole.
+// - Budget: first what must arrive (a full state, an entity new to the client, SendContext::must), then the others
+//   by priority, stopping at the first that does not fit, but always at least one. A held-back entity keeps its old
+//   memory (listed later, never lost) and its name_tag goes in `deferred`, so the client knows it is stale there.
+// - Priority accumulates while an entity waits, 1 / (1 + distance / priority_distance) a broadcast, so far
+//   entities are listed later, never never.
+// - Removals are explicit, repeated, and cancelled if the key comes back.
 // - Every message carries the roster, a fold of the hashes of everything the client should hold. A client whose own
-//   fold differs asks for a full state (Input::full_wanted). Full states go to a joining client and to one that
-//   asked; nothing is periodic.
+//   fold differs asks for a full state (Input::full_wanted). Nothing is periodic.
 // Every client has its own encoder.
 #pragma once
 
@@ -14,7 +18,9 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -24,6 +30,7 @@
 #include "retreat_engine_api/net.hpp"
 #include "retreat_engine_api/net_state.hpp"
 #include "retreat_engine_api/physics_body.hpp"
+#include "retreat_engine_netcore/quantize.hpp"
 
 namespace retreat::engine_netcore {
 
@@ -31,8 +38,12 @@ inline constexpr std::uint32_t listed_unchanged_broadcasts = 3;
 // Payload of one state message (an unreliable datagram holds 1150; the rest is its header).
 inline constexpr std::size_t max_state_payload_bytes = 1100;
 inline constexpr std::size_t max_bodies_per_state_message = 8;
-// Messages one broadcast may be cut into (nothing budgets a broadcast yet: task N4).
+// Messages one broadcast may be cut into (what must arrive is not bounded by the budget).
 inline constexpr std::size_t max_state_chunks = 4096;
+// Bytes one broadcast sends a client beyond what must arrive.
+inline constexpr std::size_t default_send_budget_bytes = 2400;
+// Distance (m) at which an entity gains half as much priority per broadcast as one at the viewer.
+inline constexpr float priority_distance = 10.0F;
 inline constexpr float position_tolerance = 1e-3F;
 inline constexpr float velocity_tolerance = 1e-2F;
 
@@ -54,17 +65,37 @@ struct ReplicatedState {
     std::vector<engine_api::NetValue> values;
 };
 
-// A body as a message lists it: its description (shape and synced kinds) only when the client may not know it.
-struct SentBody {
-    BodyState state;
-    bool with_shape = true;
+// What a body is: sent when a client first gets it or it changed.
+struct BodyShape {
+    engine_api::PhysicsBody description;
+    engine_api::Replicated synced;
 };
 
+// A body as a message lists it: quantized, its shape only when the client may not know it.
+struct SentBody {
+    std::string name;
+    std::optional<BodyShape> shape;
+    WireVec3 translation{};
+    WireRotation rotation{};
+    WireVec3 linear_velocity{};
+    WireVec3 angular_velocity{};
+    bool sleeping = false;
+};
+
+// The wire form of a body state (with its shape), and the state it stands for.
+[[nodiscard]] SentBody quantize_body(const BodyState& body);
+[[nodiscard]] BodyState dequantize_body(const SentBody& body, const BodyShape& shape);
+
+// The 16-bit tag of an entity name in a message's `deferred` list. Two names may share one; the client then leaves
+// both out of one comparison.
+[[nodiscard]] std::uint16_t name_tag(std::string_view name);
+
 struct RemovedKey {
-    enum class Kind : std::uint8_t { Body = 1, Value = 2 };
+    // Entity: the body and every value of it.
+    enum class Kind : std::uint8_t { Entity = 1, Body = 2, Value = 3 };
     Kind kind = Kind::Body;
     std::string entity;
-    std::string id;  // empty for a body
+    std::string id;  // empty except for a value
 
     [[nodiscard]] auto operator<=>(const RemovedKey&) const = default;
 };
@@ -74,12 +105,14 @@ struct StateLists {
     std::vector<SentBody> bodies;
     std::vector<engine_api::NetValue> values;
     std::vector<RemovedKey> removed;
+    std::vector<std::uint16_t> deferred;  // name_tags of held-back entities
 };
 
 struct EncodedState {
     bool full = false;
     std::uint32_t roster = 0;
     StateLists lists{};
+    std::size_t bytes = 0;  // of the lists, as the budget counts them (not on the wire)
 };
 
 void write_sent_body(engine_api::ByteWriter& writer, const SentBody& body);
@@ -89,13 +122,59 @@ void write_net_value(engine_api::ByteWriter& writer, const engine_api::NetValue&
 void write_removed_key(engine_api::ByteWriter& writer, const RemovedKey& key);
 [[nodiscard]] RemovedKey read_removed_key(engine_api::ByteReader& reader);
 
+// A body or value of one broadcast, quantized and measured once for every client.
+struct PreparedBody {
+    SentBody wire;  // with its shape
+    std::size_t size = 0;
+    std::size_t shape_size = 0;
+    std::uint64_t hash = 0;  // of the whole wire body
+    std::uint64_t shape_hash = 0;
+};
+
+struct PreparedValue {
+    engine_api::NetValue value;
+    std::size_t size = 0;
+    std::uint64_t hash = 0;
+};
+
+[[nodiscard]] PreparedBody prepare_body(const BodyState& body);
+[[nodiscard]] PreparedValue prepare_value(const engine_api::NetValue& value);
+
+// One broadcast's world: bodies sorted by name, values by (entity, id).
+struct PreparedState {
+    std::vector<PreparedBody> bodies;
+    std::vector<PreparedValue> values;
+};
+
+[[nodiscard]] PreparedState prepare_state(const ReplicatedState& state);
+
+// What one client may see of a broadcast, pointing into its PreparedState; sorted like it.
+struct StateView {
+    std::vector<const PreparedBody*> bodies;
+    std::vector<const PreparedValue*> values;
+};
+
+[[nodiscard]] StateView whole_view(const PreparedState& state);
+
+// How one client's broadcast is chosen.
+struct SendContext {
+    std::size_t budget = default_send_budget_bytes;
+    // Where the client sees from, if anywhere.
+    std::optional<coresdk_math::Vec3> viewer;
+    // Listed whenever changed, whatever the budget: the client's own character and its private entities. The names
+    // point into the server's picture of the world.
+    std::set<std::string_view> must;
+    // Where entities are (priority by distance), owned by the caller; one without a position counts as near.
+    const std::map<std::string, coresdk_math::Vec3, std::less<>>* positions = nullptr;
+};
+
 class DeltaEncoder {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
 public:
     // The next broadcast is a full state. The first broadcast always is.
     void request_full_state() {
         force_full_ = true;
     }
-    [[nodiscard]] EncodedState encode(const ReplicatedState& state);
+    [[nodiscard]] EncodedState encode(const StateView& view, const SendContext& context);
 
 private:
     struct Remembered {
@@ -104,14 +183,24 @@ private:
         std::uint32_t unchanged = 0;
         std::uint64_t seen = 0;
     };
-    using Key = std::pair<std::string, std::string>;  // entity, id (empty for the body)
+    // Why one key is listed: the client has nothing of it, it changed, loss guard, or resting (omitted).
+    enum class Need : std::uint8_t { New, Changed, Guard, Rest };
+    struct EntityPlan;
+    using Memory = std::map<std::string, Remembered, std::less<>>;
 
-    // True when the value must be listed; updates the memory and the roster.
-    bool note(const Key& key, std::uint64_t hash, std::uint64_t shape_hash, bool& shape_changed);
+    [[nodiscard]] std::vector<EntityPlan> plan(const StateView& view, const SendContext& context, bool full) const;
+    [[nodiscard]] std::vector<bool> choose(const std::vector<EntityPlan>& plans, const SendContext& context);
+    void commit(const EntityPlan& entity, bool listed, EncodedState& encoded);
+    void remember(Memory& memory, const std::string& key, Need need, bool listed, std::uint64_t hash,
+                  std::uint64_t shape_hash);
+    void forget_gone_keys();
+    [[nodiscard]] static Need need_of(const Remembered* memory, std::uint64_t hash);
 
-    std::map<Key, Remembered> remembered_;
-    std::map<RemovedKey, std::uint32_t> removals_;  // with how many more broadcasts carry them
-    std::uint64_t roster_ = 0;                      // XOR of the remembered hashes
+    Memory bodies_;                                       // by entity name
+    std::map<std::string, Memory, std::less<>> values_;   // by entity, id
+    std::map<std::string, float, std::less<>> priority_;  // of entities waiting to be listed
+    std::map<RemovedKey, std::uint32_t> removals_;        // with how many more broadcasts carry them
+    std::uint64_t roster_ = 0;                            // XOR of the remembered hashes
     std::uint64_t broadcasts_ = 0;
     bool force_full_ = false;
 };
@@ -121,6 +210,8 @@ private:
 
 struct Assembled {
     ReplicatedState state;
+    // Entities whose values are older than the tick (held back by the server's budget).
+    std::set<std::string, std::less<>> stale;
     bool in_step = true;  // the client holds what the roster says; false asks for a full state
 };
 
@@ -134,7 +225,15 @@ public:
     }
 
 private:
-    std::map<std::string, std::pair<BodyState, std::uint64_t>> bodies_;
+    struct Held {
+        BodyShape shape;
+        BodyState state;
+        std::uint64_t hash = 0;
+    };
+
+    void remove(const RemovedKey& key);
+
+    std::map<std::string, Held, std::less<>> bodies_;
     std::map<std::pair<std::string, std::string>, std::pair<engine_api::NetValue, std::uint64_t>> values_;
     std::uint64_t roster_ = 0;
     std::optional<std::uint64_t> newest_tick_;

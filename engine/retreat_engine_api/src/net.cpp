@@ -2,6 +2,8 @@
 
 #include <format>
 
+#include "retreat_engine_api/net_interest.hpp"
+
 namespace retreat::engine_api {
 namespace {
 
@@ -64,6 +66,7 @@ void add_net_contract(App& app) {
     world.init_resource<NetIdentity>();
     world.init_resource<NetPlayerIds>();
     world.init_resource<NetInputQueue>();
+    register_net_state<NetServerDriven>(world);
     world.init_resource<TickMessages<NetClientJoined>>();
     world.init_resource<TickMessages<NetClientLeft>>();
     world.init_resource<TickMessages<NetClientRejoined>>();

@@ -637,7 +637,7 @@ Namespace `retreat::engine_net`. It replaces the spike; where it differs from th
 - **Interfaces** (`transport.hpp`): `ServerTransport` / `ClientTransport` as in Rust (non-blocking `poll` and `send`, connection ids, events connected / packet / disconnected with a `CloseReason`, `disconnect`, `close`, `DeferredClientTransport`). After `disconnect(id)` nothing more is reported about that id. `unreliable_backlogged` is checked once per broadcast; `send` returns `Sent`, `NotConnected` or `TooLarge`; `stats()` counts bytes, oversize sends and dropped receives.
 - **Channels are named by delivery**, not by content: `Unreliable` (unordered, `maxPacketLifeTime` 100 ms) and `Reliable` (ordered). **N2-N5 send what the Rust build sent over datagrams (Hello, Input, Timing, State) on `Unreliable`**; its resend rules already assume loss.
 - **Message limits** (`max_message_bytes`, the one source): unreliable 1150 bytes (one SCTP packet; a fragmented message is lost if any fragment is, spike N; state chunks stay at 1100 of payload), reliable 64 KiB. A bigger send is refused and counted; a bigger reliable receive closes the connection. Queued receives are bounded: 4 MiB of reliable messages a connection, and 16 messages / 64 KiB before both channels are open.
-- **Wire** (`wire.hpp`): one version byte (`wire_version` 14, the Rust build's 13 plus one: the encodings differ; task N3 raised it to 15, see "C++ network replication and prediction"), then fixed field order; integers as varints (signed zigzag), `f32` as 4 little-endian bytes, strings UTF-8 with a length. Overlong varints, booleans other than 0/1, invalid UTF-8, lengths beyond the message and leftover bytes are errors naming the field and offset. Message types arrive with N2-N5.
+- **Wire** (`wire.hpp`): one version byte (`wire_version` 14, the Rust build's 13 plus one: the encodings differ; task N3 raised it to 15, see "C++ network replication and prediction", and N4 to 16), then fixed field order; integers as varints (signed zigzag), `f32` as 4 little-endian bytes, strings UTF-8 with a length. Overlong varints, booleans other than 0/1, invalid UTF-8, lengths beyond the message and leftover bytes are errors naming the field and offset. Message types arrive with N2-N5.
 - **Stale state** (`state_gate.hpp`, `NewestTickGate`): a receiver applies only a tick newer than the newest it has applied. A transport can deliver queued state seconds late after an outage. N3 folds this into its state assembler (which keeps chunks per tick).
 - **Liveness** (`liveness.hpp`): a single 0 byte on the unreliable channel after 500 ms of quiet (swallowed by the transport, so no game message may be that byte: `wire_version` is never 0); 30 s of silence closes (`idle_timeout_ms`), and a gap in our own polling is not counted as their silence. SCTP: `maxRetransmitAttempts` 30, `maxRetransmitTimeout` 2000 ms.
 - **Signaling is separate from the transport:** `WebRtcServer::accept_offer(sdp)` (any thread) returns the answer; `SignalingHttpServer` serves it as `POST /rtc` (plain HTTP, 16 KiB offers, only `Content-Type: application/sdp`, so another web page cannot post one without a preflight that is never granted; optional static `web_root`; destroy it before the `WebRtcServer`). The native client signals over `http://` only (no TLS in the build: N6 must add it for a relay on an https website). The server limits connections (64), pending handshakes (16) and handshake time (10 s); a client told the server is busy (503) asks again until its handshake times out, so many players joining at once all get in. One UDP port for all clients. **Task N6 decided the LAN server serves page and signaling over plain HTTP** (this replaces "the LAN server keeps serving the page over HTTPS" below): such a LAN page is not a secure context, so it gets WebGL2 and no art cache.
@@ -760,22 +760,22 @@ queue during a replay are set aside. A kept contact cache is dropped only when a
 **`state.hash` includes replicated values** (entity, id, version, data) after the bodies. The scene hashes of
 `cpp_character`, `cpp_stairs` and `stepping_test` were re-recorded for this (stepping and ground are now values).
 
-**Wire, version 15** (Rust 13, N2 14). Same messages and field order as Rust; the encoding is the fixed layout of
+**Wire, version 16** (Rust 13, N2 14, N3 15). Same messages as Rust; the encoding is the fixed layout of
 "C++ network transport", not postcard.
 
-| Message | Rust (13) | C++ (15) |
+| Message | Rust (13) | C++ (16) |
 |---|---|---|
 | Hello | nonce, token | nonce (u64), token, resume_of (N2) |
 | Input | tick, newest, entries{seq, tick, lines}, full_wanted | same |
 | Welcome | nonce, client_id, tick | same |
 | Timing | slack, oldest_tick | N5 |
 | Goodbye | none | reason (N2) |
-| State | tick, input_tick, inputs_received, full, roster, chunk, chunks, bodies, states, removed, deferred | tick, input_tick, inputs_received, full, roster, chunk, chunks, removed, bodies, values; no deferred (N4) |
-| Body | name, shape and synced kinds when new, position in 1/4096 m, smallest-three rotation, velocities in 1/1024, sleeping | name, the same optional shape, full `f32` pose and velocities (N4 quantizes), sleeping |
+| State | tick, input_tick, inputs_received, full, roster, chunk, chunks, bodies, states, removed, deferred | tick, input_tick, inputs_received, full, roster, chunk, chunks, removed, deferred, bodies, values |
+| Body | name, shape and synced kinds when new, position in 1/4096 m, smallest-three rotation, velocities in 1/1024, sleeping | the same: varint units; rotation is a tag byte (0 identity, 1-4 left-out component) and three varints |
+| Removed key | entity, body or value | the same, kind byte 1, 2, 3 |
 | Module value | entity, id, version, data | same |
 
-**Not here:** send budget, priority, quantization and wire-step snapping, private state, interest, server-driven
-entities (N4); lag compensation, pacing (a client that falls behind gets late inputs: 44 of about 700 in the
+**Not here:** lag compensation, pacing (a client that falls behind gets late inputs: 44 of about 700 in the
 `boxes` scenario's native client, a debug build that draws), tick time, bots (N5).
 
 **Proof.** `retreat_engine_netcore_test`: `replication_test.cpp` (ports of `net_harness.rs`, under latency, jitter and
@@ -784,7 +784,37 @@ loss, converging to equal `state.hash`) and `net_state_test.cpp` (ports of `net_
 plus a walker: server, native and browser client print the same bodies; pictures `cpp_net_boxes_native` in
 `target/snapshots/cpp/`, `cpp_net_boxes_browser` in `target/snapshots/web_cpp_net/`). Not ported: the Rust
 `preset_players`, `players` (module not ported) and the combat half of `walkers`.
-Commands added: `net.bodies`, `net.states`, `net.remove`, `assert.net_corrections_at_most`. The sandbox now allows
+Commands added: `net.bodies`, `net.states`, `net.remove`, `assert.net_corrections_at_most`.
+
+## C++ network budget, interest and server-driven entities
+
+Task N4, 2026-12-14: the Rust rules of "Send budget and quantization", "Private state", "Interest by area and
+distance" and "Server-driven entities" above, on N3's replication. Where this differs from them, this wins. Opus
+advisor reviewed the design.
+
+**Where.** Contract: `net_interest.hpp` (`NetInterestZone`, `NetViewer`, `NetZoneWide`, `NetInterestRadius`,
+`NetServerDriven`, `is_interesting`), `NetPrivateTo` in `net_state.hpp`. Netcore: `quantize.hpp`,
+`interest_grid.hpp`, `state_delta.hpp` (budget, priority, held back), `replicated.hpp` (snapping, server-driven
+apply). `ServerConfig::send_budget_bytes` (2400). `net.stats` adds `net-send ...` (server) and `net-receive ...`
+(client).
+
+**Same numbers as Rust, bit for bit:** `quantization.json` and `interest.json` are tests (`golden_test.cpp`, all
+presets). The quaternion length is summed left to right and normalized by the reciprocal; that order is the one
+that reproduces Rust's bits.
+
+**Differences from Rust.**
+- Snapping compares bits (Rust `==` left a -0.0 coordinate, which hashes differently from the +0.0 the wire carries).
+- A state's removed keys and deferred tags are split over chunks too (Rust put all in the first).
+- A client that despawns a server-driven entity outside a rewind remembers it and passes it to `restore_physics`
+  (`removed_on_purpose`): otherwise every older snapshot refused the next correction.
+- Bots (`takes_server_values`) are not ported yet (N5).
+
+**Proof.** `retreat_engine_netcore_test`: `state_delta_test.cpp` (all ten `state_delta/tests.rs`),
+`interest_test.cpp` (the seven `net_interest.rs` cases, two of them merged; `net_module_state.rs`
+`private_state_reaches_only_its_client...`; 30 moving boxes converging to equal `state.hash` with a 200-byte budget,
+latency, jitter and 5% loss; the `interest_grid.rs` property test against the per-entity rule). `cpp_net_game`
+scenarios `join` and `boxes` pass native and browser. The reference `players`, `preset_players` and `walkers`
+scenarios need unported modules and combat (N5, R6). The sandbox now allows
 clients `physics.spawn_box` and `physics.push`, and replicates its counter and walker.
 
 ## C++ UI
