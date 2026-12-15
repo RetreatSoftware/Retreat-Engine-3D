@@ -56,6 +56,39 @@ TEST(Stepping, ACharacterClimbsAStaircaseAndWalksBackDownOnTheGround) {
     EXPECT_NEAR(h.position("hero").y, 0.9F, 0.05F);
 }
 
+// The Arena's graybox staircase (ten 0.1 risers, tread 0.6) at its sprint speed: the risers must not hold the
+// character back more than they do in the frozen Rust build. Speculative contacts that reached the riser's edge a
+// whole tick early once slowed it on every step.
+TEST(Stepping, AStaircaseDoesNotSlowASprintingCharacter) {
+    Harness h;
+    for (int i = 0; i < 10; ++i) {
+        const float height = 0.1F * static_cast<float>(i + 1);
+        h.ok("physics.spawn_wall step_" + std::to_string(i) + " " +
+             std::to_string(0.3F + (0.6F * static_cast<float>(i))) + " " + std::to_string(height * 0.5F) + " 0 0.6 " +
+             std::to_string(height) + " 4");
+    }
+    h.ok("physics.spawn_wall platform 9 0.5 0 6 1 4");
+    h.ground();
+    h.ok("physics.spawn_character hero -1.5 0.61 0 0.25 0.35");
+    h.ok("physics.set_stepping hero 0.35 45");
+    h.ticks(10);
+    constexpr float speed = 9.0F;
+    constexpr float per_tick = speed / 64.0F;
+    float slowest = per_tick;
+    float before = h.position("hero").x;
+    for (int tick = 0; tick < 70; ++tick) {
+        walk(h, speed, 1);
+        const float now = h.position("hero").x;
+        slowest = coresdk_math::min_of(slowest, now - before);
+        before = now;
+    }
+    // The one tick that runs into a riser's edge before stepping lifts the body is deflected up the edge: it keeps
+    // at least cos^2 of the steepest walkable angle (45 degrees) of its distance, as in the frozen Rust build.
+    EXPECT_GE(slowest, per_tick * 0.5F);
+    EXPECT_GT(before, -1.5F + (per_tick * 70.0F * 0.95F));
+    h.ok("assert.grounded hero true");
+}
+
 TEST(Stepping, ALedgeHigherThanAStepStopsTheCharacter) {
     Harness h;
     h.ok("physics.spawn_wall ledge 3 0.4 0 2 0.8 2");

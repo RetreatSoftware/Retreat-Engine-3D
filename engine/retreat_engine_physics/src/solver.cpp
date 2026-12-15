@@ -22,6 +22,12 @@ using coresdk_math::Vec3;
 
 constexpr float substep_seconds = tick_seconds / static_cast<float>(solver_substeps);
 constexpr float two_pi = 6.28318530717959F;
+// A contact normal with no more height than this is level: a wall's.
+constexpr float level_normal = 0.01F;
+// A contact normal this close to a box's axis is a face's; any other is an edge's or a corner's.
+constexpr float face_normal = 0.999F;
+// A character moving more than this share of its radius in a tick is fast (Rapier's threshold for its sweeps).
+constexpr float fast_share_of_radius = 0.5F;
 
 struct Softness {
     float bias_rate = 0.0F;
@@ -266,6 +272,54 @@ struct Surface {
     return !id.is_static() && !store.moving(id).asleep;
 }
 
+// Whether a normal in a box's own frame is (nearly) that of one of its faces.
+[[nodiscard]] bool is_face_direction(Vec3 local) {
+    using coresdk_math::abs_of;
+    using coresdk_math::max_of;
+    return max_of(abs_of(local.x), max_of(abs_of(local.y), abs_of(local.z))) > face_normal;
+}
+
+// True for a speculative contact of a walking character with the rounded edge of a box below it (the contact pushes
+// up as well as aside) that is still farther than the base contact margin. Such a contact is not solved: its flat
+// plane at the nearest point is stricter than the edge, so it would turn the character up and slow it before the
+// stepping ever saw the riser. The frozen Rust build (Rapier: prediction distance 0.02 m, continuous collision only
+// for a body moving more than half its radius a tick) has no contact there either. Faces and level contacts (walls),
+// and every contact of a faster character (a dash, a shove), are solved.
+[[nodiscard]] bool passes_over(const BodyStore& store, const Contact& contact, std::span<const State> states) {
+    const bool first_is_static = contact.first.is_static();
+    if (first_is_static == contact.second.is_static()) {
+        return false;
+    }
+    const BodyId moving = first_is_static ? contact.second : contact.first;
+    const BodyId fixed = first_is_static ? contact.first : contact.second;
+    const MovingBody& body = store.moving(moving);
+    // The contact's normal points from its first body to its second.
+    const float upwards = first_is_static ? contact.normal.y : -contact.normal.y;
+    const StaticBody& target = store.static_body(fixed);
+    if (body.kind != BodyKind::Character || target.shape.type != ShapeType::Cuboid || !(upwards > level_normal) ||
+        is_face_direction(coresdk_math::inverse_rotate(target.rotation, contact.normal))) {
+        return false;
+    }
+    if (length(states[moving.index()].linear) * tick_seconds > body.shape.radius * fast_share_of_radius) {
+        return false;
+    }
+    const float margin = BroadPhaseSettings{}.contact_margin;
+    for (int i = 0; i < contact.count; ++i) {
+        if (!(contact.points[static_cast<std::size_t>(i)].point.separation > margin)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void forget_impulses(Contact& contact) {
+    for (int i = 0; i < contact.count; ++i) {
+        CachedPoint& cached = contact.points[static_cast<std::size_t>(i)];
+        cached.normal_impulse = 0.0F;
+        cached.friction_impulse = {};
+    }
+}
+
 void run_substeps(std::vector<State>& states, std::vector<Constraint>& constraints) {
     for (int substep = 0; substep < solver_substeps; ++substep) {
         for (State& state : states) {
@@ -352,9 +406,13 @@ SolveResult solve(BodyStore& store, std::span<Contact> contacts, std::span<const
     std::vector<Constraint> constraints;
     constraints.reserve(contacts.size());
     for (std::size_t index = 0; index < contacts.size(); ++index) {
-        const Contact& contact = contacts[index];
+        Contact& contact = contacts[index];
         // Islands are awake or asleep as a whole, so the second body of an awake first one is awake or static.
         if (is_awake(store, contact.first) || is_awake(store, contact.second)) {
+            if (passes_over(store, contact, states)) {
+                forget_impulses(contact);
+                continue;
+            }
             constraints.push_back(prepare(store, contact, index, states));
         }
     }

@@ -378,6 +378,12 @@ whole physics state as one value: **a copy is a snapshot**, assigning it back re
   covered is swept against fixed bodies only and loses the motion that would carry it into one (it still slides on
   floors and along walls); velocity unchanged, no state. Limits: moving bodies are not
   swept against, and a teleport past a wall's middle comes out on the far side.
+- **A walking character gets no early contact with a box edge** (`passes_over` in `solver.cpp`, fix of task A1, 2026-12-15): a speculative
+  contact of a Character with the edge or corner of a static box below it is not solved while it is farther than the base `contact_margin`
+  (0.02, Rapier's prediction distance) and the character moves at most half its radius in the tick (Rapier's threshold for CCD). The speed
+  part of the margin made the solver turn a walking character up the edge's flat tangent plane one tick before the stepping saw the riser,
+  so every riser slowed it (the Arena's stairs: about 2.5 m behind the Rust build; now within 0.02 m). Faces, level contacts and faster
+  characters are solved as before; no golden changed.
 - **Commands** (`retreat_engine_physics_cmd`, `install_physics_commands`): `PhysicsScene { World }`, system `physics.step` after the script
   line, `physics.spawn_box|spawn_wall|spawn_character|set_velocity|set_intangible|raycast`, `assert.ray_hit|ray_miss|ball_cast_hit|arc_hits`
   with the Rust ids and messages. Bodies are keyed by name in the world; no entities until P5. Checked by `scripts/verify/cpp_casts.cmds`.
