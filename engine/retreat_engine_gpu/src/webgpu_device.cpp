@@ -733,7 +733,9 @@ public:
         // A hung GPU never calls back: give up, and tell whoever waits for the picture.
         if (!wait(future, read_timeout_ms_)) {
             if (const auto call = std::exchange(*pending, nullptr)) {
-                call(Pixels{.error = std::format("the GPU did not return the picture within {} ms", read_timeout_ms_)});
+                Pixels late{.error = std::format("the GPU did not return the picture within {} ms", read_timeout_ms_)};
+                errors_->add(late.error);  // like a failed read: the device's error says so, not only the picture
+                call(std::move(late));
             }
         }
 #endif
