@@ -16,6 +16,26 @@ endif()
 target_link_libraries(retreat_engine_platform
     PUBLIC retreat_engine_core retreat_engine_gpu retreat_engine_render retreat_engine_netcore retreat_engine_input retreat_engine_ui retreat_engine_assets retreat_engine_animation retreat_engine_visuals PRIVATE retreat_engine_audio SDL3::SDL3 ${site_library})
 
+# What every game executable needs (task F1, 2026-12-15; the sandbox app and the games Forge generates call it):
+# `retreat_engine_game_app(<target> <assets folder>)` links the platform layer, applies the compile options, copies the GPU
+# runtime and the assets beside the executable (the app reads `assets/` there; RETREAT_ASSET_ROOT overrides the folder
+# holding it; the web build copies the same folder, build_web_cpp.mjs) and sets the web page's link flags.
+function(retreat_engine_game_app target assets)
+    target_link_libraries(${target} PRIVATE retreat_engine_platform)
+    retreat_apply_options(${target})
+    retreat_copy_gpu_runtime(${target})
+    if(NOT EMSCRIPTEN)
+        # A target, not POST_BUILD: a changed asset is copied even when nothing relinks.
+        add_custom_target(${target}_assets ALL
+            COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${assets}" "$<TARGET_FILE_DIR:${target}>/assets"
+            VERBATIM)
+        add_dependencies(${target} ${target}_assets)
+    else()
+        # A page, not a node program (the other targets' tests run under node).
+        target_link_options(${target} PRIVATE -sENVIRONMENT=web -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2)
+    endif()
+endfunction()
+
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_platform tests/snapshot_name_test.cpp tests/host_test.cpp tests/sdl_input_test.cpp)
     if(NOT EMSCRIPTEN)

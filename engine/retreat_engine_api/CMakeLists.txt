@@ -10,6 +10,14 @@ retreat_add_library(retreat_engine_api
     src/game_camera.cpp src/animation_playback.cpp src/net_state.cpp src/predicted_spawn.cpp src/net_interest.cpp
     src/art_zones.cpp src/visuals.cpp)
 target_link_libraries(retreat_engine_api PUBLIC EnTT::EnTT retreat_coresdk_rng retreat_coresdk_math)
+# The API version: one line in engine_api_version.txt (Retreat-Forge reads the file itself), written into a header.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/engine_api_version.txt" RETREAT_ENGINE_API_VERSION LIMIT_COUNT 1)
+if(NOT RETREAT_ENGINE_API_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "engine_api_version.txt must hold one line <major>.<minor>.<patch>, got '${RETREAT_ENGINE_API_VERSION}'")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine_api_version.txt")
+configure_file(version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/retreat_engine_api/version.hpp" @ONLY)
+target_include_directories(retreat_engine_api PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(RETREAT_ENGINE_BUILD_TESTS)
     find_package(nlohmann_json CONFIG REQUIRED)
     retreat_add_test(retreat_engine_api
@@ -18,7 +26,7 @@ if(RETREAT_ENGINE_BUILD_TESTS)
         tests/command_line_test.cpp tests/command_args_test.cpp tests/command_registry_test.cpp
         tests/simulation_rng_test.cpp tests/sound_test.cpp tests/net_test.cpp tests/input_contract_test.cpp
         tests/ui_golden_test.cpp tests/ui_grid_test.cpp tests/ui_rules_test.cpp tests/visuals_test.cpp
-        tests/net_state_test.cpp)
+        tests/net_state_test.cpp tests/version_test.cpp)
     target_link_libraries(retreat_engine_api_test PRIVATE nlohmann_json::nlohmann_json)
     # Golden files captured from the frozen Rust build (task G); the tests name them.
     set(golden_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../migration/reference/values")

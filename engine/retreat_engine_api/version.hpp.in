@@ -1,0 +1,15 @@
+// Generated from version.hpp.in by retreat_engine_api/CMakeLists.txt out of engine_api_version.txt. Do not edit.
+//
+// The version of the engine API: what a module's `module.json` `engine_api` requirement is checked against. Rust took it
+// from the `retreat_engine_api` package version (0.1.0); C++ has no package version, so `engine_api_version.txt` (one
+// line, `<major>.<minor>.<patch>`) is the one source. Retreat-Forge reads that file from the pinned engine checkout and
+// passes it to the module resolver; a game or test may parse `engine_api_version_text` the same way.
+#pragma once
+
+#include <string_view>
+
+namespace retreat::engine_api {
+
+inline constexpr std::string_view engine_api_version_text = "@RETREAT_ENGINE_API_VERSION@";
+
+}  // namespace retreat::engine_api
