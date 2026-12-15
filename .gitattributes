@@ -1,3 +1,8 @@
-*.pin text eol=lf
+# LF in every working tree (task Q3): the PC's core.autocrlf=true checked C++ out as CRLF in the check queue's clones,
+# where clang-format disagrees with an LF file (raw string literals). Later lines override (`-text`: bytes as stored).
+* text=auto eol=lf
+# cmd.exe misreads batch files with Unix line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
 # Saved documents are compared byte for byte (engine/retreat_engine_store tests): never change line endings.
 engine/retreat_engine_store/tests/data/** -text

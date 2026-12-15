@@ -4,7 +4,7 @@
 // stays warm between batches.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const GIT_START_ATTEMPTS = 4;
@@ -123,7 +123,23 @@ export function mergeSubmissions(workPath, entries) {
     if (!unmerged) throw new Error(`git merge of ${submissionRef(entry.id)} failed without a conflict in ${workPath}: ${error || "no message"}`);
     conflicts.push(entry);
   }
+  refreshStaleLineEndings(workPath);
   return { merged, conflicts };
+}
+
+/**
+ * Checks out again every file that is CRLF on disk although its attributes say `eol=lf` (migration task Q3).
+ * Git never rewrites an unchanged file, so a clone made before a repository's `.gitattributes` kept CRLF, and
+ * the check saw other bytes than a fresh checkout. Costs nothing once the clone is LF.
+ */
+export function refreshStaleLineEndings(workPath) {
+  const stale = git(["ls-files", "--eol", "-z"], workPath).output
+    .split("\0")
+    .filter((line) => /^i\/lf\s+w\/(crlf|mixed)\s+attr\/.*eol=lf/.test(line))
+    .map((line) => line.slice(line.indexOf("\t") + 1));
+  if (stale.length === 0) return;
+  for (const file of stale) rmSync(join(workPath, file), { force: true });
+  git(["reset", "--quiet", "--hard", "HEAD"], workPath);
 }
 
 /**
