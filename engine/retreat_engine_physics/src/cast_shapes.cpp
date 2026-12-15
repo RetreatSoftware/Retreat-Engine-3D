@@ -28,6 +28,17 @@ constexpr int max_advance_steps = 64;
 constexpr float graze_distance = 0.01F;
 // How far apart surfaces may be for the contact point of a finished cast.
 constexpr float contact_point_margin = 0.01F;
+// Surfaces overlapping by no more than this only touch: the float error of a cast that stopped against one.
+constexpr float penetration_slop = 2e-5F;
+// A direction with no more than this part towards the target does not close on it.
+constexpr float closing_tolerance = 1e-6F;
+
+// True for a cast that starts against its target without overlapping it and does not move towards it: it can never
+// get into a convex target, so it does not hit it (the Rust build's parry cast). `gap` is the distance of the
+// surfaces, `outward` the direction from the target to the mover.
+[[nodiscard]] bool touches_without_closing(float gap, Vec3 direction, Vec3 outward) {
+    return gap >= -penetration_slop && dot(direction, outward) >= -closing_tolerance;
+}
 
 void keep_smaller(std::optional<float>& best, std::optional<float> t) {
     if (t.has_value() && (!best.has_value() || *t < *best)) {
@@ -218,14 +229,24 @@ struct Separation {
     std::optional<float> distance;
     if (target.shape.type == ShapeType::Cuboid) {
         const Vec3 local = inverse_rotate(target.rotation, origin - target.center);
-        if (length(local - clamp_to_box(local, target.shape.half)) <= radius + touch_distance) {
+        const Vec3 away = local - clamp_to_box(local, target.shape.half);  // zero with the center inside
+        if (length(away) <= radius + touch_distance) {
+            if (length_squared(away) > 0.0F &&
+                touches_without_closing(length(away) - radius, direction,
+                                        rotate(target.rotation, normalize_or(away, {})))) {
+                return std::nullopt;
+            }
             return touch_of(moving, target, direction, 0.0F, {});
         }
         distance = ray_rounded_box(local, inverse_rotate(target.rotation, direction), target.shape.half, radius);
     } else {
         const Core core = core_of(target);
         const float reach = core.radius + radius;
-        if (length(origin - closest_on_segment(origin, core.start, core.end)) <= reach + touch_distance) {
+        const Vec3 away = origin - closest_on_segment(origin, core.start, core.end);
+        if (length(away) <= reach + touch_distance) {
+            if (touches_without_closing(length(away) - reach, direction, normalize_or(away, {}))) {
+                return std::nullopt;
+            }
             return touch_of(moving, target, direction, 0.0F, {});
         }
         distance = ray_capsule(origin, direction, core.start, core.end, reach);
@@ -269,6 +290,11 @@ struct Separation {
         }
         const float start = dot(offset, axis);
         const float speed = dot(direction, axis);
+        // An axis along which they do not overlap and do not close keeps them apart for the whole cast.
+        const Vec3 side_of_start = start < 0.0F ? -axis : axis;
+        if (touches_without_closing(abs_of(start) - (reach - touch_distance), direction, side_of_start)) {
+            return false;
+        }
         if (abs_of(speed) < 1e-9F) {
             return abs_of(start) <= reach;
         }
@@ -310,6 +336,9 @@ struct Separation {
         here.center = moving.center + (direction * travelled);
         const Separation gap = separation(here, target);
         if (gap.distance <= touch_distance) {
+            if (step == 0 && touches_without_closing(gap.distance, direction, gap.normal)) {
+                return std::nullopt;
+            }
             return touch_of(moving, target, direction, travelled, travelled > 0.0F ? gap.normal : Vec3{});
         }
         const float closing = -dot(direction, gap.normal);

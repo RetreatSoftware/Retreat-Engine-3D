@@ -6,7 +6,9 @@
 //
 // Conventions (the Rust build's, from parry):
 // - `distance` is measured along the normalized direction; `max_distance` is inclusive and may be 0.
-// - A cast that starts overlapping (or touching within `touch_distance`) hits at distance 0. A ray that
+// - A shape cast that starts overlapping hits at distance 0. One that starts only touching (within
+//   `touch_distance`) hits at 0 when it closes on the body, and misses it when it moves away or along it, so a
+//   second cast from where a first one stopped is free to leave. A ray that
 //   starts inside a body reports a zero normal and its own origin as the point.
 // - `point` is on the body's surface, `normal` points out of the body (towards the caster). Where the touch
 //   is a line or a face, the point is the middle of the touching patch.

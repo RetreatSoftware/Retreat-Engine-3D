@@ -369,7 +369,9 @@ whole physics state as one value: **a copy is a snapshot**, assigning it back re
 - **Queries** (`query.hpp`): `cast_ray`, `cast_shape` (box, ball, capsule), `cast_arc` + `arc_directions` are free functions over
   `const BodyStore&` (`world.bodies()`), so they never change the world and will run over a past store. Closest hit; a tie goes to the smaller
   `BodyKey`; a hit names the key and an optional id (a past pose may have no live body). `QueryFilter{exclude, fixed_only}`; intangible bodies
-  are never hit (the Rust meaning: casts ignore them, and they meet only fixed bodies). A start overlap is distance 0; a ray starting inside has
+  are never hit (the Rust meaning: casts ignore them, and they meet only fixed bodies). A start overlap is distance 0, and a shape cast that only touches
+  at its start hits (at 0) only when it closes on the body, as parry does (`touches_without_closing` in `cast_shapes.cpp`, task A1; before,
+  a second cast from where a first stopped hit at 0 and the Arena camera backed into a wall ended 0.18 m from the head); a ray starting inside has
   a zero normal. Arc hits: each body once at its nearest touch, sorted by key. Rules of the narrow phase's seams apply: no normal out of a
   covered face. An invalid cast (non-finite, zero direction, negative distance) hits nothing.
 - **Differences from Rust:** a body added this tick is castable at once; `arc_directions` uses CoreSDK trig (bits differ, no shared golden).

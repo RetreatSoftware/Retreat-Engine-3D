@@ -175,6 +175,42 @@ TEST(ShapeCastTest, ACapsuleDoesNotSnagOnAWallItPassesBeside) {
     EXPECT_TRUE(sweep(world, Shape::capsule(0.5F, 0.5F), {0.0F, 0.0F, 1.48F}, {1.0F, 0.0F, 0.0F}, 10.0F).has_value());
 }
 
+// A cast that starts against a surface: the Rust build's parry reports it only when the cast moves into it. A second
+// cast from where a first one stopped (the third-person camera behind a wall) must be free to leave.
+TEST(ShapeCastTest, AStartingTouchHitsOnlyWhenTheCastCloses) {
+    const World world = targets();
+    const std::array<std::pair<const char*, Shape>, 3> movers{{{"ball", Shape::ball(0.5F)},
+                                                               {"box", Shape::cuboid({0.5F, 0.5F, 0.5F})},
+                                                               {"capsule", Shape::capsule(0.5F, 0.5F)}}};
+    for (const auto& [mover, shape] : movers) {
+        for (const auto& [name, z] : target_rows) {
+            SCOPED_TRACE(std::string(mover) + " against " + name);
+            const Vec3 touching{1.5F, 0.0F, z};  // every target's surface is at x = 2
+            EXPECT_FALSE(sweep(world, shape, touching, {-1.0F, 0.0F, 0.0F}, 5.0F).has_value()) << "away";
+            EXPECT_FALSE(sweep(world, shape, touching, {0.0F, 0.0F, 1.0F}, 5.0F).has_value()) << "along";
+            expect_hit(sweep(world, shape, touching, {1.0F, 0.0F, 0.0F}, 5.0F), name, 0.0F);
+            expect_hit(sweep(world, shape, {1.501F, 0.0F, z}, {-1.0F, 0.0F, 0.0F}, 5.0F), name, 0.0F);
+        }
+    }
+}
+
+TEST(ShapeCastTest, ASecondCastLeavesFromWhereTheFirstStopped) {
+    const World world = targets();
+    const std::array<Shape, 3> movers{Shape::ball(0.25F), Shape::cuboid({0.25F, 0.25F, 0.25F}),
+                                      Shape::capsule(0.25F, 0.25F)};
+    const Vec3 into = coresdk_math::normalize_or({1.0F, 0.1F, 0.0F}, {});
+    for (const Shape& shape : movers) {
+        for (const auto& [name, z] : target_rows) {
+            SCOPED_TRACE(name);
+            const Vec3 origin{-1.3F, 0.0F, z};
+            const auto first = sweep(world, shape, origin, into, 10.0F);
+            ASSERT_TRUE(first.has_value());
+            const float stopped = first.value_or(CastHit{}).distance;
+            EXPECT_FALSE(sweep(world, shape, origin + (into * stopped), -into, 5.0F).has_value());
+        }
+    }
+}
+
 TEST(CastOrderTest, TheClosestWinsAndATieGoesToTheSmallerNameWhateverTheAddOrder) {
     for (const bool reversed : {false, true}) {
         World world;
