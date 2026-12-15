@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { defaultNativeJobs, parseCheckArguments, runChecks } from "./run_checks.mjs";
+import { defaultNativeJobs, describeExit, failureNote, parseCheckArguments, runChecks } from "./run_checks.mjs";
 
 // Its gates are timing-based sleepers: keep them at normal priority (see gate_priority.mjs).
 process.env.RETREAT_GATE_PRIORITY = "off";
@@ -131,4 +131,12 @@ test("timing gates run only when a changed file touches them; --timing all runs 
     rmSync(root, { recursive: true, force: true });
     rmSync(lockDir, { recursive: true, force: true });
   }
+});
+
+test("a failed gate's line says how the process ended, not only its last log line", () => {
+  assert.equal(describeExit(1, null), "exit code 1");
+  assert.equal(describeExit(3221225477, null), "exit code 3221225477 (0xC0000005)");
+  assert.equal(describeExit(null, "SIGKILL"), "killed by signal SIGKILL");
+  assert.equal(describeExit(null, null), "ended without an exit code");
+  assert.equal(failureNote(1, null, "INFO snapshot `x` stored"), "exit code 1; last log line: INFO snapshot `x` stored");
 });

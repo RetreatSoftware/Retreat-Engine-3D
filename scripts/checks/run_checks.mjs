@@ -156,6 +156,24 @@ function failureHint(logPath) {
   }
 }
 
+/**
+ * Says how a gate's process ended, for the failure line. A process that crashes or is killed prints nothing, so
+ * the last log line alone hid the cause (2026-12-15: a verify script stored its last snapshot and then "failed"
+ * with only that line). `code` is null when a signal ended it; Windows reports a crash as a large exit code
+ * (for example 0xC0000005, a memory access violation).
+ */
+export function describeExit(code, signal) {
+  if (signal) return `killed by signal ${signal}`;
+  if (code === null || code === undefined) return "ended without an exit code";
+  const hex = code > 255 || code < 0 ? ` (0x${(code >>> 0).toString(16).toUpperCase()})` : "";
+  return `exit code ${code}${hex}`;
+}
+
+/** The failure line of a gate whose process ended on its own with a non-zero exit: the exit first, then the log's telling line. */
+export function failureNote(code, signal, hint) {
+  return `${describeExit(code, signal)}; last log line: ${hint}`;
+}
+
 function readDurations(file) {
   try {
     return JSON.parse(readFileSync(file, "utf8"));
@@ -350,19 +368,19 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
         timedOut = true;
         killTree(child);
       }, gate.timeoutSeconds * 1000);
-      const finish = (code, spawnError) => {
+      const finish = (code, spawnError, signal = null) => {
         clearTimeout(timer);
         const seconds = Math.round((Date.now() - entry.startedAt) / 1000);
         log.end(() => {
           if (code === 0 && !timedOut) resolve({ status: "passed", seconds });
           else {
-            const why = spawnError ? `could not start ${command}: ${spawnError.message}` : timedOut ? `timed out after ${gate.timeoutSeconds} s` : failureHint(logPath);
+            const why = spawnError ? `could not start ${command}: ${spawnError.message}` : timedOut ? `timed out after ${gate.timeoutSeconds} s` : failureNote(code, signal, failureHint(logPath));
             resolve({ status: "failed", seconds, note: why, log: logPath });
           }
         });
       };
       child.on("error", (error) => finish(1, error));
-      child.on("exit", (code) => finish(code));
+      child.on("exit", (code, signal) => finish(code, undefined, signal));
     });
   };
 
