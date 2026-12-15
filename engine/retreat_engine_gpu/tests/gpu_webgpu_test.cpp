@@ -71,8 +71,10 @@ TEST(GpuDevice, a_read_back_reports_exactly_once_even_past_its_time_limit) {
         ++calls;
         pixels = std::move(done);
     });
-    device.reset();
     EXPECT_EQ(calls, 1);
+    EXPECT_EQ(device->error().find(pixels.error) != std::string::npos, !pixels.error.empty())
+        << "a read that gave up is also the device's error, so a test that checks `error()` sees it";
+    device.reset();
     EXPECT_NE(pixels.rgba.empty(), pixels.error.empty()) << "pixels or an error, not both";
 }
 

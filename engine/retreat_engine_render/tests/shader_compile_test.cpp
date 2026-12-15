@@ -18,6 +18,10 @@
 namespace retreat::engine_render {
 namespace {
 
+// The software rasterizer on a loaded PC took 166 s for one frame, past the 30 s default read limit (queue 958b), and
+// the test then indexed an empty picture. A test device waits as long as ctest does: a real hang is ctest's timeout.
+constexpr std::uint32_t software_read_timeout_ms = 600'000;
+
 std::vector<engine_gpu::ShaderSource> engine_shaders() {
     return {engine_gpu::present_shader(), mesh_shader(),           shadow_depth_shader(),
             instanced_shader(),           scene_mesh_shader(),     shadow_mesh_shader(),
@@ -46,7 +50,7 @@ TEST(EngineShaders, the_webgl2_translations_compile_as_glsl_es_300) {
 TEST(EngineShaders, the_whole_scene_draws_on_the_software_adapter_without_an_error) {
     std::unique_ptr<engine_gpu::GpuDevice> device;
     std::string why;
-    engine_gpu::create_webgpu_device({.software = true},
+    engine_gpu::create_webgpu_device({.software = true, .read_timeout_ms = software_read_timeout_ms},
                                      [&](std::unique_ptr<engine_gpu::GpuDevice> created, std::string reason) {
                                          device = std::move(created);
                                          why = std::move(reason);
@@ -66,8 +70,9 @@ TEST(EngineShaders, the_whole_scene_draws_on_the_software_adapter_without_an_err
 // Every alpha mode, a mirrored and a double-sided mesh, a texture that is there and one still loading.
 TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
     std::unique_ptr<engine_gpu::GpuDevice> device;
-    engine_gpu::create_webgpu_device({.software = true}, [&](std::unique_ptr<engine_gpu::GpuDevice> created,
-                                                             const std::string&) { device = std::move(created); });
+    engine_gpu::create_webgpu_device(
+        {.software = true, .read_timeout_ms = software_read_timeout_ms},
+        [&](std::unique_ptr<engine_gpu::GpuDevice> created, const std::string&) { device = std::move(created); });
     ASSERT_NE(device, nullptr);
     Renderer renderer(*device, 64, 48);
     MeshScene scene(*device);
@@ -123,8 +128,9 @@ TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
 // Copies of one mesh and material are one draw call, each at its own place; what is outside the view is not drawn.
 TEST(MeshScene, repeated_meshes_are_instanced_and_culled) {
     std::unique_ptr<engine_gpu::GpuDevice> device;
-    engine_gpu::create_webgpu_device({.software = true}, [&](std::unique_ptr<engine_gpu::GpuDevice> created,
-                                                             const std::string&) { device = std::move(created); });
+    engine_gpu::create_webgpu_device(
+        {.software = true, .read_timeout_ms = software_read_timeout_ms},
+        [&](std::unique_ptr<engine_gpu::GpuDevice> created, const std::string&) { device = std::move(created); });
     ASSERT_NE(device, nullptr);
     Renderer renderer(*device, 64, 48);
     MeshScene scene(*device);
@@ -145,6 +151,7 @@ TEST(MeshScene, repeated_meshes_are_instanced_and_culled) {
     device->read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
     device->end_frame();
     ASSERT_EQ(device->error(), "");
+    ASSERT_FALSE(pixels.rgba.empty()) << "no picture: " << pixels.error;
     EXPECT_EQ(scene.stats().visible, 2U);
     EXPECT_EQ(scene.stats().draws, 1U);
     EXPECT_EQ(scene.stats().casters, 3U) << "what is outside the view may still cast into it";
