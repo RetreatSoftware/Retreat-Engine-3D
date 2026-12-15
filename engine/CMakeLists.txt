@@ -31,6 +31,7 @@ add_subdirectory(retreat_engine_visuals)
 add_subdirectory(retreat_engine_render)
 add_subdirectory(retreat_engine_ui)
 add_subdirectory(retreat_engine_platform)
+add_subdirectory(retreat_engine_sandbox)
 add_subdirectory(sandbox)
 add_subdirectory(spikes/physics)
 # Spikes are for this repository only, never for a game that fetches the engine.

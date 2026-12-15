@@ -5,7 +5,7 @@
 // scripts/verify, so `?commands=<script>` can fetch a script. Serve it with `run_in_browser.mjs --web-dir <out>`.
 //
 //   node scripts/web/build_web.mjs --cpp web-dev [--app retreat_sandbox] [--title "<title>"] [--out target/web_cpp]
-//        [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--no-build]
+//        [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--no-build] [--build-dir <the app's folder>]
 //
 // `--no-build` only assembles the folder from an existing build. `web-release` is the size-optimized build (`-Os`); its
 // sizes are printed with the same rule as the Rust build (`web_sizes.mjs`). The page loads `<app>.js`, which loads
@@ -25,7 +25,7 @@ const PAGE_TEMPLATE = join(SCRIPT_FOLDER, "..", "..", "web", "index_cpp.html");
 const ASSET_CACHE_SCRIPT = join(SCRIPT_FOLDER, "..", "..", "web", "asset_cache.js");
 const PRESETS = ["web-dev", "web-release"];
 const USAGE =
-  'usage: node build_web.mjs --cpp <web-dev|web-release> [--app <target name>] [--title "<page title>"] [--out <dir>] [--scripts <dir> | --no-scripts] [--assets <dir>] [--licensed <dir>] [--no-build]';
+  'usage: node build_web.mjs --cpp <web-dev|web-release> [--app <target name>] [--title "<page title>"] [--out <dir>] [--scripts <dir> | --no-scripts] [--assets <dir>] [--licensed <dir>] [--no-build] [--build-dir <dir>]';
 
 function fail(message) {
   console.error(`build_web --cpp: ${message}`);
@@ -34,7 +34,7 @@ function fail(message) {
 
 /** Pure: reads the arguments after `--cpp`. Exported for the test. */
 export function parseCppArguments(argv) {
-  const options = { preset: null, app: "retreat_sandbox", title: "Retreat Engine Sandbox", out: "target/web_cpp", scripts: "scripts/verify", assets: "sandbox/assets", licensed: null, build: true, useScripts: true };
+  const options = { preset: null, app: "retreat_sandbox", title: "Retreat Engine Sandbox", out: "target/web_cpp", scripts: "scripts/verify", assets: "sandbox/assets", licensed: null, build: true, useScripts: true, buildDir: null };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     const value = () => argv[++index] ?? fail(`${argument} needs a value; ${USAGE}`);
@@ -47,6 +47,7 @@ export function parseCppArguments(argv) {
     else if (argument === "--licensed") options.licensed = value();
     else if (argument === "--no-scripts") options.useScripts = false;
     else if (argument === "--no-build") options.build = false;
+    else if (argument === "--build-dir") options.buildDir = value();
     else fail(`unknown argument ${argument}; ${USAGE}`);
   }
   if (!PRESETS.includes(options.preset)) fail(`--cpp needs one of ${PRESETS.join(", ")}; ${USAGE}`);
@@ -70,7 +71,8 @@ export function buildWebCpp(argv) {
     }
   }
   // The app's folder in the build: engine/build/<preset>/<folder>/<app>.js (the sandbox is in `sandbox/`).
-  const appFolder = join("engine", "build", options.preset, options.app === "retreat_sandbox" ? "sandbox" : options.app);
+  // Another repository names its own with --build-dir.
+  const appFolder = options.buildDir ?? join("engine", "build", options.preset, options.app === "retreat_sandbox" ? "sandbox" : options.app);
   for (const file of [`${options.app}.js`, `${options.app}.wasm`]) {
     if (!existsSync(join(appFolder, file))) fail(`${join(appFolder, file)} is missing; build the ${options.preset} preset first (drop --no-build)`);
   }
