@@ -879,6 +879,8 @@ builds its own sandbox executable with more modules in it: `add_executable`, the
 (Retreat-Modules `retreat_modules_sandbox`, which turns `SandboxParts::demo_menu` off because the menu module takes its
 place). The engine does not depend on Retreat-Modules (no `modules.pin` here). `cpp_net_game.mjs` takes `--app`,
 `--web-dir` and `--scenarios <file.json>` for such an app, and `build_web.mjs --cpp` takes `--build-dir`.
+`--modules a,b` (`?modules=a,b`, or a script's `# modules: a,b` line) is `LaunchOptions::modules`: such an app
+installs those of its optional parts; the engine reads it nowhere itself.
 
 **Sandbox** (`retreat_engine_sandbox/src/ui_demo.cpp`, `ui_demo_items.cpp`): the Rust toolbar, pause menu (`menu.toggle`, Escape), HUD demo widgets and `sandbox.ui_theme demo|art|default`, plus a debug panel `demo_test`. Buttons whose Rust commands need boxes or shaders run `sandbox.demo_press`.
 

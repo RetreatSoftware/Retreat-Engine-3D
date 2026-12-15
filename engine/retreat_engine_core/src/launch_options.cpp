@@ -16,7 +16,7 @@ namespace {
 // Shown after every URL launch-option error (browser builds).
 constexpr std::string_view url_usage =
     "usage: page URL `?commands=<path to .cmds>&seed=<whole "
-    "number>&real_time=1&lean_scene=1&sound=1&gpu=<webgpu|webgl2>&"
+    "number>&real_time=1&lean_scene=1&sound=1&gpu=<webgpu|webgl2>&modules=<a,b>&"
     "connect=<https://host:port>&cert_hash=<64 hex digits>` (all optional)";
 
 // headless apps that run on real time: twice the 64 Hz tick, so a tick waits at most half a tick for its frame.
@@ -169,6 +169,38 @@ std::string percent_decode(std::string_view text) {
 
 }  // namespace
 
+std::vector<std::string> split_module_list(std::string_view list) {
+    std::vector<std::string> names;
+    while (!list.empty()) {
+        const std::size_t comma = list.find(',');
+        std::string_view name = list.substr(0, comma);
+        list.remove_prefix(comma == std::string_view::npos ? list.size() : comma + 1);
+        while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) {
+            name.remove_prefix(1);
+        }
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\t' || name.back() == '\r')) {
+            name.remove_suffix(1);
+        }
+        if (!name.empty()) {
+            names.emplace_back(name);
+        }
+    }
+    return names;
+}
+
+std::vector<std::string> modules_of_script(std::string_view script_text) {
+    constexpr std::string_view prefix = "# modules:";
+    while (!script_text.empty()) {
+        const std::size_t end = script_text.find('\n');
+        const std::string_view line = script_text.substr(0, end);
+        if (line.starts_with(prefix)) {
+            return split_module_list(line.substr(prefix.size()));
+        }
+        script_text.remove_prefix(end == std::string_view::npos ? script_text.size() : end + 1);
+    }
+    return {};
+}
+
 bool is_ip_address(std::string_view text) {
     return !text.empty() && (is_ipv4(text) || is_ipv6(text));
 }
@@ -238,7 +270,7 @@ std::expected<LaunchOptions, LaunchError> LaunchOptions::parse(std::span<const s
             options.sound = true;
         } else if (flag == "--commands" || flag == "--records-dir" || flag == "--server-offer-file" ||
                    flag == "--serve-web" || flag == "--connect" || flag == "--cert-hash" ||
-                   flag == "--identity-token" || flag == "--assets") {
+                   flag == "--identity-token" || flag == "--assets" || flag == "--modules") {
             auto value = reader.take_value(flag);
             if (!value) {
                 return std::unexpected(value.error());
@@ -253,6 +285,8 @@ std::expected<LaunchOptions, LaunchError> LaunchOptions::parse(std::span<const s
                 web_directory = *value;
             } else if (flag == "--connect") {
                 options.net = NetLaunch{.mode = NetLaunch::Mode::Client, .port = 0, .url = *value, .cert_hash = {}};
+            } else if (flag == "--modules") {
+                options.modules = split_module_list(*value);
             } else if (flag == "--assets") {
                 options.assets_folder = *value;
             } else if (flag == "--cert-hash") {
@@ -382,6 +416,8 @@ std::expected<LaunchOptions, LaunchError> LaunchOptions::from_url_query_pairs(
             options.commands_file = value;
         } else if (key == "real_time") {
             options.real_time = is_one_or_true(value);
+        } else if (key == "modules") {
+            options.modules = split_module_list(value);
         } else if (key == "lean_scene") {
             options.lean_scene = is_one_or_true(value);
         } else if (key == "sound") {

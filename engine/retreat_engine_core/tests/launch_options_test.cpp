@@ -133,6 +133,15 @@ TEST(LaunchOptions, sound_is_muted_for_scripts_and_headless_unless_asked) {
     EXPECT_TRUE(parse({"--sound"})->sound);
 }
 
+TEST(LaunchOptions, the_module_list_comes_from_the_flag_the_url_or_a_script_line) {
+    const std::vector<std::string> two{"players", "menu"};
+    EXPECT_TRUE(LaunchOptions{}.modules.empty());
+    EXPECT_EQ(parse({"--modules", "players,menu"})->modules, two);
+    EXPECT_EQ(url({{"modules", " players, menu,"}})->modules, two);
+    EXPECT_EQ(retreat::engine_core::modules_of_script("# a check\r\n# modules: players, menu\r\nquit\r\n"), two);
+    EXPECT_TRUE(retreat::engine_core::modules_of_script("quit\n").empty());
+}
+
 TEST(LaunchOptions, the_lean_scene_option_comes_from_the_flag_or_the_url) {
     EXPECT_FALSE(LaunchOptions{}.lean_scene);
     EXPECT_TRUE(parse({"--lean-scene"})->lean_scene);
