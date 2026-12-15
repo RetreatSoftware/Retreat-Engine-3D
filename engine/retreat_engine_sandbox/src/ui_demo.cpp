@@ -212,22 +212,12 @@ void add_panels(api::App& app) {
                            .label = "Checker floor",
                            .command_line = "material.set_texture sandbox_ground textures/checker.png"}},
               .visible = true});
-    api::register_panel(app, {.id = "pause_menu",
-                              .title = "Paused",
-                              .anchor = api::PanelAnchor::Center,
-                              .direction = api::PanelDirection::Column,
-                              .entries = {{.id = "resume", .label = "Resume", .command_line = "menu.toggle"},
-                                          {.id = "reset", .label = "Reset boxes", .command_line = "physics.reset"},
-                                          {.id = "quit", .label = "Quit", .command_line = "quit"}},
-                              .visible = false});
     api::register_panel(app, {.id = "demo_test",
                               .title = "Debug",
                               .anchor = api::PanelAnchor::TopRight,
                               .direction = api::PanelDirection::Column,
                               .entries = {{.id = "ping", .label = "Ping", .command_line = "sandbox.demo_press"}},
                               .visible = true});
-    api::register_action(app,
-                         {.id = "menu_toggle", .command_line = "menu.toggle", .default_keys = {api::InputKey::Escape}});
 }
 
 void add_hud(api::App& app) {
@@ -252,11 +242,24 @@ void install_ui_demo(api::App& app) {
     app.insert_resource(ButtonPresses{});
     api::register_command(app, "sandbox.demo_press", "sandbox.demo_press", &demo_press);
     api::register_command(app, "assert.sandbox_demo_presses", "assert.sandbox_demo_presses <n>", &assert_presses);
-    api::register_command(app, "menu.toggle", "menu.toggle", &menu_toggle);
     api::register_command(app, "sandbox.ui_theme", "sandbox.ui_theme <demo|art|default>", &ui_theme_command);
     add_panels(app);
     add_hud(app);
     install_ui_demo_items(app);
+}
+
+void install_demo_menu(api::App& app) {
+    api::register_command(app, "menu.toggle", "menu.toggle", &menu_toggle);
+    api::register_panel(app, {.id = "pause_menu",
+                              .title = "Paused",
+                              .anchor = api::PanelAnchor::Center,
+                              .direction = api::PanelDirection::Column,
+                              .entries = {{.id = "resume", .label = "Resume", .command_line = "menu.toggle"},
+                                          {.id = "reset", .label = "Reset boxes", .command_line = "physics.reset"},
+                                          {.id = "quit", .label = "Quit", .command_line = "quit"}},
+                              .visible = false});
+    api::register_action(app,
+                         {.id = "menu_toggle", .command_line = "menu.toggle", .default_keys = {api::InputKey::Escape}});
 }
 
 }  // namespace sandbox

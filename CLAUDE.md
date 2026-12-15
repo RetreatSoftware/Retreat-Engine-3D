@@ -617,7 +617,7 @@ Task R6, 2026-12-14. The Rust visuals ("Looks and smoothing", "Hit flash", "Grou
   object, `VertexOutput`), a vertex part and `material_prelude.wgsl` (`fs_main`) after the file, so compiler line numbers are its own, and
   builds it twice (static and skinned). An app embeds it with `retreat_embed_material_shader(target namespace header name file)` and
   registers it with `register_shader_material(app, name, ShaderMaterialDesc{path, source, skinned, uniforms})` (see
-  `sandbox/src/stripes.cpp`). Opaque only. A new shader feature must run on WebGL2 too.
+  `retreat_engine_sandbox/src/stripes.cpp`). Opaque only. A new shader feature must run on WebGL2 too.
 - **`shader.apply`** holds the script until the pipelines are ready. A compile error fails it naming `shaders/<file>:<line>:` and what to do,
   and the rest of the scene keeps drawing. Pipelines are compiled with `create_checked_pipeline` / `pipeline_status`; a pipeline that is not
   ready is never recorded in a pass.
@@ -873,7 +873,16 @@ Task U1 (2026-12-13), after spike U (`engine/spikes/ui/`, throwaway; task U chos
 - **View size:** logical pixels (what pointer positions use), the renderer draws at physical pixels. The platform sets it: the window's size (native, on resize and display-scale events; web, the canvas, which the page's CSS fills the browser window with and SDL follows), or the render size headless (`render.resize`). The web draws at CSS pixels (no device pixel ratio), as before U1. `assert.ui_viewport <w> <h>` checks it.
 - **Credits** for a shipped build: RmlUi (MIT), FreeType (FTL), stb (public domain), Fira Mono and the sandbox fonts (OFL).
 
-**Sandbox** (`sandbox/src/ui_demo.cpp`, `ui_demo_items.cpp`): the Rust toolbar, pause menu (`menu.toggle`, Escape), HUD demo widgets and `sandbox.ui_theme demo|art|default`, plus a debug panel `demo_test`. Buttons whose Rust commands need boxes or shaders run `sandbox.demo_press`.
+**The sandbox is a library** (decided 2026-12-14, task MA1): `engine/retreat_engine_sandbox` holds everything the C++
+Engine Sandbox adds (`install_sandbox(app, SandboxParts)`), and `engine/sandbox` is only its `main`. Another repository
+builds its own sandbox executable with more modules in it: `add_executable`, then `retreat_engine_sandbox_app(target)`
+(Retreat-Modules `retreat_modules_sandbox`, which turns `SandboxParts::demo_menu` off because the menu module takes its
+place). The engine does not depend on Retreat-Modules (no `modules.pin` here). `cpp_net_game.mjs` takes `--app`,
+`--web-dir` and `--scenarios <file.json>` for such an app, and `build_web.mjs --cpp` takes `--build-dir`.
+`--modules a,b` (`?modules=a,b`, or a script's `# modules: a,b` line) is `LaunchOptions::modules`: such an app
+installs those of its optional parts; the engine reads it nowhere itself.
+
+**Sandbox** (`retreat_engine_sandbox/src/ui_demo.cpp`, `ui_demo_items.cpp`): the Rust toolbar, pause menu (`menu.toggle`, Escape), HUD demo widgets and `sandbox.ui_theme demo|art|default`, plus a debug panel `demo_test`. Buttons whose Rust commands need boxes or shaders run `sandbox.demo_press`.
 
 **Checks.** Scripts `cpp_ui_{toolbar,menu,hud_boxes,hud_stack,theme,debug}.cmds` (gate `cpp_verify`, browser WebGPU and WebGL2) and `cpp_ui_resize.cmds` (gates `cpp_browser_resize:*`; `run_in_browser.mjs --resize-view-to`, which pins the viewport for `--web-dir` pages). Unit tests `retreat_engine_ui_test` replace `tests/engine/ui_commands.rs` (but `hide_all`, U2), the tests of `ui_theme.rs` and `ui_panels.rs`'s button-art test; `retreat_engine_api_test` `Ui*` replaces the unit tests of `ui_panel.rs`, `ui_hud.rs`, `ui_theme.rs`, `ui_art.rs`.
 
@@ -1062,7 +1071,7 @@ is linked; every other app keeps `NoPlatform`. Opus advisor reviewed the design.
 
 Task S, 2026-12-14: phase 3 is closed. The inventory (every Rust check and its C++ version), the picture, hash and
 tick-timing verdicts and **what module and game tasks must still run** are in `migration/parity.md`. A sandbox demo a
-script needs lives in its own file (`engine/sandbox/src/boxes.cpp`, `pickup.cpp`). `format` runs clang-format in
+script needs lives in its own file (`engine/retreat_engine_sandbox/src/boxes.cpp`, `pickup.cpp`). `format` runs clang-format in
 batches: the engine's file list passed Windows' command line limit (CoreSDK `cpp/tools/batches.mjs`).
 
 ## Open decisions (do not assume an answer)

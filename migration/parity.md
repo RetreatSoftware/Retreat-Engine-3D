@@ -19,10 +19,10 @@ browser on WebGPU and WebGL2.
 | motion | cpp_motion (`motion.record` / `assert.motion_even` ported; its CSV has no `animation_time` column) | passes |
 | pickups | cpp_pickups | passes |
 | hud_boxes, hud_stack, item_grids, text_field, ui_theme, ui_hide_all, toolbar | cpp_ui_<same name> | passes |
-| module_menu | cpp_ui_menu (the sandbox's demo menu) | passes; the module itself waits for MA |
+| module_menu | cpp_ui_menu (the sandbox's demo menu); Retreat-Modules `cpp_module_menu` (the module) | passes |
 | hot_reload_texture.sh | cpp_hot_reload.mjs (gate `cpp_verify:hot_reload`, native only, as in Rust) | passes |
 | windowed/text_field_pointer | windowed/cpp_text_field_pointer | by hand, in a window |
-| module_fox_walk, module_highscore, module_orbit_camera, module_sfx, module_spawner, module_spawner_input | none | wait for MA1-MA4 (the modules) |
+| module_fox_walk, module_highscore, module_orbit_camera, module_sfx, module_spawner, module_spawner_input | Retreat-Modules `cpp_module_<same name>` | passes (`state.hash` re-recorded) |
 
 C++ only: cpp_snapshot, cpp_render, cpp_casts, cpp_models, cpp_lighting, cpp_visuals, cpp_ui_debug, cpp_ui_resize (gates
 `cpp_browser_resize:*`), cpp_fail_probe, cpp_audio_sound (needs a sound device: by hand with `--sound`).
@@ -47,8 +47,8 @@ C++ only gates: `cpp_net` (transport under loss and outage), `cpp_platform` (web
 
 ## Commands
 
-Every engine command of the Rust build (`reference/commands.txt`) is registered in the C++ sandbox. Missing are module
-commands only: `fox.*`, `orbit.*`, `player.move`, `score.*`, `sfx.*`, `spawner.rain`.
+Every engine command of the Rust build (`reference/commands.txt`) is registered in the C++ sandbox, or, for the module commands
+(`fox.*`, `orbit.*`, `player.move`, `score.*`, `sfx.*`, `spawner.rain`), in Retreat-Modules' `retreat_modules_sandbox`.
 
 ## Differences reviewed
 
@@ -80,8 +80,6 @@ with a newer Chrome when the crawler runs on C++.
 
 ## What later tasks must run
 
-- **MA1-MA4 (modules):** the six `module_*` scripts and the network scenarios `players` and `preset_players`, native and
-  browser, with their reference pictures.
 - **Games (M, G):** fog and color grading with a picture review; `.ogg` if an asset needs it; bots and the load run;
   culling and a second shadow cascade on WebGL2 if a scene shows the cost.
 - **Not covered by any automated check:** native pointer lock, real sound output, the windowed text field, Firefox,

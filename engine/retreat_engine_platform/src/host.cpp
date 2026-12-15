@@ -60,7 +60,11 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     std::unique_ptr<Host> host(new Host());  // NOLINT(cppcoreguidelines-owning-memory): private constructor
     engine_api::App& app = host->app_;
     engine_core::install_engine_commands(app, options.seed);
-    app.insert_resource(options);
+    engine_core::LaunchOptions launched = options;
+    if (launched.modules.empty() && script.has_value()) {
+        launched.modules = engine_core::modules_of_script(script->text);
+    }
+    app.insert_resource(std::move(launched));
     // Models and textures: the platform's loader thread; without one (the browser, tests) they are fetched through the
     // app's asset source, or read from the assets folder.
     if (backend == nullptr && assets != nullptr) {

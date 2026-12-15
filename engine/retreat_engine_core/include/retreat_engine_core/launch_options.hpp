@@ -29,7 +29,8 @@ inline constexpr std::uint16_t default_web_port = 8443;
 // Shown after every launch-argument error.
 inline constexpr std::string_view launch_usage =
     "usage: <app> [--commands <script.cmds>] [--seed <whole number>] [--headless [--no-render]] "
-    "[--software-renderer] [--real-time] [--lean-scene] [--sound] [--records-dir <folder>] [--server <port> "
+    "[--software-renderer] [--real-time] [--lean-scene] [--sound] [--modules <a,b>] [--records-dir <folder>] [--server "
+    "<port> "
     "[--server-offer-file <file>] [--serve-web <web build directory> [--web-port <port>] [--lan-address <ip>]] | "
     "--connect <https://host:port> [--cert-hash <64 hex digits>] [--identity-token <token>] [--bots <count> "
     "[--bot-first <number>]]]";
@@ -93,6 +94,11 @@ struct LaunchError {
     [[nodiscard]] bool operator==(const LaunchError&) const = default;
 };
 
+// The comma-separated names of `--modules`: spaces around a name and empty names are dropped.
+[[nodiscard]] std::vector<std::string> split_module_list(std::string_view list);
+// The names on a command script's first `# modules: a,b` line; empty without one.
+[[nodiscard]] std::vector<std::string> modules_of_script(std::string_view script_text);
+
 struct LaunchOptions {
     // `--commands <file>`: a command script to run, one line per tick.
     std::optional<std::string> commands_file;
@@ -120,6 +126,10 @@ struct LaunchOptions {
     NetLaunch net;
     // `--serve-web`, `--web-port`, `--lan-address` (a server only).
     std::optional<WebServeLaunch> web;
+    // `--modules a,b` / `?modules=a,b`: the optional parts an app that carries several installs, in this order (the
+    // module preview app of Retreat-Modules). Without the option, a script's `# modules: a,b` line says it
+    // (`modules_of_script`); the engine itself reads neither.
+    std::vector<std::string> modules;
     // `--records-dir <folder>`: where a server keeps its records (also under a script).
     std::optional<std::string> records_dir;
     // `--bots`: bot clients instead of one app (implies --headless --no-render --real-time).

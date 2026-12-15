@@ -1,23 +1,46 @@
 #!/usr/bin/env node
-// A networked C++ game end to end (CLAUDE.md "C++ network core"): the sandbox as `--server`, a second native sandbox as
-// client and the browser client on the page that server serves, on 127.0.0.1. Each runs its script of
-// scripts/verify/cpp_net_game/ in real time; all three must pass. Prints every net-stats line.
-// Scenario "join" (the folder itself): sessions and a counter. Scenario "boxes": replicated bodies, a walker and a
-// counter; every process prints its bodies (`net-body`) and they must agree within 0.05. Scenario "walkers": two
-// characters, a predicted rocket and its explosion; bodies and module values must agree and both walk east.
-// Needs the native-debug build and target/web_cpp (`build_web.mjs --cpp web-dev`).
+// A networked C++ game end to end (CLAUDE.md "C++ network core"): an app as `--server` and its clients, native or the
+// browser client on the page that server serves, on 127.0.0.1. Each runs its script in real time; all must pass.
+// Prints every net-stats line.
+//   node <engine>/scripts/verify/cpp_net_game.mjs [--app <exe>] [--web-dir <page folder>] [--scenarios <file.json>]
+// Script and snapshot paths are relative to the current directory, so another repository runs its own scenarios with its
+// own app. Defaults: the Engine Sandbox, target/web_cpp and the engine's scenarios below (run from the engine's root).
+// A scenario: {name, server (its script), clients: [{kind: "native"|"browser", script, draws}], compareBodies,
+// walkers: [body names that must have walked east], moved: {bodies, spawnZ, atLeast, idleBelow} (exactly one of the
+// bodies moved forward, -z, the others stayed)}. The defaults are "join" (sessions and a counter), "boxes" (replicated
+// bodies, a walker and a counter; every process prints its bodies with `net.bodies` and they agree within 0.05) and
+// "walkers" (two characters, a predicted rocket and its explosion).
+// Needs the app built and the page built (`build_web.mjs --cpp web-dev`, `--build-dir` for another app).
 import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
-const SANDBOX = join(ROOT, "engine", "build", "native-debug", "sandbox", "retreat_sandbox.exe");
+const ENGINE = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
+const option = (name, fallback) => {
+  const index = process.argv.indexOf(name);
+  return index < 0 ? fallback : process.argv[index + 1];
+};
+const APP = resolve(option("--app", join(ENGINE, "engine", "build", "native-debug", "sandbox", "retreat_sandbox.exe")));
+const WEB_DIR = option("--web-dir", "target/web_cpp");
 const SCRIPTS = "scripts/verify/cpp_net_game";
-const SCENARIOS = [
-  { name: "join", folder: SCRIPTS, nativeDraws: false, compareBodies: false },
-  { name: "boxes", folder: `${SCRIPTS}/boxes`, nativeDraws: true, compareBodies: true },
-  { name: "walkers", folder: `${SCRIPTS}/walkers`, nativeDraws: true, compareBodies: true, walkers: ["walker_0", "walker_1"] },
+/** The engine's shape: one native client and the browser client, each with its script in the scenario's folder. */
+const engineScenario = (name, folder, draws, extra = {}) => ({
+  name,
+  server: `${folder}/server.cmds`,
+  clients: [
+    { kind: "browser", script: `${folder}/client_browser.cmds` },
+    { kind: "native", script: `${folder}/client_native.cmds`, draws },
+  ],
+  ...extra,
+});
+const DEFAULT_SCENARIOS = [
+  engineScenario("join", SCRIPTS, false),
+  engineScenario("boxes", `${SCRIPTS}/boxes`, true, { compareBodies: true }),
+  engineScenario("walkers", `${SCRIPTS}/walkers`, true, { compareBodies: true, walkers: ["walker_0", "walker_1"] }),
 ];
+const file = option("--scenarios", null);
+const SCENARIOS = file === null ? DEFAULT_SCENARIOS : JSON.parse(readFileSync(file, "utf8"));
 const BODY_TOLERANCE = 0.05;
 const TIMEOUT_MS = 180_000;
 const children = new Set();
@@ -29,7 +52,7 @@ function killTree(child) {
 process.on("exit", () => children.forEach(killTree));
 
 function start(name, command, args) {
-  const child = spawn(command, args, { cwd: ROOT, windowsHide: true });
+  const child = spawn(command, args, { windowsHide: true });
   children.add(child);
   child.output = "";
   const collect = (chunk) => (child.output += chunk);
@@ -88,9 +111,21 @@ function walkerProblems(results, walkers) {
   return problems;
 }
 
-async function runScenario({ name: scenario, folder, nativeDraws, compareBodies, walkers }) {
+/** Exactly one of the bodies moved forward (-z) from its spawn, the others stayed. */
+function movedProblems(results, { bodies, spawnZ, atLeast, idleBelow }) {
+  return results.flatMap((result) => {
+    const found = bodiesOf(result.output);
+    const moves = bodies.map((name) => [name, spawnZ - (found.get(name)?.[2] ?? NaN)]);
+    const movers = moves.filter(([, delta]) => delta > atLeast).length;
+    const idle = moves.filter(([, delta]) => Math.abs(delta) < idleBelow).length;
+    if (movers === 1 && idle === bodies.length - 1) return [];
+    return [`${result.name}: expected one body moved more than ${atLeast} forward and the others idle, got ${JSON.stringify(moves)}`];
+  });
+}
+
+async function runScenario({ name: scenario, server: serverScript, clients, compareBodies, walkers, moved }) {
   const headless = ["--headless", "--no-render", "--real-time", "--commands"];
-  const server = start("server", SANDBOX, ["--server", "0", "--serve-web", "target/web_cpp", "--web-port", "0", ...headless, `${folder}/server.cmds`]);
+  const server = start("server", APP, ["--server", "0", "--serve-web", WEB_DIR, "--web-port", "0", ...headless, serverScript]);
   let url = null;
   for (let attempt = 0; attempt < 200 && url === null; attempt += 1) {
     url = server.output.match(/signaling (http:\/\/127\.0\.0\.1:\d+)/)?.[1] ?? null;
@@ -103,13 +138,18 @@ async function runScenario({ name: scenario, folder, nativeDraws, compareBodies,
   // The browser opens the page over the LAN address when one is named (Windows Firewall blocks an exe nobody allowed).
   const lan = process.env.RETREAT_LAN_ADDRESS;
   const page = lan ? url.replace("127.0.0.1", lan) : url;
-  console.log(`cpp_net_game: ${scenario}: browser page ${page}`);
-  const browser = start("browser client", process.execPath, ["scripts/web/run_in_browser.mjs", `${folder}/client_browser.cmds`, "--url", page, "--query", "real_time=1", "--snapshot-dir", "target/snapshots/web_cpp_net"]);
-  const drawing = nativeDraws ? headless.filter((flag) => flag !== "--no-render") : headless;
-  const native = start("native client", SANDBOX, ["--connect", url, ...drawing, `${folder}/client_native.cmds`]);
+  console.log(`cpp_net_game: ${scenario}: server page ${page}`);
+  const started = clients.map((client, index) => {
+    const name = `${client.kind} client ${index + 1}`;
+    if (client.kind === "browser") {
+      return start(name, process.execPath, [join(ENGINE, "scripts", "web", "run_in_browser.mjs"), client.script, "--url", page, "--query", "real_time=1", "--snapshot-dir", "target/snapshots/web_cpp_net"]);
+    }
+    const flags = client.draws ? headless.filter((flag) => flag !== "--no-render") : headless;
+    return start(name, APP, ["--connect", url, ...flags, client.script]);
+  });
 
   let failed = false;
-  const results = await Promise.all([server.done, native.done, browser.done]);
+  const results = await Promise.all([server.done, ...started.map((child) => child.done)]);
   for (const result of results) {
     const lines = result.output.split(/\r?\n/).filter((line) => /net-stats|net-body|net server|net client|run_in_browser/.test(line));
     console.log(`cpp_net_game: ${scenario}: ${result.name} exit ${result.code}\n  ${lines.join("\n  ")}`);
@@ -120,6 +160,7 @@ async function runScenario({ name: scenario, folder, nativeDraws, compareBodies,
   }
   const differences = compareBodies && !failed ? bodyDifferences(results) : [];
   if (walkers && !failed) differences.push(...walkerProblems(results, walkers));
+  if (moved && !failed) differences.push(...movedProblems(results, moved));
   differences.forEach((difference) => console.error(`cpp_net_game: ${scenario}: ${difference}`));
   return failed || differences.length > 0;
 }

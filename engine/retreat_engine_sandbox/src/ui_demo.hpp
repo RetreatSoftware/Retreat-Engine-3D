@@ -8,6 +8,9 @@ namespace sandbox {
 
 void install_ui_demo(retreat::engine_api::App& app);
 
+// The stand-in for the menu module (SandboxParts::demo_menu).
+void install_demo_menu(retreat::engine_api::App& app);
+
 // The item grid windows and the greeting text field (ui_demo_items.cpp).
 void install_ui_demo_items(retreat::engine_api::App& app);
 
