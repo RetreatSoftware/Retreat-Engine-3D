@@ -38,6 +38,8 @@ export const NOT_RUST_INPUTS = [
   "migration/**",
   // C++ verify scripts, their lists and helpers (the Rust `.cmds` family excludes `cpp_*.cmds`).
   "scripts/verify/cpp_*",
+  // Scenario folders of C++ verify scripts (`cpp_net_game/`, `cpp_platform/`, `cpp_net_movement/`): `*` above does not cross `/`.
+  "scripts/verify/cpp_*/**",
   "scripts/verify/net_proxy.mjs",
   "scripts/verify/expect_failure.mjs",
   // The C++ page and its build (`build_web.mjs` loads it only for `--cpp`).
