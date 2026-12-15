@@ -306,5 +306,11 @@ TEST(Motion, AReplayDoesNotSwallowPendingMouseMovement) {
         << "every count of movement arrived once";
 }
 
+TEST(Motion, RenderSmoothingDefaultsMatchTheRustContract) {
+    const engine_api::RenderSmoothing smoothing;
+    EXPECT_EQ(smoothing.half_life, 0.08F);
+    EXPECT_EQ(smoothing.snap_distance, 2.0F);
+}
+
 }  // namespace
 }  // namespace retreat::engine_netcore::testing

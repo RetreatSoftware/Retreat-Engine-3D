@@ -23,7 +23,7 @@ struct DrawnPose {
 
 struct RenderSmoothing {
     /// Seconds after which half of a correction's jump is gone.
-    float half_life = 0.05F;
+    float half_life = 0.08F;
     /// A jump longer than this shows at once (a teleport).
     float snap_distance = 2.0F;
 };
