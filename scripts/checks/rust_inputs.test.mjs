@@ -20,6 +20,8 @@ const CPP_ONLY = [
   "scripts/cpp/cpp.mjs",
   "scripts/verify/cpp_render.cmds",
   "scripts/verify/cpp_lists.mjs",
+  "scripts/verify/cpp_net_game/walkers/server.cmds",
+  "scripts/verify/cpp_net_movement/scenarios.json",
   "scripts/verify/net_proxy.mjs",
   "scripts/checks/cpp_gates.mjs",
   "web/index_cpp.html",
