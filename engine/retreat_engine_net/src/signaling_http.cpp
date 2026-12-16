@@ -5,8 +5,11 @@
 #include <ws2tcpip.h>
 
 #include <array>
+#include <filesystem>
 #include <thread>
 #include <utility>
+
+#include "retreat_engine_net/web_files.hpp"
 
 namespace retreat::engine_net {
 
@@ -95,19 +98,31 @@ std::expected<std::unique_ptr<SignalingHttpServer>, NetError> SignalingHttpServe
         }
     });
     if (!config.web_root.empty()) {
-        // The web build may carry a website's offer file; a page served from here joins here.
-        impl->http.set_pre_routing_handler([](const httplib::Request& request, httplib::Response& response) {
-            if (request.method != "GET" || request.path != "/retreat-server.json") {
-                return httplib::Server::HandlerResponse::Unhandled;
-            }
+        if (std::error_code error; !std::filesystem::is_directory(config.web_root, error)) {
+            return std::unexpected(
+                NetError{.code = NetErrorCode::Port, .message = "no such folder to serve: " + config.web_root});
+        }
+        impl->http.Get(".*", [root = config.web_root](const httplib::Request& request, httplib::Response& response) {
+            // Nothing is cached: a rebuilt game must be what the next reload gets.
             response.set_header("Cache-Control", "no-store");
-            response.set_content(R"({"server_id":null})", "application/json");
-            return httplib::Server::HandlerResponse::Handled;
+            response.set_header("Vary", "Accept-Encoding");
+            response.set_header("X-Content-Type-Options", "nosniff");
+            // The web build may carry a website's offer file; a page served from here joins here.
+            if (request.path == "/retreat-server.json") {
+                response.set_content(R"({"server_id":null})", "application/json");
+                return;
+            }
+            const auto file = open_web_file(root, request.path, request.get_header_value("Accept-Encoding"));
+            if (!file) {
+                response.status = 404;
+                response.set_content("Not Found", "text/plain; charset=utf-8");
+                return;
+            }
+            if (!file->encoding.empty()) {
+                response.set_header("Content-Encoding", file->encoding);
+            }
+            response.set_content(file->bytes, file->content_type);
         });
-    }
-    if (!config.web_root.empty() && !impl->http.set_mount_point("/", config.web_root)) {
-        return std::unexpected(
-            NetError{.code = NetErrorCode::Port, .message = "no such folder to serve: " + config.web_root});
     }
     int port = config.port;
     const bool bound = config.port == 0 ? (port = impl->http.bind_to_any_port(config.bind_address)) > 0

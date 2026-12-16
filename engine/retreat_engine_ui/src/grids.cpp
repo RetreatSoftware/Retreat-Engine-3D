@@ -576,9 +576,9 @@ void install_grid_commands(engine_api::App& app) {
     register_command(app, "assert.ui_grid_scroll", "assert.ui_grid_scroll <grid> <row>", &assert_scroll_command);
     register_command(app, "assert.ui_tooltip", "assert.ui_tooltip <text...>", &assert_tooltip_command);
     register_command(app, "assert.ui_dragging", "assert.ui_dragging <item|nothing>", &assert_dragging_command);
-    app.add_system(engine_api::Schedule::Update,
-                   engine_api::system_desc("ui.grid_pointer", &handle_pointer,
-                                           {std::string(engine_api::read_grid_views_set)}, {"input.release_tapped"}));
+    app.add_system(engine_api::Schedule::Update, engine_api::system_desc("ui.grid_pointer", &handle_pointer,
+                                                                         {std::string(engine_api::read_grid_views_set)},
+                                                                         {"input.release_tapped_paused"}));
 }
 
 }  // namespace retreat::engine_ui

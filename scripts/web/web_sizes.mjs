@@ -8,8 +8,10 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-/** The suffix of a file's compressed copy, written by build_web.mjs --release. */
+/** The suffix of a file's compressed copy, written by build_web.mjs --release (compress_web.mjs). */
 export const COMPRESSED_SUFFIX = ".br";
+/** The C++ build also writes these, for a browser on plain HTTP (LAN play), which takes no Brotli. */
+export const GZIP_SUFFIX = ".gz";
 
 function listFiles(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -26,7 +28,7 @@ export function measureWebFolder(folder) {
   let files = 0;
   for (const path of listFiles(folder)) {
     const name = relative(folder, path).replaceAll("\\", "/");
-    if (name.endsWith(COMPRESSED_SUFFIX) || name.startsWith("scripts/")) continue;
+    if (name.endsWith(COMPRESSED_SUFFIX) || name.endsWith(GZIP_SUFFIX) || name.startsWith("scripts/")) continue;
     const size = statSync(path).size;
     const compressed = path + COMPRESSED_SUFFIX;
     files += 1;

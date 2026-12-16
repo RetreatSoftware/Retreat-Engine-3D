@@ -9,7 +9,8 @@ else()
     find_package(LibDataChannel CONFIG REQUIRED)
     find_package(httplib CONFIG REQUIRED)
     target_sources(retreat_engine_net PRIVATE
-        src/peer.cpp src/webrtc_server.cpp src/webrtc_client.cpp src/signaling_http.cpp)
+        src/peer.cpp src/webrtc_server.cpp src/webrtc_client.cpp src/signaling_http.cpp
+        src/web_files.cpp)
     target_link_libraries(retreat_engine_net PRIVATE LibDataChannel::LibDataChannel httplib::httplib ws2_32)
 endif()
 
@@ -28,7 +29,7 @@ retreat_apply_options(retreat_engine_net_probe)
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_net tests/wire_test.cpp tests/loopback_test.cpp tests/liveness_test.cpp)
     if(NOT EMSCRIPTEN)
-        target_sources(retreat_engine_net_test PRIVATE tests/webrtc_test.cpp)
+        target_sources(retreat_engine_net_test PRIVATE tests/webrtc_test.cpp tests/web_files_test.cpp)
         target_link_libraries(retreat_engine_net_test PRIVATE httplib::httplib LibDataChannel::LibDataChannel)
         # The receive queue's limits are tested directly.
         target_include_directories(retreat_engine_net_test PRIVATE src)

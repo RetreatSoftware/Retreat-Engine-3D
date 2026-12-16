@@ -12,6 +12,7 @@
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/error.hpp"
 #include "retreat_engine_core/app_runner.hpp"
+#include "retreat_engine_core/command_dispatch.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_install.hpp"
 #include "retreat_engine_core/engine_log.hpp"
@@ -159,6 +160,22 @@ TEST(InputScript, tap_holds_the_key_for_exactly_one_tick_and_runs_the_command_on
     InputApp released;
     EXPECT_EQ(released.run("input.tap Space\nwait 1\nassert.input_not_held hit\nquit\n"), "");
     EXPECT_EQ(released.seen().hits, 1U);
+}
+
+// A slow frame runs many ticks: a tap must not be held in all of them (one click fired two or three shots).
+TEST(InputRealTime, a_tap_is_held_for_one_tick_of_a_slow_frame) {
+    InputApp input;
+    engine_core::AppRunner runner(input.app);
+    ASSERT_TRUE(runner.start().has_value());
+    const auto tick = input.app.world().resource<engine_api::FixedTime>().timestep_ns();
+    engine_core::dispatch_command_line(input.app.world(), "test", "input.tap Space");
+    // A frame that runs no tick keeps the key for the next one.
+    runner.update(0);
+    // Tapped again before a tick saw it: still one press, not an error.
+    engine_core::dispatch_command_line(input.app.world(), "test", "input.tap Space");
+    runner.update(tick * 5);
+    EXPECT_EQ(input.seen().held_log, (std::vector<bool>{true, false, false, false, false}));
+    EXPECT_EQ(input.seen().hits, 1U);
 }
 
 TEST(InputScript, two_actions_on_one_key_both_run) {

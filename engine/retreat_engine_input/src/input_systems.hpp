@@ -10,7 +10,7 @@
 
 namespace retreat::engine_input {
 
-// Keys that `input.tap` pressed, released after this frame's dispatch.
+// Keys that `input.tap` pressed, released after the first tick that saw them.
 struct PendingKeyReleases {  // NOLINT(bugprone-exception-escape): moving a std::set or std::map may allocate
     std::set<engine_api::InputKey> keys;
 };

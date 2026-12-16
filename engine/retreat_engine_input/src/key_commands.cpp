@@ -79,6 +79,9 @@ CommandResult tap_command(World& world, const CommandArgs& args) {
         return std::unexpected(key.error());
     }
     auto& state = world.resource<InputState>();
+    if (world.resource<PendingKeyReleases>().keys.contains(*key)) {
+        return CommandOutcome::proceed();  // tapped again before a tick saw the first tap: one press
+    }
     if (state.down.contains(*key)) {
         const std::string name(engine_api::input_key_name(*key));
         return std::unexpected(args.failure("key `" + name + "` is already down (use `input.key_up " + name +

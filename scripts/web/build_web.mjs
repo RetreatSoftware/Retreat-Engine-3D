@@ -34,9 +34,9 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { constants as zlibConstants, brotliCompressSync } from "node:zlib";
-import { COMPRESSED_SUFFIX, measureWebFolder, megabytes } from "./web_sizes.mjs";
-import { assetsVersion, listFiles } from "./asset_version.mjs";
+import { measureWebFolder, megabytes } from "./web_sizes.mjs";
+import { compressWebFolder, SERVER_OFFER_FILE } from "./compress_web.mjs";
+import { assetsVersion } from "./asset_version.mjs";
 
 // The C++ build (migration task E3) is its own small module: `--cpp <web-dev|web-release>` hands every argument to it.
 if (process.argv.includes("--cpp")) {
@@ -50,10 +50,6 @@ const TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web"
 const ASSET_CACHE_SCRIPT = join(dirname(TEMPLATE), "asset_cache.js");
 const USAGE =
   'usage: node build_web.mjs --bin <binary name> --title "<page title>" [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--out <dir>] [--release]';
-/** A compressed copy is kept only when it is at most this share of the file (PNG and OGG are not). */
-const COMPRESS_GAIN = 0.9;
-/** The server answers this file itself; its copy in the folder is only for static file servers. */
-const SERVER_OFFER_FILE = "retreat-server.json";
 /**
  * WebAssembly features rustc enables by default for wasm32-unknown-unknown (Rust 1.82 and later);
  * wasm-opt must be told them or it refuses the module. It adds no feature the module does not use.
@@ -175,21 +171,7 @@ const page = readFileSync(TEMPLATE, "utf8")
 writeFileSync(join(out, "index.html"), page);
 cpSync(ASSET_CACHE_SCRIPT, join(out, "asset_cache.js"));
 
-if (flags.release) {
-  for (const file of listFiles(out)) {
-    if (file.endsWith(SERVER_OFFER_FILE) || file.startsWith(join(out, "scripts"))) continue;
-    const bytes = readFileSync(file);
-    const compressed = brotliCompressSync(bytes, {
-      params: {
-        [zlibConstants.BROTLI_PARAM_QUALITY]: zlibConstants.BROTLI_MAX_QUALITY,
-        // The largest window browsers decode (16 MiB).
-        [zlibConstants.BROTLI_PARAM_LGWIN]: zlibConstants.BROTLI_MAX_WINDOW_BITS,
-        [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
-      },
-    });
-    if (compressed.length <= bytes.length * COMPRESS_GAIN) writeFileSync(file + COMPRESSED_SUFFIX, compressed);
-  }
-}
+if (flags.release) compressWebFolder(out);
 
 const sizes = measureWebFolder(out);
 const optimized = flags.release ? ` (${megabytes(boundBytes)} before wasm-opt)` : "";

@@ -172,6 +172,22 @@ void release_tapped_keys(World& world) {
     pending.clear();
 }
 
+// A tap is down for one tick: a slow frame runs several ticks, and a key released only with the frame would be held
+// in all of them (one click, two or three shots). A replayed tick repeats old input, so it releases nothing.
+void release_tapped_after_tick(World& world) {
+    if (world.resource<const engine_api::TickContext>().kind != engine_api::TickKind::Replay) {
+        release_tapped_keys(world);
+    }
+}
+
+// Paused: no tick will come, so the frame releases. A running clock keeps the key for the next tick, also through
+// frames that run none.
+void release_tapped_while_paused(World& world) {
+    if (world.resource<const engine_api::VirtualTime>().paused()) {
+        release_tapped_keys(world);
+    }
+}
+
 void end_frame(World& world) {
     world.resource<InputState>().just_pressed.clear();
 }
@@ -234,7 +250,9 @@ void install_once(engine_api::App& app) {
     app.add_system(Schedule::FixedUpdate,
                    system_desc("input.update_analog", &update_analog, {"input.update_held"}, {}, {actions_set}));
     app.add_system(Schedule::Update, system_desc("input.dispatch", &dispatch_pressed_actions));
-    app.add_system(Schedule::Update, system_desc("input.release_tapped", &release_tapped_keys, {"input.dispatch"}));
+    app.add_system(Schedule::Update,
+                   system_desc("input.release_tapped_paused", &release_tapped_while_paused, {"input.dispatch"}));
+    app.add_system(Schedule::FixedLast, system_desc("input.release_tapped", &release_tapped_after_tick));
     app.add_system(Schedule::Last, system_desc("input.cursor_last", &cursor_last));
     app.add_system(Schedule::Last, system_desc("input.end_frame", &end_frame, {"input.cursor_last"}));
 

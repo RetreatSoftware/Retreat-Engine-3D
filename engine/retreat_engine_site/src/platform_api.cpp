@@ -92,6 +92,14 @@ std::optional<std::string> environment(const char* name) {
     return std::string(owned.get());
 }
 
+// `address` is what follows the scheme: host, optional port, optional path.
+[[nodiscard]] bool is_loopback(std::string_view address) {
+    std::string_view host = address.substr(0, address.find('/'));
+    const std::size_t end = host.starts_with('[') ? host.find(']') + 1 : host.find(':');
+    host = host.substr(0, end);
+    return host == "localhost" || host == "127.0.0.1" || host == "[::1]";
+}
+
 }  // namespace
 
 std::expected<std::optional<PlatformConfig>, std::string> platform_config_from(std::optional<std::string_view> url,
@@ -106,6 +114,12 @@ std::expected<std::optional<PlatformConfig>, std::string> platform_config_from(s
     if (!base.starts_with("http://") && !base.starts_with("https://")) {
         return std::unexpected(
             std::format("{} must start with http:// or https://, got `{}`", platform_url_variable, base));
+    }
+    if (base.starts_with("http://") && !is_loopback(base.substr(std::string_view("http://").size()))) {
+        return std::unexpected(std::format(
+            "{} must use https:// (plain http:// only for this computer: localhost, 127.0.0.1 or [::1]), because it "
+            "carries the server key and play tokens; got `{}`",
+            platform_url_variable, base));
     }
     const std::string_view server_key = key ? trimmed(*key) : std::string_view{};
     if (server_key.empty()) {

@@ -8,7 +8,8 @@
 //        [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--no-build] [--build-dir <the app's folder>]
 //
 // `--no-build` only assembles the folder from an existing build. `web-release` is the size-optimized build (`-Os`); its
-// sizes are printed with the same rule as the Rust build (`web_sizes.mjs`). The page loads `<app>.js`, which loads
+// sizes are printed with the same rule as the Rust build (`web_sizes.mjs`), and every file that compresses well gets
+// `.br` and `.gz` copies (compress_web.mjs), which the game server and the website send to browsers that take them. The page loads `<app>.js`, which loads
 // `<app>.wasm` beside it.
 // --assets (default sandbox/assets) is copied as assets/, --licensed as assets_licensed/ (`licensed://`) when it exists
 // (a build with it must not be published). The page keeps asset files in the browser's art cache (web/asset_cache.js),
@@ -18,6 +19,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assetsVersion } from "./asset_version.mjs";
+import { compressWebFolder } from "./compress_web.mjs";
 import { measureWebFolder, megabytes } from "./web_sizes.mjs";
 
 const SCRIPT_FOLDER = dirname(fileURLToPath(import.meta.url));
@@ -97,7 +99,9 @@ export function buildWebCpp(argv) {
   const version = assetsVersion(out, [join(out, "assets"), join(out, "assets_licensed")]);
   writeFileSync(join(out, "index.html"), pageFor(readFileSync(PAGE_TEMPLATE, "utf8"), options.title, options.app, version));
   cpSync(ASSET_CACHE_SCRIPT, join(out, "asset_cache.js"));
+  // Only the build players get: compressing takes longer than a development build should.
+  if (options.preset === "web-release") compressWebFolder(out, { gzip: true });
   const sizes = measureWebFolder(out);
   console.log(`build_web --cpp: built ${options.out} from the ${options.preset} preset`);
-  console.log(`build_web --cpp: sizes: wasm ${megabytes(sizes.wasmBytes)}, ${sizes.files} files ${megabytes(sizes.uncompressedBytes)}`);
+  console.log(`build_web --cpp: sizes: wasm ${megabytes(sizes.wasmBytes)}, ${sizes.files} files ${megabytes(sizes.uncompressedBytes)}, download ${megabytes(sizes.downloadBytes)}`);
 }

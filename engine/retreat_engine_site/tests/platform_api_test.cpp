@@ -26,6 +26,12 @@ TEST(PlatformConfigTest, NeedsAUrlAndAKey) {
     EXPECT_EQ(config.server_key, "rsk_1");
     EXPECT_FALSE(platform_config_from("https://site.example", std::nullopt).has_value());
     EXPECT_FALSE(platform_config_from("site.example", "rsk_1").has_value());
+    EXPECT_FALSE(platform_config_from("http://site.example", "rsk_1").has_value());
+    EXPECT_FALSE(platform_config_from("http://127.0.0.1.example:80", "rsk_1").has_value());
+    EXPECT_FALSE(platform_config_from("http://localhost@site.example", "rsk_1").has_value());
+    for (const char* local : {"http://127.0.0.1:8080", "http://localhost", "http://[::1]:8080"}) {
+        EXPECT_TRUE(platform_config_from(local, "rsk_1").has_value()) << local;
+    }
 }
 
 TEST(PlatformRequestTest, EveryCallHasItsEndpoint) {
