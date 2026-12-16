@@ -710,9 +710,12 @@ public:
         info.callback = [](WGPUMapAsyncStatus status, WGPUStringView message, void* data, void*) {
             const std::unique_ptr<Read> read_back(static_cast<Read*>(data));
             Pixels pixels;
-            if (status == WGPUMapAsyncStatus_Success) {
-                const auto* mapped = static_cast<const std::uint8_t*>(
-                    wgpuBufferGetConstMappedRange(read_back->buffer, 0, WGPU_WHOLE_MAP_SIZE));
+            // Null when the buffer was unmapped (given up on) between the map's success and this call.
+            const auto* mapped = status == WGPUMapAsyncStatus_Success
+                                     ? static_cast<const std::uint8_t*>(
+                                           wgpuBufferGetConstMappedRange(read_back->buffer, 0, WGPU_WHOLE_MAP_SIZE))
+                                     : nullptr;
+            if (mapped != nullptr) {
                 pixels.width = read_back->width;
                 pixels.height = read_back->height;
                 pixels.rgba.resize(std::size_t{read_back->width} * read_back->height * bytes_per_pixel);
@@ -747,7 +750,9 @@ public:
             // Given up on, the map would stay pending and Dawn would run its callback while the device is torn down.
             // Unmapping aborts it, so this wait runs the callback now and never waits for the GPU.
             wgpuBufferUnmap(buffer);
-            static_cast<void>(wait(future, abort_timeout_ms));
+            if (!wait(future, abort_timeout_ms)) {
+                errors_->add("a readback given up on could not be aborted: its callback is still pending");
+            }
         }
 #endif
     }

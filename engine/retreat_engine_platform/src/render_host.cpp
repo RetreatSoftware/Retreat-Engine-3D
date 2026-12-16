@@ -317,8 +317,11 @@ CommandResult benchmark_command(World& world, const CommandArgs& args) {
     std::string failed;
     const auto wait_for_gpu = [&host, &failed] {
         if (!engine_core::platform_is_web) {
-            host.device->read_pixels(host.renderer->color(),
-                                     [&failed](const engine_gpu::Pixels& pixels) { failed = pixels.error; });
+            host.device->read_pixels(host.renderer->color(), [&failed](const engine_gpu::Pixels& pixels) {
+                if (!pixels.error.empty()) {
+                    failed = pixels.error;  // a later wait that succeeds does not clear it
+                }
+            });
         }
     };
     draw_one();  // pipelines and buffers are made before the clock starts

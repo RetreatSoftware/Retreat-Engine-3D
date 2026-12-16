@@ -1,6 +1,7 @@
 // The unhandled exception filter behind crash_dump.hpp. Everything the filter needs is prepared at install time: the
 // crashed process may hold the heap or loader lock, so it allocates nothing and writes with Win32 calls only, on the
-// faulting thread (at process exit no other thread is left to do it).
+// faulting thread. It then ends the process itself, so Windows Error Reporting cannot hold it open behind a dialog.
+// Only the installing thread has stack reserved for this: a stack overflow on another thread may leave no dump.
 #include "retreat_engine_platform/crash_dump.hpp"
 
 #ifdef _WIN32
@@ -41,8 +42,14 @@ void create_folders(std::array<wchar_t, path_capacity> path) {
 }
 
 LONG WINAPI write_dump(EXCEPTION_POINTERS* exception) {
+    // The first crash wins: a second thread waits here until the first ends the process.
+    static volatile LONG entered = 0;
+    if (InterlockedExchange(&entered, 1) != 0) {
+        Sleep(INFINITE);
+    }
     create_folders(dump_folder);
-    std::array<wchar_t, path_capacity> path{};
+    // Static, not on the stack: there may be little of it left.
+    static std::array<wchar_t, path_capacity> path{};
     _snwprintf_s(path.data(), path.size(), _TRUNCATE, L"%ls\\%ls-%lu-%llu.dmp", dump_folder.data(), app_name.data(),
                  GetCurrentProcessId(), GetTickCount64());
     bool written = false;
@@ -57,9 +64,9 @@ LONG WINAPI write_dump(EXCEPTION_POINTERS* exception) {
                                     nullptr) != FALSE;
         CloseHandle(file);
     }
-    std::array<char, path_capacity * 3> utf8{};
+    static std::array<char, path_capacity * 3> utf8{};
     WideCharToMultiByte(CP_UTF8, 0, path.data(), -1, utf8.data(), static_cast<int>(utf8.size()) - 1, nullptr, nullptr);
-    std::array<char, path_capacity * 3 + 128> line{};
+    static std::array<char, path_capacity * 3 + 128> line{};
     const int length =
         _snprintf_s(line.data(), line.size(), _TRUNCATE, "crash: exception 0x%08lX; minidump %s%s\n",
                     exception->ExceptionRecord->ExceptionCode, written ? "" : "could not be written: ", utf8.data());
@@ -67,7 +74,9 @@ LONG WINAPI write_dump(EXCEPTION_POINTERS* exception) {
     if (length > 0) {
         WriteFile(GetStdHandle(STD_ERROR_HANDLE), line.data(), static_cast<DWORD>(length), &ignored, nullptr);
     }
-    return EXCEPTION_CONTINUE_SEARCH;  // the process ends as it would have, with the exception code
+    TerminateProcess(GetCurrentProcess(),
+                     exception->ExceptionRecord->ExceptionCode);  // the exit code it would have had
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 // Keeps the newest dumps, leaving room for one more. (Win32 rather than a directory_iterator: clang-analyzer reports

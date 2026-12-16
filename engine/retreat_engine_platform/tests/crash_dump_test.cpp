@@ -54,7 +54,10 @@ DWORD run_child(const std::filesystem::path& log) {
     DWORD code = 0;
     if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process) !=
         FALSE) {
-        WaitForSingleObject(process.hProcess, 60000);
+        if (WaitForSingleObject(process.hProcess, 60000) != WAIT_OBJECT_0) {
+            TerminateProcess(process.hProcess, 1);  // the child this test started; the exit code check then fails
+            WaitForSingleObject(process.hProcess, 5000);
+        }
         GetExitCodeProcess(process.hProcess, &code);
         CloseHandle(process.hProcess);
         CloseHandle(process.hThread);
@@ -94,7 +97,8 @@ TEST(CrashDump, a_crash_writes_a_dump_and_keeps_the_exit_code) {
         largest = (std::max)(largest, entry.file_size());
     }
     EXPECT_GT(largest, 1000U) << "a real minidump, not an empty file";
-    std::filesystem::remove_all(folder.parent_path());
+    std::error_code ignored;  // a scanner may still hold the dump
+    std::filesystem::remove_all(folder.parent_path(), ignored);
 }
 
 }  // namespace
