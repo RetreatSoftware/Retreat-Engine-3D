@@ -690,10 +690,17 @@ public:
             // Emptied by whoever calls it first: the callback, or the time limit. So `done` runs exactly once.
             std::shared_ptr<std::function<void(Pixels)>> done;
             std::shared_ptr<ErrorLog> errors;
+            // Held until the callback has run (`reads_in_flight`).
+            std::shared_ptr<const bool> token;
         };
         const auto pending = std::make_shared<std::function<void(Pixels)>>(std::move(done));
-        auto read = std::make_unique<Read>(
-            Read{.buffer = buffer, .width = width, .height = height, .row = row, .done = pending, .errors = errors_});
+        auto read = std::make_unique<Read>(Read{.buffer = buffer,
+                                                .width = width,
+                                                .height = height,
+                                                .row = row,
+                                                .done = pending,
+                                                .errors = errors_,
+                                                .token = read_token_});
         WGPUBufferMapCallbackInfo info = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
 #ifdef __EMSCRIPTEN__
         info.mode = WGPUCallbackMode_AllowSpontaneous;
@@ -737,12 +744,20 @@ public:
                 errors_->add(late.error);  // like a failed read: the device's error says so, not only the picture
                 call(std::move(late));
             }
+            // Given up on, the map would stay pending and Dawn would run its callback while the device is torn down.
+            // Unmapping aborts it, so this wait runs the callback now and never waits for the GPU.
+            wgpuBufferUnmap(buffer);
+            static_cast<void>(wait(future, abort_timeout_ms));
         }
 #endif
     }
 
     [[nodiscard]] std::string error() const override {
         return errors_->first();
+    }
+
+    [[nodiscard]] std::size_t reads_in_flight() const override {
+        return static_cast<std::size_t>(read_token_.use_count() - 1);
     }
 
 private:
@@ -923,6 +938,9 @@ private:
     }
 
 #ifndef __EMSCRIPTEN__
+    // An aborted map completes at once; this only bounds the wait.
+    static constexpr std::uint32_t abort_timeout_ms = 1000;
+
     [[nodiscard]] bool wait(WGPUFuture future, std::uint32_t timeout_ms) {
         WGPUFutureWaitInfo info{.future = future, .completed = false};
         const std::uint64_t timeout_ns = std::uint64_t{timeout_ms} * 1'000'000ULL;
@@ -942,6 +960,7 @@ private:
     std::uint32_t surface_height_ = 0;
     PresentState present_;
     std::shared_ptr<ErrorLog> errors_;
+    std::shared_ptr<const bool> read_token_ = std::make_shared<const bool>(true);
     int failed_presents_ = 0;
     bool reconfigure_ = false;
     std::vector<WGPUBuffer> buffers_;

@@ -674,6 +674,10 @@ void GpuDevice::read_pixels(TextureId color, std::function<void(Pixels)> done) {
     backend_->read_pixels(color.index, std::move(done));
 }
 
+std::size_t GpuDevice::reads_in_flight() const {
+    return backend_->reads_in_flight();
+}
+
 void GpuDevice::end_frame() {
     // Bind groups and pipelines go before what they refer to.
     state_->groups.release([this](std::uint32_t slot) { backend_->release_bind_group(slot); });

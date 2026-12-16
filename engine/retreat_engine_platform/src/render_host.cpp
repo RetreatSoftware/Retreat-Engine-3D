@@ -313,9 +313,12 @@ CommandResult benchmark_command(World& world, const CommandArgs& args) {
         host.renderer->render_frame();
         host.device->end_frame();
     };
-    const auto wait_for_gpu = [&host] {
+    // Why a wait failed (native only): a benchmark of frames the GPU never finished is not a result.
+    std::string failed;
+    const auto wait_for_gpu = [&host, &failed] {
         if (!engine_core::platform_is_web) {
-            host.device->read_pixels(host.renderer->color(), [](const engine_gpu::Pixels&) {});
+            host.device->read_pixels(host.renderer->color(),
+                                     [&failed](const engine_gpu::Pixels& pixels) { failed = pixels.error; });
         }
     };
     draw_one();  // pipelines and buffers are made before the clock starts
@@ -326,6 +329,9 @@ CommandResult benchmark_command(World& world, const CommandArgs& args) {
     }
     wait_for_gpu();
     const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+    if (!failed.empty()) {
+        return std::unexpected(args.failure(failed));
+    }
     const engine_render::MeshSceneStats& stats = host.meshes->stats();
     engine_core::log_info(world, std::format("perf-render-benchmark frames={} ms_per_frame={:.3f} adapter={}", *frames,
                                              elapsed.count() / *frames, host.device->adapter_name()));

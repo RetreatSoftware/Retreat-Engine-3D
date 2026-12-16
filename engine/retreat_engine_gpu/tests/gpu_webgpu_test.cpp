@@ -57,6 +57,21 @@ TEST(GpuDevice, a_render_target_is_sampled_the_way_up_it_was_drawn) {
 namespace retreat::engine_gpu {
 namespace {
 
+// A read that gives up must not leave its callback to run inside the device's teardown.
+TEST(GpuDevice, a_read_back_given_up_on_leaves_no_callback_behind) {
+    std::unique_ptr<GpuDevice> device;
+    create_webgpu_device({.software = true, .read_timeout_ms = 0},
+                         [&](std::unique_ptr<GpuDevice> created, const std::string&) { device = std::move(created); });
+    ASSERT_NE(device, nullptr);
+    const TextureId target = device->create_texture({.width = 2048, .height = 2048, .render_target = true});
+    device->render({.colors = {{.texture = target}}}, {});
+    Pixels pixels;
+    device->read_pixels(target, [&](Pixels done) { pixels = std::move(done); });
+    ASSERT_NE(pixels.error, "") << "the copy finished within 0 ms, so nothing was given up on";
+    EXPECT_EQ(device->reads_in_flight(), 0U);
+    device.reset();
+}
+
 // With no time at all the picture may or may not be there; either way the caller hears once.
 TEST(GpuDevice, a_read_back_reports_exactly_once_even_past_its_time_limit) {
     std::unique_ptr<GpuDevice> device;
@@ -72,7 +87,7 @@ TEST(GpuDevice, a_read_back_reports_exactly_once_even_past_its_time_limit) {
         pixels = std::move(done);
     });
     EXPECT_EQ(calls, 1);
-    EXPECT_EQ(device->error().find(pixels.error) != std::string::npos, !pixels.error.empty())
+    EXPECT_TRUE(pixels.error.empty() || device->error().find(pixels.error) != std::string::npos)
         << "a read that gave up is also the device's error, so a test that checks `error()` sees it";
     device.reset();
     EXPECT_NE(pixels.rgba.empty(), pixels.error.empty()) << "pixels or an error, not both";

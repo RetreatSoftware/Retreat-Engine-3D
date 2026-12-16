@@ -242,6 +242,13 @@ planted error in a header fails every file that includes it, and a session's own
 files, other sessions building): nothing changed 14 s, one source 57 s, a library header 95 s, `world.hpp` (66 includers) 93 s, no
 cache 436 s (was 19-30 min). `clang-analyzer-*` on the gtest files is nearly all of the full time.
 
+**Crash dumps** (2026-12-16; `retreat_engine_platform/crash_dump.hpp`, installed by `launch`, Windows): an unhandled crash
+of a native app prints `crash: exception 0x...; minidump <path>` and keeps its exit code. Folder: `RETREAT_CRASH_DIR`, else
+`target/checks/crashes`; the check queue sets it to `%LOCALAPPDATA%/retreat-check-queue/crashes` (outlives its clones);
+the newest 10 are kept. Not caught: `std::abort`, `__fastfail`. Test: `crash_dump_test.cpp` crashes a child. **Open:** two
+Modules preview scripts once ended with 0xC0000005 at or after `quit` on a stalled PC (4 min instead of 3 s); not
+reproduced and unexplained. The next one leaves a dump.
+
 Rules for a C++ verify script:
 - Same format as the Rust ones (`.cmds`, one command per line, `wait_until`, `repeat_until`), same command ids: a ported script runs unchanged. A command a check needs and does not have yet is part of the task: add it with a test.
 - A script is a flow a player could reach; it asserts (`assert.*`) and, for pictures, ends with a `snapshot`. Pictures are compared by eye within one renderer (hardware GPU, SwiftShader or WARP), never against Rust's PNGs; physics `state.hash` values and snapshots are re-recorded once for the C++ build with a side-by-side review (plan section 3), then stay stable.
@@ -498,6 +505,9 @@ Migration task R2, 2026-12-13. `engine/retreat_engine_assets/` (`retreat::engine
 - **Textures over 2048 px** (WebGL2's limit, `max_texture_size`) are downscaled by dropping top mips, logged once per load; `GpuDevice` refuses larger sampled textures (render targets are not limited). Every texture gets mips (Rust: only `.mip.png`).
 - **Order:** blended draws go after opaque ones, far to near. A proof scene replaces the world's picture while on. Shading is in "C++ lighting and cameras".
 - **Read-back timeout** (native): 30 s (`DeviceRequest::read_timeout_ms`), reported in `Pixels::error` and by `snapshot`; the callback runs exactly once.
+  A read given up on is unmapped and its aborted map collected at once, so no callback is left for Dawn to run while the
+  device is torn down (2026-12-16; it did before: `GpuDevice::reads_in_flight`, test in `gpu_webgpu_test.cpp`, which
+  failed an assertion but showed no memory error under ASan). `render.benchmark` fails when its wait fails.
 - **Not here:** texture hot reload and `texture.wait_for_reload` (R6), animation (R4). Prefabs and `licensed://`: see "instancing, prefabs and art streaming".
 
 ## C++ lighting and cameras

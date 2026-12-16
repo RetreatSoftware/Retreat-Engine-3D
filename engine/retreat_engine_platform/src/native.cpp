@@ -27,6 +27,7 @@
 #include "retreat_engine_assets/hot_reload.hpp"
 #include "retreat_engine_core/launch_options.hpp"
 #include "retreat_engine_input/input.hpp"
+#include "retreat_engine_platform/crash_dump.hpp"
 #include "retreat_engine_platform/platform.hpp"
 #include "retreat_engine_platform/render_host.hpp"
 #include "retreat_engine_platform/snapshot.hpp"
@@ -236,6 +237,7 @@ std::unique_ptr<engine_gpu::GpuDevice> create_device(const engine_core::LaunchOp
 }  // namespace
 
 int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins add_game_plugins) {
+    install_crash_dumps();
     const auto options = engine_core::LaunchOptions::from_main_args(argc, argv);
     if (!options) {
         return fail(2, "launch: " + options.error().message);

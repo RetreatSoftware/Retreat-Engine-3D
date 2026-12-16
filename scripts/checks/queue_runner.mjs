@@ -99,6 +99,8 @@ export async function processQueue({ folder = queueFolder(), checkCommand = DEFA
   const batch = pending.filter((entry) => entry.originUrl === pending[0].originUrl);
   const workPath = join(workFolder(folder), workFolderName(pending[0].originUrl));
   const logName = (suffix) => join(folder, "logs", `${batch[0].id}-${suffix}.log`);
+  // Crash minidumps of the checked apps (engine `crash_dump.hpp`) outlive the clone, which is reset and may be cleaned.
+  process.env.RETREAT_CRASH_DIR = join(folder, "crashes");
   const setAll = (entries, status, note) => entries.forEach((entry) => writeResult({ id: entry.id, status, note, label: entry.label }, folder));
 
   const risk = batchRisk(batch);

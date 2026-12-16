@@ -4,7 +4,7 @@
 if(EMSCRIPTEN)
     set(target_source src/web.cpp src/web_network.cpp)
 else()
-    set(target_source src/native.cpp src/native_network.cpp)
+    set(target_source src/native.cpp src/native_network.cpp src/crash_dump.cpp)
 endif()
 retreat_add_library(retreat_engine_platform
     ${target_source} src/host.cpp src/render_host.cpp src/perf.cpp src/shader_host.cpp src/sdl_input.cpp src/snapshot.cpp)
@@ -15,6 +15,9 @@ if(NOT EMSCRIPTEN)
 endif()
 target_link_libraries(retreat_engine_platform
     PUBLIC retreat_engine_core retreat_engine_gpu retreat_engine_render retreat_engine_netcore retreat_engine_input retreat_engine_ui retreat_engine_assets retreat_engine_animation retreat_engine_visuals PRIVATE retreat_engine_audio SDL3::SDL3 ${site_library})
+if(WIN32)
+    target_link_libraries(retreat_engine_platform PRIVATE dbghelp)
+endif()
 
 # What every game executable needs (task F1, 2026-12-15; the sandbox app and the games Forge generates call it):
 # `retreat_engine_game_app(<target> <assets folder>)` links the platform layer, applies the compile options, copies the GPU
@@ -38,6 +41,9 @@ endfunction()
 
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_platform tests/snapshot_name_test.cpp tests/host_test.cpp tests/sdl_input_test.cpp)
+    if(WIN32)
+        target_sources(retreat_engine_platform_test PRIVATE tests/crash_dump_test.cpp)
+    endif()
     if(NOT EMSCRIPTEN)
         # Needs a GPU device (WARP).
         target_sources(retreat_engine_platform_test PRIVATE tests/shader_host_test.cpp)

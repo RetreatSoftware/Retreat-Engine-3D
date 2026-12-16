@@ -58,6 +58,10 @@ public:
     virtual void resize_surface(std::uint32_t width, std::uint32_t height) = 0;
     virtual void read_pixels(std::uint32_t texture_slot, std::function<void(Pixels)> done) = 0;
 
+    [[nodiscard]] virtual std::size_t reads_in_flight() const {
+        return 0;
+    }
+
     /// The first error the graphics API reported, or empty.
     [[nodiscard]] virtual std::string error() const = 0;
 };

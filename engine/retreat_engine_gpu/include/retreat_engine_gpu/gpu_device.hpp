@@ -84,6 +84,10 @@ public:
     /// natively, later in the browser.
     void read_pixels(TextureId color, std::function<void(Pixels)> done);
 
+    /// Readbacks whose callback has not run yet. Natively 0 once `read_pixels` returned, also when it gave up: no
+    /// callback may be left to run while the device is torn down.
+    [[nodiscard]] std::size_t reads_in_flight() const;
+
     /// Ends the frame: releases what was destroyed.
     void end_frame();
 
