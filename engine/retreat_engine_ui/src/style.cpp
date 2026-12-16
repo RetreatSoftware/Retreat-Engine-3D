@@ -122,7 +122,8 @@ std::string stylesheet(const UiTheme& theme, const ImageSizes& images, const Fon
                                    "line-height:1.2;color:{};",
                                    fonts.body, css_color(theme.text_color)));
     sheet.rule("div", "display:block;");
-    sheet.rule("span", "display:block;position:relative;white-space:nowrap;flex-shrink:0;");
+    // `pre`: runs of spaces and line breaks stay, as in the Rust build (text columns are made of spaces).
+    sheet.rule("span", "display:block;position:relative;white-space:pre;flex-shrink:0;");
     sheet.rule(".center", "display:flex;justify-content:center;align-items:center;");
 
     // The centered menu and titles.
