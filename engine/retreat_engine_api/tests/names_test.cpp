@@ -2,6 +2,7 @@
 // command_script_runner.rs (`assert_entity_exists_rejects_duplicate_names`), plus the name-order rule.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -127,6 +128,106 @@ TEST(Names, unnamed_entities_are_skipped_by_name_order_iteration) {
     int visits = 0;
     world.for_each_named_in_name_order<Order>([&visits](Entity, Order&) { ++visits; });
     EXPECT_EQ(visits, 1);
+}
+
+// A query few of many named entities match takes another path (sorted from the storage); the order is the same.
+TEST(Names, a_query_that_matches_few_of_many_names_is_in_name_order_and_keeps_shared_names_in_arrival_order) {
+    World world;
+    for (int index = 0; index < 100; ++index) {
+        static_cast<void>(world.spawn_named("filler_" + std::to_string(index)).value());
+    }
+    for (const std::string name : {"c", "a", "box_2", "box_10"}) {
+        world.add<Order>(world.spawn_named(name).value(), 0);
+    }
+    const Entity first = world.spawn();
+    const Entity second = world.spawn();
+    world.add<Order>(second, 2);
+    world.add<Order>(first, 1);
+    ASSERT_TRUE(world.set_name(first, "b").has_value());
+    ASSERT_TRUE(world.set_name(second, "b").has_value());
+    world.add<Order>(world.spawn(), 9);  // unnamed: skipped
+    std::vector<std::string> visited;
+    std::vector<int> shared;
+    world.for_each_named_in_name_order<Order>([&](Entity entity, Order& order) {
+        visited.emplace_back(world.name_of(entity).value());
+        if (world.name_of(entity).value() == "b") {
+            shared.push_back(order.value);
+        }
+    });
+    const std::vector<std::string> expected = {"a", "b", "b", "box_10", "box_2", "c"};
+    EXPECT_EQ(visited, expected);
+    EXPECT_EQ(shared, (std::vector<int>{1, 2}));
+}
+
+// A query that few of many named entities match takes a shorter way than walking every name; what it visits and in
+// which order is the same.
+struct Marked {
+    int value = 0;
+};
+
+TEST(Names, a_sparse_query_visits_in_name_order_and_keeps_shared_names_in_arrival_order) {
+    World world;
+    for (int index = 0; index < 100; ++index) {
+        static_cast<void>(world.spawn_named("filler_" + std::to_string(index)).value());
+    }
+    for (const std::string name : {"c", "a", "box_2", "box_10"}) {
+        world.add<Order>(world.spawn_named(name).value(), 0);
+    }
+    const Entity first = world.spawn();
+    const Entity second = world.spawn();
+    world.add<Order>(second, 2);
+    world.add<Order>(first, 1);
+    ASSERT_TRUE(world.set_name(first, "b").has_value());
+    ASSERT_TRUE(world.set_name(second, "b").has_value());
+    world.add<Order>(world.spawn(), 9);  // unnamed: skipped
+    std::vector<std::string> visited;
+    std::vector<int> shared;
+    world.for_each_named_in_name_order<Order>([&](Entity entity, Order& order) {
+        visited.emplace_back(world.name_of(entity).value());
+        if (world.name_of(entity).value() == "b") {
+            shared.push_back(order.value);
+        }
+    });
+    EXPECT_EQ(visited, (std::vector<std::string>{"a", "b", "b", "box_10", "box_2", "c"}));
+    EXPECT_EQ(shared, (std::vector<int>{1, 2}));
+}
+
+TEST(Names, a_sparse_query_visits_a_later_entity_that_starts_to_match_during_the_walk) {
+    World world;
+    std::vector<Entity> entities;
+    for (const std::string name : {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}) {
+        entities.push_back(world.spawn_named(name).value());
+    }
+    world.add<Marked>(entities[1], 0);
+    std::vector<std::string> visited;
+    world.for_each_named_in_name_order<Marked>([&](Entity entity, Marked&) {
+        visited.emplace_back(world.name_of(entity).value());
+        if (entity == entities[1]) {
+            world.add<Marked>(entities[0], 0);  // already passed
+            world.add<Marked>(entities[5], 0);  // still to come
+        }
+    });
+    EXPECT_EQ(visited, (std::vector<std::string>{"b", "f"}));
+}
+
+// The measured limit of a query's cost: it follows the matches, not the names (systems run every tick; listing all
+// names took the crawler's idle server from 1.5 to 5 ms a tick). Walking 20,000 names 2,000 times takes seconds in a
+// debug build; the sparse way takes milliseconds.
+TEST(Names, a_query_with_few_matches_does_not_cost_a_walk_over_every_name) {
+    World world;
+    for (int index = 0; index < 20'000; ++index) {
+        static_cast<void>(world.spawn_named("filler_" + std::to_string(index)).value());
+    }
+    world.add<Order>(world.spawn_named("match").value(), 0);
+    world.for_each_named_in_name_order<Order>([](Entity, Order&) {});  // builds the name order once
+    const auto start = std::chrono::steady_clock::now();
+    int visits = 0;
+    for (int call = 0; call < 2'000; ++call) {
+        world.for_each_named_in_name_order<Order>([&visits](Entity, Order&) { ++visits; });
+        world.for_each_named_in_name_order<Marked>([&visits](Entity, Marked&) { ++visits; });  // nothing matches
+    }
+    EXPECT_EQ(visits, 2'000);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
 }
 
 TEST(Names, a_callback_may_spawn_and_despawn_while_iterating) {

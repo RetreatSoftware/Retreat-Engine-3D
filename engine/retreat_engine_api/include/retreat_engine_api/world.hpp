@@ -13,10 +13,13 @@
 //  - Entity bits are not a key (entity.hpp).
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <entt/entity/registry.hpp>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -82,6 +85,7 @@ public:
         check_component_type<T>();
         require_alive(entity, "add a component to");
         registry().template emplace_or_replace<T>(to_entt(entity), std::forward<Args>(args)...);
+        ++components_added_;
     }
 
     template <class T>
@@ -130,15 +134,40 @@ public:
     template <class... Ts, class Fn>
     void for_each_named_in_name_order(Fn&& fn) {
         (check_data_component<std::remove_cv_t<Ts>>(), ...);
-        std::vector<Entity> snapshot;
-        snapshot.reserve(names_.size());
-        for (const auto& [name, holders] : names_) {
-            snapshot.insert(snapshot.end(), holders.begin(), holders.end());
+        // Systems run every tick and most match a handful of the thousands of named entities (often none), so this
+        // costs about the matches, not the names (the crawler's mines: 5 ms a tick spent listing names before).
+        std::size_t fewest = 0;
+        if constexpr (sizeof...(Ts) > 0) {
+            fewest = std::min({count<std::remove_cv_t<Ts>>()...});
+            if (fewest == 0) {
+                return;  // nothing matches, so `fn` never runs and cannot make something match
+            }
         }
-        for (const Entity entity : snapshot) {
+        // The list of this call: held here, so a name set or cleared by `fn` does not change it.
+        const std::shared_ptr<const NameOrder> order = name_order();
+        const auto visit = [&](Entity entity) {
             if (has_all<Ts...>(entity)) {
                 fn(entity, *try_get<Ts>(entity)...);
             }
+        };
+        std::size_t next = 0;
+        if constexpr (sizeof...(Ts) > 0) {
+            if (fewest * 4 < order->entities.size()) {
+                const std::uint64_t added_before = components_added_;
+                for (const std::uint32_t rank : matching_ranks<std::remove_cv_t<Ts>...>(*order)) {
+                    visit(order->entities[rank]);
+                    next = rank + std::size_t{1};
+                    if (components_added_ != added_before) {
+                        break;  // `fn` added a component: a later entity may match now, so look at every one
+                    }
+                }
+                if (components_added_ == added_before) {
+                    return;
+                }
+            }
+        }
+        for (; next < order->entities.size(); ++next) {
+            visit(order->entities[next]);
         }
     }
 
@@ -197,6 +226,31 @@ public:
     }
 
 private:
+    // Every named entity in name order (entities sharing a name in the order they got it), and each one's place in
+    // it by entity index.
+    struct NameOrder {
+        std::vector<Entity> entities;
+        std::vector<std::uint32_t> rank_of_index;
+    };
+    // Built from the name index when a name changed since the last call.
+    [[nodiscard]] std::shared_ptr<const NameOrder> name_order();
+    // The places, ascending, of the named entities that have all of Ts.
+    template <class... Ts>
+    [[nodiscard]] std::vector<std::uint32_t> matching_ranks(const NameOrder& order) {
+        std::vector<std::uint32_t> ranks;
+        for (const entt::entity entity : registry().template view<Ts...>()) {
+            const auto index = static_cast<std::size_t>(entt::to_entity(entity));
+            if (index < order.rank_of_index.size()) {
+                const std::uint32_t rank = order.rank_of_index[index];
+                if (rank < order.entities.size() && order.entities[rank] == from_entt(entity)) {
+                    ranks.push_back(rank);
+                }
+            }
+        }
+        std::ranges::sort(ranks);  // places are distinct: a total order
+        return ranks;
+    }
+
     template <class T>
     static constexpr void check_component_type() {
         static_assert(!std::is_same_v<std::remove_cv_t<T>, Name>,
@@ -245,6 +299,10 @@ private:
     entt::registry registry_;
     // Name -> entities having it, sorted by byte order of the name (std::string compares unsigned bytes).
     std::map<std::string, std::vector<Entity>, std::less<>> names_;
+    // Null after a name changed.
+    std::shared_ptr<const NameOrder> name_order_;
+    // Counts World::add calls, for a name-order walk to see that its callback added something.
+    std::uint64_t components_added_ = 0;
     // Declared last: destroyed first.
     Resources resources_;
 };

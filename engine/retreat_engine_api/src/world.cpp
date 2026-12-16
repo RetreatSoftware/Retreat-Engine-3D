@@ -86,6 +86,7 @@ std::expected<void, NameError> World::set_name(Entity entity, std::string_view n
     std::string owned(name);
     clear_name(entity);
     names_[owned].push_back(entity);
+    name_order_.reset();
     registry().emplace_or_replace<Name>(to_entt(entity), Name{.value = std::move(owned)});
     return {};
 }
@@ -102,6 +103,7 @@ void World::clear_name(Entity entity) {
     if (holders != names_.end()) {
         std::vector<Entity>& list = holders->second;
         std::erase(list, entity);
+        name_order_.reset();
         if (list.empty()) {
             names_.erase(holders);
         }
@@ -154,6 +156,25 @@ std::size_t World::named_entity_count() const {
         total += holders.size();
     }
     return total;
+}
+
+std::shared_ptr<const World::NameOrder> World::name_order() {
+    if (name_order_ == nullptr) {
+        auto built = std::make_shared<NameOrder>();
+        built->entities.reserve(names_.size());
+        for (const auto& [name, holders] : names_) {
+            for (const Entity entity : holders) {
+                const auto index = static_cast<std::size_t>(entt::to_entity(to_entt(entity)));
+                if (index >= built->rank_of_index.size()) {
+                    built->rank_of_index.resize(index + 1, 0);
+                }
+                built->rank_of_index[index] = static_cast<std::uint32_t>(built->entities.size());
+                built->entities.push_back(entity);
+            }
+        }
+        name_order_ = std::move(built);
+    }
+    return name_order_;
 }
 
 void World::require_alive(Entity entity, std::string_view what) const {
