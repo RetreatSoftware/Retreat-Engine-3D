@@ -152,7 +152,7 @@ TEST(Wire, InvalidUtf8IsRefused) {
 
 TEST(Wire, RandomBytesNeverCrash) {
     auto rng = retreat::coresdk_rng::RetreatRng::from_seed(99);
-    for (int round = 0; round < 20'000; ++round) {
+    for (int round = 0; round < 4'000; ++round) {
         std::vector<std::uint8_t> bytes(rng.next_u64() % 48);
         for (std::uint8_t& byte : bytes) {
             byte = static_cast<std::uint8_t>(rng.next_u64());

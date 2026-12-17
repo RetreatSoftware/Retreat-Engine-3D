@@ -19,9 +19,6 @@ namespace {
 // How long the signaling request may take to reach the server. `close` cannot interrupt a pending connect, so this
 // is also how long quitting can take while the server is unreachable.
 constexpr int connect_timeout_seconds = 2;
-// A server that is busy with other joins (503), or did not accept the connection in time (a loaded machine), is
-// asked again after this long, while another attempt still fits before the handshake times out.
-constexpr auto retry_wait = std::chrono::milliseconds(200);
 // How long `close` waits for the close to reach the network (the Rust CLIENT_CLOSE_WAIT).
 constexpr std::int64_t close_wait_ms = 1'000;
 
@@ -43,6 +40,7 @@ public:
             return;
         }
         deadline_ms_ = steady_now_ms() + config.handshake_timeout_ms;
+        retry_wait_ = std::chrono::milliseconds(config.retry_wait_ms);
         try {
             http_ = std::make_shared<httplib::Client>(config.signaling_url);
             http_->set_connection_timeout(connect_timeout_seconds);
@@ -109,7 +107,7 @@ private:
         const bool not_taken = response ? response->status == 503
                                         : response.error() == httplib::Error::Connection ||
                                               response.error() == httplib::Error::ConnectionTimeout;
-        const auto next_attempt = retry_wait + std::chrono::seconds(connect_timeout_seconds);
+        const auto next_attempt = retry_wait_ + std::chrono::seconds(connect_timeout_seconds);
         return not_taken && !stopping_ &&
                steady_now_ms() + std::chrono::milliseconds(next_attempt).count() < deadline_ms_;
     }
@@ -118,7 +116,7 @@ private:
         try {
             auto response = http_->Post("/rtc", offer, "application/sdp");
             while (ask_again(response)) {
-                std::this_thread::sleep_for(retry_wait);
+                std::this_thread::sleep_for(retry_wait_);
                 response = http_->Post("/rtc", offer, "application/sdp");
             }
             if (!response) {
@@ -149,6 +147,9 @@ private:
     std::thread signaling_;
     std::atomic<bool> stopping_ = false;
     std::int64_t deadline_ms_ = 0;
+    // A server that is busy with other joins (503), or did not accept the connection in time (a loaded machine), is
+    // asked again after this long, while another attempt still fits before the handshake times out.
+    std::chrono::milliseconds retry_wait_{200};
     TransportStats stats_;
 };
 

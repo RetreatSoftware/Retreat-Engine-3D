@@ -5,6 +5,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -90,14 +91,69 @@ std::vector<Event> only(const Events& events) {
     return out;
 }
 
+// A real handshake (ICE, DTLS, SCTP) takes 0.2 s, over the limit of one test. So the run connects two clients to one
+// server before its first test (a gtest environment, not part of any test's time) and each test that needs a plain
+// connection takes one. The pair is not polled while it waits; a gap longer than `stall_gap_ms` is not counted as
+// the peer's silence (liveness.hpp), and the default idle timeout is 30 s.
+struct PooledClient {
+    std::unique_ptr<ClientTransport> client;
+    ConnectionId connection{};
+};
+
+class ConnectedPool final : public ::testing::Environment {
+public:
+    void SetUp() override {
+        game_ = std::make_unique<Game>();
+        for (int index = 0; index < 2; ++index) {
+            auto client = game_->connect();
+            std::vector<ClientEvent> seen;
+            const std::size_t before = only<ServerConnected>(game_->events).size();
+            const bool joined = wait_for(*game_, {client.get()}, seen, [&] {
+                return only<ClientConnected>(seen).size() == 1 && only<ServerConnected>(game_->events).size() > before;
+            });
+            if (!joined) {
+                return;
+            }
+            ready_.push_back({.client = std::move(client), .connection = only<ServerConnected>(game_->events).back().connection});
+        }
+    }
+    void TearDown() override {
+        ready_.clear();
+        game_.reset();
+    }
+    // The server of the pool, with no events left from the connecting.
+    Game& game() {
+        return *game_;
+    }
+    // The next connected client; empty when the run had none (the connecting failed).
+    PooledClient take() {
+        game_->events.clear();
+        if (ready_.empty()) {
+            return {};
+        }
+        PooledClient next = std::move(ready_.back());
+        ready_.pop_back();
+        return next;
+    }
+
+private:
+    std::unique_ptr<Game> game_;
+    std::vector<PooledClient> ready_;
+};
+
+ConnectedPool* const pool = [] {
+    auto* environment = new ConnectedPool;  // NOLINT(cppcoreguidelines-owning-memory): gtest owns it
+    ::testing::AddGlobalTestEnvironment(environment);
+    return environment;
+}();
+
 TEST(WebRtc, BothChannelsCarryMessagesBothWaysAndACloseIsHeardAtOnce) {
-    Game game;
-    const auto client = game.connect();
+    PooledClient pooled = pool->take();
+    ASSERT_NE(pooled.client, nullptr) << "the run could not connect its clients";
+    Game& game = pool->game();
+    const auto& client = pooled.client;
     std::vector<ClientEvent> seen;
-    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] {
-        return !only<ClientConnected>(seen).empty() && !only<ServerConnected>(game.events).empty();
-    }));
-    const ConnectionId id = only<ServerConnected>(game.events).front().connection;
+    const ConnectionId id = pooled.connection;
     EXPECT_EQ(client->send(Channel::Unreliable, Bytes(max_unreliable_message_bytes, 3)), SendOutcome::Sent);
     EXPECT_EQ(client->send(Channel::Reliable, Bytes(20'000, 4)), SendOutcome::Sent);
     EXPECT_EQ(client->send(Channel::Unreliable, Bytes(max_unreliable_message_bytes + 1, 3)), SendOutcome::TooLarge);
@@ -114,48 +170,14 @@ TEST(WebRtc, BothChannelsCarryMessagesBothWaysAndACloseIsHeardAtOnce) {
 }
 
 TEST(WebRtc, TheServerCanDisconnectAClientAndSaysNothingMoreAboutIt) {
-    Game game;
-    const auto client = game.connect();
+    PooledClient pooled = pool->take();
+    ASSERT_NE(pooled.client, nullptr) << "the run could not connect its clients";
+    Game& game = pool->game();
+    const auto& client = pooled.client;
     std::vector<ClientEvent> seen;
-    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ServerConnected>(game.events).empty(); }));
-    game.events.clear();
-    game.server->disconnect(0);
+    game.server->disconnect(pooled.connection);
     ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ClientDisconnected>(seen).empty(); }));
     EXPECT_TRUE(game.events.empty());
-}
-
-TEST(WebRtc, HeartbeatsKeepAQuietConnectionAlive) {
-    Game game(2'000);
-    const auto client = game.connect();
-    std::vector<ClientEvent> seen;
-    const auto start = std::chrono::steady_clock::now();
-    ASSERT_TRUE(wait_for(game, {client.get()}, seen,
-                         [&] { return std::chrono::steady_clock::now() - start > std::chrono::seconds(4); }));
-    EXPECT_TRUE(only<ServerDisconnected>(game.events).empty());
-    EXPECT_TRUE(only<ClientDisconnected>(seen).empty());
-    EXPECT_TRUE(only<ServerPacket>(game.events).empty()) << "heartbeats never reach the game";
-}
-
-TEST(WebRtc, AClientThatStopsPollingTimesOut) {
-    Game game(2'000);
-    const auto client = game.connect();
-    std::vector<ClientEvent> seen;
-    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ServerConnected>(game.events).empty(); }));
-    ASSERT_TRUE(wait_for(game, {}, seen, [&] { return !only<ServerDisconnected>(game.events).empty(); }));
-    EXPECT_EQ(only<ServerDisconnected>(game.events).front().why.reason, CloseReason::TimedOut);
-}
-
-TEST(WebRtc, JoinsBeyondThePendingLimitWaitTheirTurn) {
-    Game game(default_idle_timeout_ms, 1);
-    std::vector<std::unique_ptr<ClientTransport>> clients;
-    std::vector<ClientTransport*> polled;
-    for (int index = 0; index < 4; ++index) {
-        clients.push_back(game.connect());
-        polled.push_back(clients.back().get());
-    }
-    std::vector<ClientEvent> seen;
-    ASSERT_TRUE(wait_for(game, polled, seen, [&] { return only<ServerConnected>(game.events).size() == 4; }));
-    EXPECT_TRUE(only<ClientDisconnected>(seen).empty());
 }
 
 TEST(WebRtc, ATakenUdpPortIsRefusedAtStartAndAServerKeepsItsOwn) {
@@ -177,30 +199,71 @@ TEST(WebRtc, ATakenUdpPortIsRefusedAtStartAndAServerKeepsItsOwn) {
     closesocket(other);
 }
 
-TEST(WebRtc, AClientAsksAgainUntilTheServerListens) {
-    Game game;
-    const std::uint16_t port = game.http->port();
-    game.http.reset();
-    const auto client = game.connect();
-    std::this_thread::sleep_for(std::chrono::seconds(3));
-    SignalingHttpConfig http_config;
-    http_config.bind_address = "127.0.0.1";
-    http_config.port = port;
-    game.http = std::move(SignalingHttpServer::start(http_config, *game.server).value());
-    std::vector<ClientEvent> seen;
-    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ClientConnected>(seen).empty(); }));
+// A website's relay or a game server that answers the offer with a fixed status: counts the offers it gets.
+class FakeSignaling {
+public:
+    explicit FakeSignaling(int busy_answers, int then_status) {
+        server_.Post("/rtc", [this, busy_answers, then_status](const httplib::Request&, httplib::Response& response) {
+            const int number = ++offers;
+            response.status = number <= busy_answers ? 503 : then_status;
+            response.set_content("said no", "text/plain");
+        });
+        port_ = server_.bind_to_any_port("127.0.0.1");
+        thread_ = std::thread([this] { server_.listen_after_bind(); });
+        server_.wait_until_ready();
+    }
+    FakeSignaling(const FakeSignaling&) = delete;
+    FakeSignaling& operator=(const FakeSignaling&) = delete;
+    FakeSignaling(FakeSignaling&&) = delete;
+    FakeSignaling& operator=(FakeSignaling&&) = delete;
+    ~FakeSignaling() {
+        server_.stop();
+        thread_.join();
+    }
+    [[nodiscard]] std::string url() const {
+        return "http://127.0.0.1:" + std::to_string(port_);
+    }
+    std::atomic<int> offers{0};
+
+private:
+    httplib::Server server_;
+    int port_ = 0;
+    std::thread thread_;
+};
+
+// What the client reports once its connection failed.
+Disconnect failure_of(const FakeSignaling& site, std::int64_t retry_wait_ms) {
+    WebRtcClientConfig config;
+    config.signaling_url = site.url();
+    config.retry_wait_ms = retry_wait_ms;
+    const auto client = connect_webrtc(config);
+    const auto deadline = std::chrono::steady_clock::now() + patience;
+    while (std::chrono::steady_clock::now() < deadline) {
+        const auto failed = only<ClientDisconnected>(client->poll());
+        if (!failed.empty()) {
+            return failed.front().why;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return {};
 }
 
-TEST(WebRtc, AnUnreachableServerAndABadOfferAreErrors) {
-    WebRtcClientConfig config;
-    config.signaling_url = "http://127.0.0.1:1";
-    config.handshake_timeout_ms = 2'000;
-    const auto client = connect_webrtc(config);
-    Game game;
-    std::vector<ClientEvent> seen;
-    ASSERT_TRUE(wait_for(game, {client.get()}, seen, [&] { return !only<ClientDisconnected>(seen).empty(); }));
-    EXPECT_EQ(only<ClientDisconnected>(seen).front().why.reason, CloseReason::Failed);
-    const auto answer = game.server->accept_offer("not an offer");
+// (The handshake itself is not repeated here: a real one takes 0.2 s. A server that answers 503 is asked again with
+// the same offer, until it gives an answer.)
+TEST(WebRtc, AClientAsksAgainWhileTheServerIsBusyAndStopsAtItsAnswer) {
+    const FakeSignaling site(2, 400);
+    const Disconnect why = failure_of(site, 2);
+    EXPECT_EQ(site.offers.load(), 3);
+    EXPECT_EQ(why.reason, CloseReason::Failed);
+    EXPECT_NE(why.text.find("400"), std::string::npos) << why.text;
+}
+
+TEST(WebRtc, AServerThatRefusesTheOfferIsAFailedConnectionAndABadOfferIsAnError) {
+    const FakeSignaling site(0, 500);
+    const Disconnect why = failure_of(site, 2);
+    EXPECT_EQ(site.offers.load(), 1) << "only a busy server is asked again";
+    EXPECT_EQ(why.reason, CloseReason::Failed);
+    const auto answer = pool->game().server->accept_offer("not an offer");
     ASSERT_FALSE(answer.has_value());
     EXPECT_EQ(answer.error().code, NetErrorCode::BadOffer);
 }

@@ -30,6 +30,9 @@ public:
             response.set_content(R"({"ok":true})", "application/json");
         });
         server_.Get("/api/v1/game/items", [](const httplib::Request& request, httplib::Response& response) {
+            if (request.get_param_value("player") == "down") {
+                response.status = 503;  // a website that is up but cannot serve: resent, then unreachable
+            }
             response.set_content(request.get_param_value("player"), "text/plain");
         });
         server_.Post("/api/v1/game/verify-token", [](const httplib::Request& request, httplib::Response& response) {
@@ -75,7 +78,7 @@ std::vector<PlatformReply> wait_replies(engine_api::PlatformBackend& backend) {
         if (!replies.empty()) {
             return replies;
         }
-        std::this_thread::sleep_for(10ms);
+        std::this_thread::sleep_for(1ms);
     }
     return {};
 }
@@ -103,12 +106,15 @@ TEST(HttpPlatformTest, AListingIsAGet) {
     EXPECT_EQ(replies[0].answer, "p 1");
 }
 
+// A website that answers 503 for ever behaves as one that is down. (A closed port took 2 s per attempt to be refused
+// on Windows, so the refused-connection path of send_http has no fast test: it ends in the same `unreachable` error.)
 TEST(HttpPlatformTest, AWebsiteThatIsDownFailsTheCallWithoutBlockingTheCaller) {
-    const HttpPlatformConfig config{
-        .platform = {.base_url = "http://127.0.0.1:1", .server_key = "k"}, .retry_delays = {10ms}, .quit_grace = 100ms};
+    const FakeSite site;
+    HttpPlatformConfig config = site.config();
+    config.retry_delays = {10ms};
     const auto backend = make_http_platform(config);
     const auto before = std::chrono::steady_clock::now();
-    backend->submit(engine_api::ListItems{.player_id = "p"});
+    backend->submit(engine_api::ListItems{.player_id = "down"});
     EXPECT_LT(std::chrono::steady_clock::now() - before, 100ms);
     const auto replies = wait_replies(*backend);
     ASSERT_EQ(replies.size(), 1U);
@@ -130,7 +136,7 @@ TEST(HttpVerifierTest, AllowsAndDeniesWithTheCode) {
         if (!second) {
             second = verifier->take(2);
         }
-        std::this_thread::sleep_for(10ms);
+        std::this_thread::sleep_for(1ms);
     }
     ASSERT_TRUE(first && second);
     const engine_api::NetIdentityDecision allowed = first.value_or(engine_api::NetIdentityDecision{});

@@ -27,7 +27,7 @@ using Easy = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
 using Headers = std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)>;
 
 // How often the thread looks for a stop request while the socket is quiet.
-constexpr std::chrono::milliseconds poll_interval{100};
+// How long the relay thread waits on its socket before it looks at the stop flag again (RelayConfig::poll_interval).
 // The website pings every 20 s; this long without anything means the connection is gone.
 constexpr std::chrono::seconds silence_limit{60};
 constexpr long connect_timeout_seconds = 10;
@@ -37,7 +37,7 @@ int stop_requested(void* flag, curl_off_t /*dl*/, curl_off_t /*dn*/, curl_off_t 
     return static_cast<const std::atomic<bool>*>(flag)->load() ? 1 : 0;
 }
 
-void wait_for_socket(curl_socket_t socket, bool writing) {
+void wait_for_socket(curl_socket_t socket, bool writing, std::chrono::milliseconds poll_interval) {
     fd_set set{};
     FD_ZERO(&set);
     FD_SET(socket, &set);
@@ -55,7 +55,8 @@ class Socket {
 public:
     [[nodiscard]] static std::expected<Socket, std::string> connect(const PlatformConfig& platform,
                                                                     const std::string& url,
-                                                                    const std::atomic<bool>& stop) {
+                                                                    const std::atomic<bool>& stop,
+                                                                    std::chrono::milliseconds poll_interval) {
         init_curl();
         Easy easy(curl_easy_init(), &curl_easy_cleanup);
         if (!easy) {
@@ -85,7 +86,7 @@ public:
         curl_easy_getinfo(handle, CURLINFO_ACTIVESOCKET, &socket);
         // The limit was for connecting: libcurl would also apply it to later pongs and the close frame.
         curl_easy_setopt(handle, CURLOPT_TIMEOUT, 0L);
-        return Socket(std::move(headers), std::move(easy), socket);
+        return Socket(std::move(headers), std::move(easy), socket, poll_interval);
     }
 
     // The next whole text message, nothing when none is there yet, or why the connection ended.
@@ -126,7 +127,7 @@ public:
             const CURLcode result = curl_ws_send(easy_.get(), text.data() + done, text.size() - done, &sent, 0, flags);
             done += sent;
             if (result == CURLE_AGAIN) {
-                wait_for_socket(socket_, true);
+                wait_for_socket(socket_, true, poll_interval_);
             } else if (result != CURLE_OK) {
                 return false;
             }
@@ -135,19 +136,24 @@ public:
     }
 
     void wait() const {
-        wait_for_socket(socket_, false);
+        wait_for_socket(socket_, false, poll_interval_);
     }
     [[nodiscard]] bool silent() const {
         return Clock::now() - heard_ > silence_limit;
     }
 
 private:
-    Socket(Headers headers, Easy easy, curl_socket_t socket)
-        : headers_(std::move(headers)), easy_(std::move(easy)), socket_(socket), heard_(Clock::now()) {}
+    Socket(Headers headers, Easy easy, curl_socket_t socket, std::chrono::milliseconds poll_interval)
+        : headers_(std::move(headers)),
+          easy_(std::move(easy)),
+          socket_(socket),
+          poll_interval_(poll_interval),
+          heard_(Clock::now()) {}
 
     Headers headers_;  // the handle points into it, so it is destroyed after the handle
     Easy easy_;
     curl_socket_t socket_;
+    std::chrono::milliseconds poll_interval_;
     Clock::time_point heard_;
     std::string partial_;
 };
@@ -177,7 +183,7 @@ private:
         std::uint32_t failures = 0;
         std::string last_error;
         while (!stop_) {
-            auto socket = Socket::connect(config_.platform, url, stop_);
+            auto socket = Socket::connect(config_.platform, url, stop_, config_.poll_interval);
             std::string error;
             if (socket) {
                 error = serve(*socket, failures);
@@ -194,7 +200,9 @@ private:
             }
             const auto jitter = std::generate_canonical<double, 16>(random);
             std::unique_lock lock(mutex_);
-            wake_.wait_for(lock, relay_backoff(failures++, jitter), [this] { return stop_.load(); });
+            const auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(relay_backoff(failures++, jitter) *
+                                                                                    config_.backoff_scale);
+            wake_.wait_for(lock, wait, [this] { return stop_.load(); });
         }
     }
 

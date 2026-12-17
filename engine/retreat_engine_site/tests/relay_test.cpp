@@ -95,7 +95,9 @@ RelayConfig config_for(std::uint16_t port) {
                 }
                 return "answer to " + std::string(sdp);
             },
-            .registered = {}};
+            .registered = {},
+            .backoff_scale = 0.01,  // a reconnect after 10 ms at most, not 1 s
+            .poll_interval = 2ms};
 }
 
 TEST(RelayClientTest, AnswersRefusesAndDropsStaleOffers) {

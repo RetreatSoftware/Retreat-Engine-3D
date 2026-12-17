@@ -17,6 +17,9 @@ struct WebRtcClientConfig {
     std::string signaling_url;
     std::int64_t handshake_timeout_ms = 15'000;
     std::int64_t idle_timeout_ms = default_idle_timeout_ms;
+    // A server that is busy (503) or did not accept the connection is asked again after this long (tests make it
+    // small; a game leaves it).
+    std::int64_t retry_wait_ms = 200;
 };
 
 // Connects at once, without blocking; the outcome arrives from `poll`. Wrap in a DeferredClientTransport to connect

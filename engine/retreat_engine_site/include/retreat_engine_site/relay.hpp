@@ -3,6 +3,7 @@
 // only new joins, never a tick or a running match.
 #pragma once
 
+#include <chrono>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -21,6 +22,11 @@ struct RelayConfig {
     std::function<std::expected<std::string, std::string>(std::string_view offer_sdp)> answer;
     // Called on the relay thread after each registration.
     std::function<void(const std::string& server_id)> registered;
+    // Multiplies the wait before a reconnect (1 s doubling to 10 s); tests make it small, a game leaves it 1.
+    double backoff_scale = 1.0;
+    // How long the relay thread waits on its socket before it looks again at whether it must stop: the most that
+    // destroying the client waits. A game leaves it; tests make it small.
+    std::chrono::milliseconds poll_interval{100};
 };
 
 class RelayClient {
