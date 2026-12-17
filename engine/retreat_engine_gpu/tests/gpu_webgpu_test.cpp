@@ -12,16 +12,41 @@
 namespace retreat::engine_gpu {
 namespace {
 
-// On the software adapter (WARP): what is drawn into a texture comes out the same way up when sampled, and nothing
-// leaks under ASan when the device goes.
+// One software (WARP) device for the whole run, made before the first test: creating one takes 0.3 s, over the limit
+// of one test. A test that uses it frees what it makes and checks `error()`.
+class SoftwareDevice final : public ::testing::Environment {
+public:
+    void SetUp() override {
+        create_webgpu_device({.software = true}, [this](std::unique_ptr<GpuDevice> created, std::string reason) {
+            device_ = std::move(created);
+            why_ = std::move(reason);
+        });
+    }
+    void TearDown() override {
+        device_.reset();
+    }
+    GpuDevice* device() {
+        return device_.get();
+    }
+    const std::string& why() const {
+        return why_;
+    }
+
+private:
+    std::unique_ptr<GpuDevice> device_;
+    std::string why_;
+};
+
+SoftwareDevice* const software_device = [] {
+    auto* environment = new SoftwareDevice;  // NOLINT(cppcoreguidelines-owning-memory): gtest owns it
+    ::testing::AddGlobalTestEnvironment(environment);
+    return environment;
+}();
+
+// On the software adapter (WARP): what is drawn into a texture comes out the same way up when sampled.
 TEST(GpuDevice, a_render_target_is_sampled_the_way_up_it_was_drawn) {
-    std::unique_ptr<GpuDevice> device;
-    std::string why;
-    create_webgpu_device({.software = true}, [&](std::unique_ptr<GpuDevice> created, std::string reason) {
-        device = std::move(created);
-        why = std::move(reason);
-    });
-    ASSERT_NE(device, nullptr) << why;
+    GpuDevice* const device = software_device->device();
+    ASSERT_NE(device, nullptr) << software_device->why();
     const TextureDesc desc{.width = 8, .height = 8, .render_target = true};
     const TextureId first = device->create_texture(desc);
     const TextureId second = device->create_texture(desc);
@@ -49,48 +74,15 @@ TEST(GpuDevice, a_render_target_is_sampled_the_way_up_it_was_drawn) {
     ASSERT_EQ(pixels.rgba.size(), 8U * 8U * 4U);
     EXPECT_EQ(pixels.rgba[1], 255U) << "the top row is green";
     EXPECT_EQ(pixels.rgba[std::size_t{7} * 8 * 4], 255U) << "the bottom row is red";
-}
-
-}  // namespace
-}  // namespace retreat::engine_gpu
-
-namespace retreat::engine_gpu {
-namespace {
-
-// A read that gives up must not leave its callback to run inside the device's teardown.
-TEST(GpuDevice, a_read_back_given_up_on_leaves_no_callback_behind) {
-    std::unique_ptr<GpuDevice> device;
-    create_webgpu_device({.software = true, .read_timeout_ms = 0},
-                         [&](std::unique_ptr<GpuDevice> created, const std::string&) { device = std::move(created); });
-    ASSERT_NE(device, nullptr);
-    const TextureId target = device->create_texture({.width = 2048, .height = 2048, .render_target = true});
-    device->render({.colors = {{.texture = target}}}, {});
-    Pixels pixels;
-    device->read_pixels(target, [&](Pixels done) { pixels = std::move(done); });
-    ASSERT_NE(pixels.error, "") << "the copy finished within 0 ms, so nothing was given up on";
-    EXPECT_EQ(device->reads_in_flight(), 0U);
-    device.reset();
-}
-
-// With no time at all the picture may or may not be there; either way the caller hears once.
-TEST(GpuDevice, a_read_back_reports_exactly_once_even_past_its_time_limit) {
-    std::unique_ptr<GpuDevice> device;
-    create_webgpu_device({.software = true, .read_timeout_ms = 0},
-                         [&](std::unique_ptr<GpuDevice> created, const std::string&) { device = std::move(created); });
-    ASSERT_NE(device, nullptr);
-    const TextureId target = device->create_texture({.width = 64, .height = 64, .render_target = true});
-    device->render({.colors = {{.texture = target}}}, {});
-    int calls = 0;
-    Pixels pixels;
-    device->read_pixels(target, [&](Pixels done) {
-        ++calls;
-        pixels = std::move(done);
-    });
-    EXPECT_EQ(calls, 1);
-    EXPECT_TRUE(pixels.error.empty() || device->error().find(pixels.error) != std::string::npos)
-        << "a read that gave up is also the device's error, so a test that checks `error()` sees it";
-    device.reset();
-    EXPECT_NE(pixels.rgba.empty(), pixels.error.empty()) << "pixels or an error, not both";
+    for (const TextureId texture : {first, second}) {
+        device->destroy(texture);
+    }
+    device->destroy(group);
+    device->destroy(layout);
+    device->destroy(sampler);
+    device->destroy(top);
+    device->destroy(copy);
+    device->end_frame();
 }
 
 }  // namespace

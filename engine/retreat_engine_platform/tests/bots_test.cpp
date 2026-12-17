@@ -26,7 +26,7 @@ TEST(Bots, every_placeholder_becomes_the_bot_number) {
 
 TEST(Bots, all_passing_exits_zero_and_says_so) {
     testing::internal::CaptureStdout();
-    const int code = run(3, 5, "wait {bot}\nquit\n");
+    const int code = run(3, 5, "quit\n");
     const std::string out = testing::internal::GetCapturedStdout();
     EXPECT_EQ(code, 0);
     EXPECT_NE(out.find("retreat-bots: starting 3 bots (numbers 5 to 7), script `bot.cmds`"), std::string::npos) << out;

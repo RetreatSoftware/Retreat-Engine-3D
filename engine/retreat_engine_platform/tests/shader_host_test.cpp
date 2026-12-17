@@ -1,5 +1,6 @@
-// Material shaders on a real device (WARP): `shader.apply` holds the script until the shader is compiled, a broken
-// file is reported with its line while the app keeps drawing, and an edited file is drawn without a restart.
+// Material shaders: `shader.apply` holds the script until the shader is compiled, a broken file is reported with its
+// line while the app keeps drawing, and an edited file is drawn without a restart. The device is a scripted fake
+// (creating a real WARP device took 2.5 s a test); the real compiler is proven on WARP by the render tests.
 #include "shader_host.hpp"
 
 #include <gtest/gtest.h>
@@ -14,7 +15,9 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
+#include "fake_device.hpp"
 #include "host.hpp"
 #include "material_shader_generated.hpp"
 #include "retreat_engine_api/command_registry.hpp"
@@ -83,12 +86,9 @@ void add_scene(engine_api::App& app) {
     world.add<engine_api::GameCamera>(*camera, engine_api::GameCamera{.position = {2.0F, 2.0F, 3.0F}});
 }
 
-std::unique_ptr<engine_gpu::GpuDevice> software_device() {
-    std::unique_ptr<engine_gpu::GpuDevice> device;
-    engine_gpu::create_webgpu_device(
-        {.software = true},
-        [&device](std::unique_ptr<engine_gpu::GpuDevice> created, const std::string&) { device = std::move(created); });
-    return device;
+FakeShaderState& fake_state() {
+    static FakeShaderState state;
+    return state;
 }
 
 std::unique_ptr<Host> host_of(std::optional<ScriptSource> script) {
@@ -97,25 +97,23 @@ std::unique_ptr<Host> host_of(std::optional<ScriptSource> script) {
     if (script) {
         options.commands_file = script->name;
     }
-    auto device = software_device();
-    EXPECT_NE(device, nullptr);
-    auto host = Host::create(options, std::move(script), std::move(device), false, &add_scene);
+    fake_state() = FakeShaderState{};
+    auto device = std::make_unique<engine_gpu::GpuDevice>(std::make_unique<FakeShaderBackend>(fake_state()));
+    auto host = Host::create(options, std::move(script), std::move(device), true, &add_scene);
     EXPECT_TRUE(host.has_value()) << (host ? "" : host.error());
     (*host)->world().resource<engine_core::EngineLog>().echo_to_stderr = false;
     (*host)->world().insert_resource(engine_assets::AssetFolder{.path = test_folder().string()});
     return std::move(*host);
 }
 
-/// Runs frames until `done`, within a minute: compiling takes real time, whatever the frames cost.
+/// Runs frames until `done`, within a few thousand frames.
 template <typename Done>
 bool frames_until(Host& host, const Done& done) {
-    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (std::chrono::steady_clock::now() < limit) {
+    for (int frame = 0; frame < 3000; ++frame) {
         host.frame(1'000'000);
         if (done()) {
             return true;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return false;
 }
@@ -149,12 +147,6 @@ void do_line(Host& host, const std::string& line) {
         << line << " never finished";
 }
 
-std::string picture(Host& host, const std::string& name) {
-    do_line(host, "snapshot " + name);
-    std::ifstream in("target/snapshots/cpp/" + name + ".png", std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
 TEST(ShaderHost, apply_holds_the_script_until_the_shader_is_compiled) {
     write_shader(magenta);
     const auto host = host_of(ScriptSource{.name = "t.cmds", .text = "shader.apply cube test\nquit\n"});
@@ -177,21 +169,23 @@ TEST(ShaderHost, an_edited_shader_is_drawn_and_a_broken_edit_keeps_the_last_good
     const auto host = host_of(std::nullopt);
     host->frame(0);
     do_line(*host, "shader.apply cube test");
-    const std::string first = picture(*host, "shader_host_first");
-    ASSERT_FALSE(first.empty());
+    EXPECT_TRUE(frames_until(*host, [] {
+        return fake_state().last_drawn_material.find("1.0, 0.0, 1.0") != std::string::npos;
+    })) << "the first file is drawn";
 
     write_shader(green);
-    std::string second = first;
-    frames_until(*host, [&] {
-        second = picture(*host, "shader_host_second");
-        return second != first;
-    });
-    EXPECT_TRUE(second != first) << log_of(*host);
+    EXPECT_TRUE(
+        frames_until(*host, [] { return fake_state().last_drawn_material.find("0.0, 1.0, 0.0") != std::string::npos; }))
+        << "the edited file is drawn: " << log_of(*host);
 
     write_shader(broken);
     frames_until(*host, [&host] { return log_of(*host).find("shaders/test.wgsl:2:") != std::string::npos; });
     EXPECT_NE(log_of(*host).find("shaders/test.wgsl:2:"), std::string::npos) << log_of(*host);
-    EXPECT_TRUE(picture(*host, "shader_host_third") == second) << "the last good shader keeps drawing";
+    for (int frame = 0; frame < 5; ++frame) {
+        host->frame(1'000'000);
+    }
+    EXPECT_NE(fake_state().last_drawn_material.find("0.0, 1.0, 0.0"), std::string::npos)
+        << "the last good shader keeps drawing";
 }
 
 TEST(ShaderHost, a_failure_in_the_appended_code_is_not_blamed_on_the_file) {

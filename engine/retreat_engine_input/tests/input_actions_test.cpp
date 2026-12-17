@@ -164,8 +164,8 @@ TEST(InputScript, tap_holds_the_key_for_exactly_one_tick_and_runs_the_command_on
 
 // DC4 (from A2): a real press and release that reach the same frame. The bound command still runs once (it fires on
 // the press), but the key is already up when the tick reads held state, so a held action (an attack) sees nothing.
-// The Rust engine does the same (`update_held_actions` reads `pressed`, never `just_pressed`, input_actions.rs), so this
-// is parity, not a defect: latching the press for one tick would be a design change.
+// The Rust engine does the same (`update_held_actions` reads `pressed`, never `just_pressed`, input_actions.rs), so
+// this is parity, not a defect: latching the press for one tick would be a design change.
 TEST(InputDevice, a_press_and_release_in_one_frame_runs_the_command_but_is_never_held) {
     InputApp input;
     engine_core::AppRunner runner(input.app);

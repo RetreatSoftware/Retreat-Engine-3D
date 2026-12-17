@@ -22,6 +22,41 @@ namespace {
 // the test then indexed an empty picture. A test device waits as long as ctest does: a real hang is ctest's timeout.
 constexpr std::uint32_t software_read_timeout_ms = 600'000;
 
+// One software (WARP) device for the whole run, made before the first test: creating one takes 0.3 s, over the limit of
+// one test. A test that uses it frees what it makes (the scenes go out of scope) and checks `error()`.
+void warm_up_pipelines(engine_gpu::GpuDevice* device);
+
+class SoftwareDevice final : public ::testing::Environment {
+public:
+    void SetUp() override {
+        engine_gpu::create_webgpu_device({.software = true, .read_timeout_ms = software_read_timeout_ms},
+                                         [this](std::unique_ptr<engine_gpu::GpuDevice> created, std::string reason) {
+                                             device_ = std::move(created);
+                                             why_ = std::move(reason);
+                                         });
+        warm_up_pipelines(device_.get());
+    }
+    void TearDown() override {
+        device_.reset();
+    }
+    engine_gpu::GpuDevice* device() {
+        return device_.get();
+    }
+    const std::string& why() const {
+        return why_;
+    }
+
+private:
+    std::unique_ptr<engine_gpu::GpuDevice> device_;
+    std::string why_;
+};
+
+SoftwareDevice* const software_device = [] {
+    auto* environment = new SoftwareDevice;  // NOLINT(cppcoreguidelines-owning-memory): gtest owns it
+    ::testing::AddGlobalTestEnvironment(environment);
+    return environment;
+}();
+
 std::vector<engine_gpu::ShaderSource> engine_shaders() {
     return {engine_gpu::present_shader(), mesh_shader(),           shadow_depth_shader(),
             instanced_shader(),           scene_mesh_shader(),     shadow_mesh_shader(),
@@ -48,34 +83,27 @@ TEST(EngineShaders, the_webgl2_translations_compile_as_glsl_es_300) {
 }
 
 TEST(EngineShaders, the_whole_scene_draws_on_the_software_adapter_without_an_error) {
-    std::unique_ptr<engine_gpu::GpuDevice> device;
-    std::string why;
-    engine_gpu::create_webgpu_device({.software = true, .read_timeout_ms = software_read_timeout_ms},
-                                     [&](std::unique_ptr<engine_gpu::GpuDevice> created, std::string reason) {
-                                         device = std::move(created);
-                                         why = std::move(reason);
-                                     });
-    ASSERT_NE(device, nullptr) << why;
-    Renderer renderer(*device, 64, 48);
-    TestScene scene(*device);
+    engine_gpu::GpuDevice* const device_pointer = software_device->device();
+    ASSERT_NE(device_pointer, nullptr) << software_device->why();
+    engine_gpu::GpuDevice& device = *device_pointer;
+    Renderer renderer(device, 64, 48);
+    TestScene scene(device);
     scene.add_to(renderer, {.cube = true, .field = true, .instances = 50});
     renderer.render_frame();
     renderer.present();
     engine_gpu::Pixels pixels;
-    device->read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
-    EXPECT_EQ(device->error(), "");
+    device.read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
+    EXPECT_EQ(device.error(), "");
     EXPECT_EQ(pixels.width, 64U);
 }
 
 // Every alpha mode, a mirrored and a double-sided mesh, a texture that is there and one still loading.
-TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
-    std::unique_ptr<engine_gpu::GpuDevice> device;
-    engine_gpu::create_webgpu_device(
-        {.software = true, .read_timeout_ms = software_read_timeout_ms},
-        [&](std::unique_ptr<engine_gpu::GpuDevice> created, const std::string&) { device = std::move(created); });
-    ASSERT_NE(device, nullptr);
-    Renderer renderer(*device, 64, 48);
-    MeshScene scene(*device);
+void draws_every_kind_of_material_and_frees_what_nobody_holds(bool sun_shadows, bool lamp_shadows) {
+    engine_gpu::GpuDevice* const device_pointer = software_device->device();
+    ASSERT_NE(device_pointer, nullptr) << software_device->why();
+    engine_gpu::GpuDevice& device = *device_pointer;
+    Renderer renderer(device, 64, 48);
+    MeshScene scene(device);
 
     auto mesh = std::make_shared<engine_assets::MeshAsset>();
     mesh->vertices = {{.position = {-5, -5, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}},
@@ -96,17 +124,17 @@ TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
         items.push_back({.mesh = mesh, .material = material});
     }
     items[0].transform.linear.row0.x = -1.0F;
-    // A shadowed sun and a shadowed lamp: both atlases are made and drawn into.
+    // A sun and a lamp, each shadowed or not: a shadowed one makes and draws into its atlas.
     const SceneLights lights{
         .ambient = {80.0F, 80.0F, 80.0F},
-        .suns = {{.to_sun = {0.0F, 0.0F, 1.0F}, .color = {10000.0F, 10000.0F, 10000.0F}, .shadows = true}},
-        .lamps = {{.position = {0.0F, 0.0F, 3.0F}, .color = {1000.0F, 1000.0F, 1000.0F}, .shadows = true}}};
+        .suns = {{.to_sun = {0.0F, 0.0F, 1.0F}, .color = {10000.0F, 10000.0F, 10000.0F}, .shadows = sun_shadows}},
+        .lamps = {{.position = {0.0F, 0.0F, 3.0F}, .color = {1000.0F, 1000.0F, 1000.0F}, .shadows = lamp_shadows}}};
     scene.add_to(renderer, {.eye = {0, 0, 5}}, lights, items);
     renderer.render_frame();
     engine_gpu::Pixels pixels;
-    device->read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
-    device->end_frame();
-    ASSERT_EQ(device->error(), "");
+    device.read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
+    device.end_frame();
+    ASSERT_EQ(device.error(), "");
     const std::size_t middle = (std::size_t{24} * 64 + 32) * 4;
     ASSERT_GT(pixels.rgba.size(), middle);
     EXPECT_GT(pixels.rgba[middle], 100U) << "the white triangle is lit";
@@ -119,21 +147,45 @@ TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
     texture.reset();
     scene.add_to(renderer, {}, {}, items);
     renderer.render_frame();
-    device->end_frame();
+    device.end_frame();
     EXPECT_EQ(scene.uploaded_meshes(), 0U);
     EXPECT_EQ(scene.uploaded_textures(), 0U);
-    EXPECT_EQ(device->error(), "");
+    EXPECT_EQ(device.error(), "");
+}
+
+// Dawn makes each pipeline variant once per device: the first draw of every kind costs 1.4 s of shader compiling, so
+// the run draws each kind here, before the first test (whose own work, the draws, is what a test measures).
+void warm_up_pipelines(engine_gpu::GpuDevice* device) {
+    if (device != nullptr) {
+        draws_every_kind_of_material_and_frees_what_nobody_holds(false, false);
+        draws_every_kind_of_material_and_frees_what_nobody_holds(true, true);
+        Renderer renderer(*device, 64, 48);
+        TestScene scene(*device);
+        scene.add_to(renderer, {.cube = true, .field = true, .instances = 50});
+        renderer.render_frame();
+        device->end_frame();
+    }
+}
+
+TEST(MeshScene, draws_every_kind_of_material_and_frees_what_nobody_holds) {
+    draws_every_kind_of_material_and_frees_what_nobody_holds(false, false);
+}
+
+TEST(MeshScene, a_shadowed_sun_draws_its_cascades) {
+    draws_every_kind_of_material_and_frees_what_nobody_holds(true, false);
+}
+
+TEST(MeshScene, a_shadowed_lamp_draws_its_cube_faces) {
+    draws_every_kind_of_material_and_frees_what_nobody_holds(false, true);
 }
 
 // Copies of one mesh and material are one draw call, each at its own place; what is outside the view is not drawn.
 TEST(MeshScene, repeated_meshes_are_instanced_and_culled) {
-    std::unique_ptr<engine_gpu::GpuDevice> device;
-    engine_gpu::create_webgpu_device(
-        {.software = true, .read_timeout_ms = software_read_timeout_ms},
-        [&](std::unique_ptr<engine_gpu::GpuDevice> created, const std::string&) { device = std::move(created); });
-    ASSERT_NE(device, nullptr);
-    Renderer renderer(*device, 64, 48);
-    MeshScene scene(*device);
+    engine_gpu::GpuDevice* const device_pointer = software_device->device();
+    ASSERT_NE(device_pointer, nullptr) << software_device->why();
+    engine_gpu::GpuDevice& device = *device_pointer;
+    Renderer renderer(device, 64, 48);
+    MeshScene scene(device);
     auto mesh = std::make_shared<engine_assets::MeshAsset>();
     mesh->vertices = {{.position = {-0.3F, -0.3F, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}},
                       {.position = {0.3F, -0.3F, 0}, .normal = {0, 0, 1}, .color = {1, 1, 1, 1}},
@@ -148,9 +200,9 @@ TEST(MeshScene, repeated_meshes_are_instanced_and_culled) {
     scene.add_to(renderer, {.eye = {0, 0, 5}}, {}, items);
     renderer.render_frame();
     engine_gpu::Pixels pixels;
-    device->read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
-    device->end_frame();
-    ASSERT_EQ(device->error(), "");
+    device.read_pixels(renderer.color(), [&pixels](engine_gpu::Pixels done) { pixels = std::move(done); });
+    device.end_frame();
+    ASSERT_EQ(device.error(), "");
     ASSERT_FALSE(pixels.rgba.empty()) << "no picture: " << pixels.error;
     EXPECT_EQ(scene.stats().visible, 2U);
     EXPECT_EQ(scene.stats().draws, 1U);

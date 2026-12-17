@@ -19,14 +19,41 @@
 namespace retreat::engine_ui {
 namespace {
 
-std::unique_ptr<engine_gpu::GpuDevice> software_device() {
-    std::unique_ptr<engine_gpu::GpuDevice> device;
-    engine_gpu::create_webgpu_device({.software = true},
-                                     [&](std::unique_ptr<engine_gpu::GpuDevice> created, const std::string& why) {
-                                         EXPECT_EQ(why, "");
-                                         device = std::move(created);
-                                     });
-    return device;
+engine_gpu::Pixels drawn(engine_gpu::GpuDevice& device, const std::string& script);
+
+// One software (WARP) device for the whole run, made and warmed before the first test: creating one takes 0.3 s and
+// its first draw 1 s, over the limit of one test. A test that uses it checks `error()` and leaves nothing on it.
+class SoftwareDevice final : public ::testing::Environment {
+public:
+    void SetUp() override {
+        engine_gpu::create_webgpu_device(
+            {.software = true}, [this](std::unique_ptr<engine_gpu::GpuDevice> created, const std::string& why) {
+                EXPECT_EQ(why, "");
+                device_ = std::move(created);
+            });
+        if (device_ != nullptr) {
+            static_cast<void>(drawn(*device_, "ui.show_panel menu\nwait 2\nquit\n"));
+        }
+    }
+    void TearDown() override {
+        device_.reset();
+    }
+    engine_gpu::GpuDevice* device() {
+        return device_.get();
+    }
+
+private:
+    std::unique_ptr<engine_gpu::GpuDevice> device_;
+};
+
+SoftwareDevice* const shared_device = [] {
+    auto* environment = new SoftwareDevice;  // NOLINT(cppcoreguidelines-owning-memory): gtest owns it
+    ::testing::AddGlobalTestEnvironment(environment);
+    return environment;
+}();
+
+engine_gpu::GpuDevice* software_device() {
+    return shared_device->device();
 }
 
 engine_api::UiTheme fonts(const char* title, const char* body) {
@@ -50,10 +77,10 @@ TEST(UiDrawing, themes_load_their_fonts_and_a_missing_one_fails_naming_it) {
     const auto device = software_device();
     ASSERT_NE(device, nullptr);
     const auto demo = fonts("fonts/Cinzel.ttf", "fonts/AlegreyaSans-Medium.ttf");
-    EXPECT_EQ(run_with_theme(device.get(), {}, "wait 1\nassert.ui_fonts_loaded\nquit\n"), "");
-    EXPECT_EQ(run_with_theme(device.get(), demo, "ui.wait_theme_loaded\nassert.ui_fonts_loaded\nquit\n"), "");
+    EXPECT_EQ(run_with_theme(device, {}, "wait 1\nassert.ui_fonts_loaded\nquit\n"), "");
+    EXPECT_EQ(run_with_theme(device, demo, "ui.wait_theme_loaded\nassert.ui_fonts_loaded\nquit\n"), "");
     const std::string failure =
-        run_with_theme(device.get(), fonts("", "fonts/Nowhere.ttf"), "wait 1\nui.wait_theme_loaded\nquit\n");
+        run_with_theme(device, fonts("", "fonts/Nowhere.ttf"), "wait 1\nui.wait_theme_loaded\nquit\n");
     EXPECT_NE(failure.find("fonts/Nowhere.ttf"), std::string::npos) << failure;
     EXPECT_EQ(device->error(), "");
 }
@@ -67,7 +94,7 @@ TEST(UiDrawing, a_theme_whose_files_arrive_later_holds_the_script_until_it_is_on
     const auto device = software_device();
     ASSERT_NE(device, nullptr);
     engine_api::App app;
-    testing::install_test_ui(app, "test.theme\nassert.ui_fonts_loaded\nquit\n", {.device = device.get()});
+    testing::install_test_ui(app, "test.theme\nassert.ui_fonts_loaded\nquit\n", {.device = device});
     auto source = std::make_unique<testing::FolderSource>(RETREAT_SANDBOX_ASSETS, true);
     app.insert_resource(LateFiles{.source = source.get()});
     app.world().resource<engine_core::Assets>().source = std::move(source);
@@ -95,7 +122,7 @@ TEST(UiDrawing, a_shown_panel_is_on_screen_in_the_same_frame) {
     ASSERT_NE(device, nullptr);
     engine_render::Renderer renderer(*device, 320, 240);
     engine_api::App app;
-    testing::install_test_ui(app, "ui.show_panel menu\nquit\n", {.device = device.get(), .width = 320, .height = 240});
+    testing::install_test_ui(app, "ui.show_panel menu\nquit\n", {.device = device, .width = 320, .height = 240});
     ASSERT_EQ(testing::run(app), "");
     draw_ui(app.world(), renderer);
     renderer.render_frame();
@@ -154,7 +181,7 @@ TEST(UiDrawing, a_click_survives_another_element_appearing_while_the_button_is_h
                              "ui.show_panel menu\nwait 2\ninput.pointer_move 640 350\nwait 2\n"
                              "input.pointer_press left\nwait 2\nui.set_text status appears\nwait 2\n"
                              "input.pointer_release left\nwait 3\nassert.test_presses 1\nquit\n",
-                             {.device = device.get()});
+                             {.device = device});
     app.world().resource<engine_input::PointerFacts>().has_window = true;  // as the platform says of a window
     EXPECT_EQ(testing::run(app), "");
 }

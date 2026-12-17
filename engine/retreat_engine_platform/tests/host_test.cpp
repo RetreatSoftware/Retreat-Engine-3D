@@ -2,6 +2,10 @@
 // native `launch` runs them (one tick per frame, first update starts the clock).
 #include "host.hpp"
 
+#if !RETREAT_PLATFORM_IS_WEB
+#include "fake_device.hpp"
+#endif
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -77,18 +81,11 @@ TEST(Host, snapshot_with_a_bad_name_fails_before_any_drawing) {
 }
 
 #if !RETREAT_PLATFORM_IS_WEB
-// A real device on the software adapter (WARP), so it also runs on a machine without a GPU: the snapshot is drawn,
-// read back, encoded and written, and the script held until then.
-TEST(Host, a_snapshot_with_a_software_device_writes_a_png_before_the_next_line_runs) {
-    engine_gpu::DeviceRequest request;
-    request.software = true;
-    std::unique_ptr<engine_gpu::GpuDevice> device;
-    std::string why;
-    engine_gpu::create_webgpu_device(request, [&](auto created, std::string reason) {
-        device = std::move(created);
-        why = std::move(reason);
-    });
-    ASSERT_NE(device, nullptr) << why;
+// A device that answers every read-back with a small picture (a real one takes 0.3 s to create; the real read-back is
+// the gpu tests'): the snapshot is drawn, read back, encoded and written, and the script held until then.
+TEST(Host, a_snapshot_is_written_as_a_png_before_the_next_line_runs) {
+    FakeShaderState state;
+    auto device = std::make_unique<engine_gpu::GpuDevice>(std::make_unique<FakeShaderBackend>(state));
     const std::filesystem::path file = std::string(snapshot_directory) + "/host_test_snapshot.png";
     std::filesystem::remove(file);
     const Finished done = run("snapshot host_test_snapshot\nassert.entity_exists nobody\n", std::move(device));

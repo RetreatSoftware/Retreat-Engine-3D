@@ -48,7 +48,8 @@ if(RETREAT_ENGINE_BUILD_TESTS)
         # Needs a GPU device (WARP).
         target_sources(retreat_engine_platform_test PRIVATE tests/shader_host_test.cpp tests/bots_test.cpp)
         target_include_directories(retreat_engine_platform_test PRIVATE
-                                   "${CMAKE_CURRENT_BINARY_DIR}/../retreat_engine_render/generated")
+                                   "${CMAKE_CURRENT_BINARY_DIR}/../retreat_engine_render/generated"
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/../retreat_engine_gpu/src")
     endif()
     target_include_directories(retreat_engine_platform_test PRIVATE src)
     target_link_libraries(retreat_engine_platform_test PRIVATE SDL3::SDL3)
