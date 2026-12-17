@@ -80,7 +80,7 @@ with a newer Chrome when the crawler runs on C++.
 
 ## What later tasks must run
 
-- **Games (M, G):** fog and color grading with a picture review; `.ogg` if an asset needs it; bots and the load run;
+- **Games (M, G):** fog and color grading with a picture review; `.ogg` if an asset needs it; the load run (`--bots` exists: N7);
   culling and a second shadow cascade on WebGL2 if a scene shows the cost.
 - **Not covered by any automated check:** native pointer lock, real sound output, the windowed text field, Firefox,
   Safari, a second device.

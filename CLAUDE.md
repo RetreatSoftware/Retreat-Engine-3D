@@ -748,7 +748,7 @@ correction (N3), pacing and tick time (N5), the website relay and platform ident
   secure context, so WebGL2). `--connect http://host:port` natively; the page takes `?connect=` (empty: its own
   origin, the only one the server answers). `--cert-hash` is refused. A `--connect` client's margin is 6 ticks, as
   Rust (2 gave 24 late inputs in one localhost run). The LAN address is not detected: `--lan-address` or the
-  printed placeholder (N6). `--bots` and `--server-offer-file` are refused.
+  printed placeholder (N6). `--bots`: "C++ bots and server send cost".
 - **Proof.** `retreat_engine_netcore_test` (ports of the join, input, identity, limits and rejoin cases of
   `tests/engine/net_*.rs`, 20 s outage, quit) and the gate `cpp_net_game` (`scripts/verify/cpp_net_game.mjs`):
   server, native client and browser client on 127.0.0.1. Measured 2026-12-13 (RX 7600, debug builds, three runs):
@@ -827,7 +827,7 @@ that reproduces Rust's bits.
 - A state's removed keys and deferred tags are split over chunks too (Rust put all in the first).
 - A client that despawns a server-driven entity outside a rewind remembers it and passes it to `restore_physics`
   (`removed_on_purpose`): otherwise every older snapshot refused the next correction.
-- Bots (`takes_server_values`) are not ported yet.
+- Bots (`takes_server_values`): "C++ bots and server send cost".
 
 **Proof.** `retreat_engine_netcore_test`: `state_delta_test.cpp` (all ten `state_delta/tests.rs`),
 `interest_test.cpp` (the seven `net_interest.rs` cases, two of them merged; `net_module_state.rs`
@@ -871,9 +871,40 @@ slow-client cases of `net_slow_clients` / `net_harness`); `cpp_net_game` scenari
 and browser (RX 7600, debug builds, 2026-12-14): server late inputs 0 / 26 / 0 (Rust reference: `boxes` 29,
 `walkers` 0), no client late input or refusal; client corrections 1 to 5 (Rust 6 to 13).
 
-**Not ported:** bots (with their first user, the crawler's load run).
 **Scenarios waiting for modules:** `players` and `preset_players` need the `players`,
 `orbit_camera` and `menu` modules (tasks MA1..MA4).
+
+## C++ bots and server send cost
+
+Task N7, 2026-12-16. Opus advisor reviewed the design and the diff.
+
+**Bots** (`--bots <count> [--bot-first <n>]`, native): as Rust's `native_bots.rs` (same options, `{bot}`, summary
+line, exit codes, first failure stops all). `retreat_engine_platform/src/bots.hpp`: one Host and one thread per bot,
+no GPU, no loader thread; echoed log lines start `bot{n=<n>}: `. `ClientConfig::takes_server_values` (set for bots)
+predicts nothing: no physics snapshot, no snapping, every value taken as the server sends it, and a retired entity the
+server lists again is replaced. Proof: `bots_test.cpp`, `AClientThatTakesServerValues...`, and the `bots` scenario of
+`cpp_net_game.mjs` (two processes of 16).
+
+**Send cost.** A client is sent about 20 of the 530 module values it sees, and the C++ encoder paid for all 530 each
+time: two name lookups and a copy of the name an entity, several allocations a value to measure and hash it. Rules now:
+a value is encoded once per broadcast (`prepare_state`, one reused `ByteWriter`); `DeltaEncoder` keeps one map by
+entity and walks it beside the name-sorted view (only an entity new to the client is searched); per client only listed
+items are encoded. Guard: `StateDelta.ARestingViewIsNotEncodedOrSearchedAgain` (`SendStats::encodes`,
+`name_searches`). Wire bytes, roster and order unchanged (version 17).
+
+**Server tick, the Dungeon-Crawler server (game commit 1cba66a) with 32 client processes**, game and engine
+**native-release** (clang-cl), 12-thread PC, mean of the steady 10 s window, two runs each, alternated (ms a tick):
+
+| | inputs | simulation | send | tick | late inputs | ticks over 15.6 ms |
+|---|---|---|---|---|---|---|
+| before (engine 500c3ba) | 0.29 | 2.79 | 9.24 | 12.3 | 5700-7100 | about 47% |
+| after | 0.21 | 2.90 | 4.33 | 7.44 | 670-690 | 1% |
+| Rust, **dev** profile (measured by DC1) | 0.3 | 5.9-7.3 | 6-7 | 12-14.9 | | |
+
+Per broadcast (every second tick), before -> after: read state 3.1 -> 1.75, prepare 2.6 -> 0.25, encode (32 clients)
+7.4 -> 2.5, chunk 0.67 -> 0.15, transport send 1.8 -> 1.8. What is left is mostly reading 1640 values from the World,
+the encoders and SCTP + DTLS + `sendto`, which libdatachannel does on the tick thread (Rust's transport had its own
+threads). The inputs figure is not a defect: 0.6-1.1 ms only in the first window (32 logins writing records), 0.2 after.
 
 ## C++ UI
 

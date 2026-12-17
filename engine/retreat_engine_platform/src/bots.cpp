@@ -23,14 +23,13 @@ bool run_one_bot(engine_core::LaunchOptions options, const ScriptSource& script,
     options.seed += number;
     auto host = Host::create(options,
                              ScriptSource{.name = std::format("{}#bot{}", script.name, number),
-                                          .text = bot_script_text(script.text, number)},
+                                          .text = bot_script_text(script.text, number),
+                                          .log_prefix = std::format("bot{{n={}}}: ", number)},
                              nullptr, false, add_game_plugins, make_assets ? make_assets() : nullptr);
     if (!host) {
         std::println(stderr, "bot{{n={}}}: {}", number, host.error());
         return false;
     }
-    auto& log = (*host)->world().resource<engine_core::EngineLog>();
-    log.echo_prefix = std::format("bot{{n={}}}: ", number);
     const auto wait = engine_core::LaunchOptions::headless_frame_wait(true, options.real_time);
     auto previous = Clock::now();
     bool first = true;

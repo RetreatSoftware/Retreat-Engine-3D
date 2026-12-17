@@ -250,7 +250,7 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
     if (options->bots && script) {
         const std::filesystem::path folder = asset_folder_of(*options);
         return run_bots(*options, *script, add_game_plugins,
-                        [folder] { return std::make_unique<FileAssetSource>(folder); });
+                        [&folder] { return std::make_unique<FileAssetSource>(folder); });
     }
 
     // A window only when a person watches; a script or a server runs headless.
