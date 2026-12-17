@@ -7,6 +7,7 @@
 #include "retreat_engine_api/command_registry.hpp"
 #include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/light.hpp"
+#include "retreat_engine_api/scene_look.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_log.hpp"
@@ -176,6 +177,16 @@ CommandResult view_entity_command(World& world, const CommandArgs& args) {
         camera.position = position;
         camera.target = target;
     });
+}
+
+// The camera named by argument 0, as an entity.
+std::expected<Entity, CommandError> camera_entity(World& world, const CommandArgs& args) {
+    const auto entity = first_named(world, args);
+    if (entity && world.try_get<GameCamera>(*entity) == nullptr) {
+        return std::unexpected(args.failure("entity " + quoted(world, *entity) +
+                                            " is not a game camera (it has no GameCamera component)"));
+    }
+    return entity;
 }
 
 // ---- lights ----
@@ -353,9 +364,79 @@ CommandResult set_ambient_command(World& world, const CommandArgs& args) {
     return CommandOutcome::proceed();
 }
 
+// ---- the look of a camera's view ----
+
+CommandResult set_fog_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(6); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto color = read_color(args, 1);
+    if (!color) {
+        return std::unexpected(color.error());
+    }
+    const auto start = read_amount(args, 4, "start");
+    if (!start) {
+        return std::unexpected(start.error());
+    }
+    const auto end = read_amount(args, 5, "end");
+    if (!end) {
+        return std::unexpected(end.error());
+    }
+    if (!(*end > *start)) {
+        return std::unexpected(args.failure("the fog's end must be farther than its start"));
+    }
+    const auto camera = camera_entity(world, args);
+    if (!camera) {
+        return std::unexpected(camera.error());
+    }
+    world.add<engine_api::DistanceFog>(*camera, engine_api::DistanceFog{.color = *color, .start = *start, .end = *end});
+    return CommandOutcome::proceed();
+}
+
+CommandResult clear_fog_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(1); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto camera = camera_entity(world, args);
+    if (!camera) {
+        return std::unexpected(camera.error());
+    }
+    world.remove<engine_api::DistanceFog>(*camera);
+    return CommandOutcome::proceed();
+}
+
+CommandResult set_grading_command(World& world, const CommandArgs& args) {
+    if (const auto count = args.expect_count(3); !count) {
+        return std::unexpected(count.error());
+    }
+    const auto exposure = args.parse<float>(1, "exposure");
+    if (!exposure) {
+        return std::unexpected(exposure.error());
+    }
+    if (!std::isfinite(*exposure)) {
+        return std::unexpected(args.failure("exposure must be a finite number of stops"));
+    }
+    const auto saturation = read_amount(args, 2, "post_saturation");
+    if (!saturation) {
+        return std::unexpected(saturation.error());
+    }
+    const auto camera = camera_entity(world, args);
+    if (!camera) {
+        return std::unexpected(camera.error());
+    }
+    world.add<engine_api::ColorGrading>(
+        *camera, engine_api::ColorGrading{.exposure = *exposure, .post_saturation = *saturation});
+    return CommandOutcome::proceed();
+}
+
 void install_once(engine_api::App& app) {
     using engine_api::register_command;
     app.world().init_resource<engine_api::GlobalAmbientLight>();
+    app.world().init_resource<engine_api::ClearColor>();
+    register_command(app, "camera.set_fog", "camera.set_fog <name> <r> <g> <b> <start> <end>", &set_fog_command);
+    register_command(app, "camera.clear_fog", "camera.clear_fog <name>", &clear_fog_command);
+    register_command(app, "camera.set_grading", "camera.set_grading <name> <exposure> <post_saturation>",
+                     &set_grading_command);
     app.world().init_resource<CameraFailures>();
     register_command(app, "camera.set_position", "camera.set_position <name> <x> <y> <z>", &set_position_command);
     register_command(app, "camera.look_at", "camera.look_at <name> <x> <y> <z>", &look_at_command);

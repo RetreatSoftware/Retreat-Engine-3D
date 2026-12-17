@@ -16,6 +16,7 @@
 #include "retreat_engine_api/drawn.hpp"
 #include "retreat_engine_api/game_camera.hpp"
 #include "retreat_engine_api/light.hpp"
+#include "retreat_engine_api/scene_look.hpp"
 #include "retreat_engine_api/time.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/app_exit.hpp"
@@ -58,10 +59,7 @@ CommandResult clear_color_command(World& world, const CommandArgs& args) {
                 args.failure("a color channel must be between 0 and 1, got " + std::to_string(**channel)));
         }
     }
-    auto& settings = world.resource<RenderSettings>();
-    settings.clear_r = *red;
-    settings.clear_g = *green;
-    settings.clear_b = *blue;
+    world.resource<engine_api::ClearColor>().color = {*red, *green, *blue};
     return CommandOutcome::proceed();
 }
 
@@ -189,8 +187,22 @@ engine_render::SceneLights lights_of(World& world, engine_api::DrawnCache& drawn
     return lights;
 }
 
-engine_render::SceneCamera scene_camera(const engine_api::GameCamera& game) {
-    return {.eye = game.position, .target = game.target, .up = game.up, .fov_y_degrees = game.projection.fov_degrees};
+// The camera as the renderer takes it, with the fog and grading of its entity.
+engine_render::SceneCamera scene_camera(World& world, const engine_api::ActiveCamera& active) {
+    const engine_api::GameCamera& game = *active.camera;
+    engine_render::SceneCamera camera{
+        .eye = game.position, .target = game.target, .up = game.up, .fov_y_degrees = game.projection.fov_degrees};
+    if (const auto* fog = world.try_get<const engine_api::DistanceFog>(active.entity)) {
+        camera.fog_color = linear_of(fog->color, 1.0F);
+        camera.fog_alpha = fog->alpha;
+        camera.fog_start = fog->start;
+        camera.fog_end = fog->end;
+    }
+    if (const auto* grading = world.try_get<const engine_api::ColorGrading>(active.entity)) {
+        camera.grading_exposure = grading->exposure;
+        camera.post_saturation = grading->post_saturation;
+    }
+    return camera;
 }
 
 // The joint matrices of the skins drawn this frame: one palette per (skin, joints, placement), shared by the
@@ -271,14 +283,15 @@ void add_world_meshes(World& world, RenderHost& host) {
     engine_api::DrawnCache drawn_cache;
     const std::vector<engine_render::SceneItem> items = mesh_items(world, drawn_cache);
     define_shaders(world, *host.meshes);
-    host.meshes->add_to(*host.renderer, scene_camera(*active.camera), lights_of(world, drawn_cache), items,
+    host.meshes->add_to(*host.renderer, scene_camera(world, active), lights_of(world, drawn_cache), items,
                         shader_seconds(world));
 }
 
 void add_scene(World& world, RenderHost& host) {
     const auto& settings = world.resource<const RenderSettings>();
     const std::uint64_t tick = world.resource<const engine_api::FixedTime>().tick();
-    host.renderer->set_clear_color(settings.clear_r, settings.clear_g, settings.clear_b);
+    const coresdk_math::Vec3 clear = world.resource<const engine_api::ClearColor>().color;
+    host.renderer->set_clear_color(clear.x, clear.y, clear.z);
     // A proof scene replaces the world's picture while it is on.
     if (settings.cube_shown || settings.field_shown || settings.instances != 0) {
         host.scene->add_to(*host.renderer, {.cube = settings.cube_shown,
@@ -432,6 +445,7 @@ void install_once(engine_api::App& app, std::unique_ptr<engine_gpu::GpuDevice> d
     world.insert_resource(std::move(host));
     world.init_resource<RenderSettings>();
     world.init_resource<engine_api::GlobalAmbientLight>();
+    world.init_resource<engine_api::ClearColor>();
     install_snapshot_command(app);
     engine_api::register_command(app, "render.clear_color", "render.clear_color <r> <g> <b>", &clear_color_command);
     engine_api::register_command(app, "render.test_cube", "render.test_cube <on|off>", &test_cube_command);
@@ -460,7 +474,7 @@ std::size_t visible_mesh_count(engine_api::World& world) {
         return 0;
     }
     engine_api::DrawnCache drawn_cache;
-    return host.meshes->count_visible(*host.renderer, scene_camera(*active.camera), mesh_items(world, drawn_cache));
+    return host.meshes->count_visible(*host.renderer, scene_camera(world, active), mesh_items(world, drawn_cache));
 }
 
 void resize_render(engine_api::World& world, std::uint32_t width, std::uint32_t height) {

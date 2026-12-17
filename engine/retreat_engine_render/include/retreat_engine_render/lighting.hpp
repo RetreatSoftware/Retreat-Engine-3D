@@ -24,7 +24,23 @@ struct SceneCamera {
     float fov_y_degrees = 45.0F;
     float near_plane = 0.1F;
     float far_plane = 1000.0F;
+    /// Linear distance fog (linear color). Alpha 0: none.
+    coresdk_math::Vec3 fog_color{};
+    float fog_alpha = 0.0F;
+    float fog_start = 0.0F;
+    float fog_end = 100.0F;
+    /// Stops added before tone mapping, and saturation after it.
+    float grading_exposure = 0.0F;
+    float post_saturation = 1.0F;
 };
+
+// Bevy's fog and color grading rules, which scene_mesh.wgsl repeats.
+/// How much of the fog color a surface `distance` metres from the camera takes, 0 to 1.
+[[nodiscard]] float linear_fog_amount(float distance, float start, float end, float alpha);
+/// What `exposure` stops multiply the light by.
+[[nodiscard]] float grading_exposure_scale(float stops);
+/// A tone mapped linear color moved away from its grey (Rec. 709 luminance) by `saturation`.
+[[nodiscard]] coresdk_math::Vec3 post_saturated(coresdk_math::Vec3 color, float saturation);
 
 struct SunLight {
     /// Unit length, from a surface to the sun.

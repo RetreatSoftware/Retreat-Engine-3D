@@ -27,6 +27,19 @@ std::array<glm::vec3, 4> corners_at(float depth, float fov_y_degrees, float aspe
 
 }  // namespace
 
+float linear_fog_amount(float distance, float start, float end, float alpha) {
+    return alpha * (1.0F - std::clamp((end - distance) / (end - start), 0.0F, 1.0F));
+}
+
+float grading_exposure_scale(float stops) {
+    return std::pow(2.0F, stops);
+}
+
+Vec3 post_saturated(Vec3 color, float saturation) {
+    const float grey = (0.2126F * color.x) + (0.7152F * color.y) + (0.0722F * color.z);
+    return (Vec3{grey, grey, grey} * (1.0F - saturation)) + (color * saturation);
+}
+
 float exposure_of(float ev100) {
     return std::exp2(-ev100) / 1.2F;
 }

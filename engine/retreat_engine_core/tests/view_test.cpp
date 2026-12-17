@@ -10,6 +10,7 @@
 #include <string>
 
 #include "retreat_engine_api/game_camera.hpp"
+#include "retreat_engine_api/scene_look.hpp"
 #include "retreat_engine_api/transform.hpp"
 #include "retreat_engine_core/view_install.hpp"
 #include "script_fixture.hpp"
@@ -111,6 +112,35 @@ TEST(View, a_camera_moved_in_update_is_drawn_there_in_the_same_frame) {
         const Vec3 drawn = app.world().get<const engine_api::GlobalTransform>(*spawned).translation;
         EXPECT_EQ(distance(drawn, wanted), 0.0F) << "frame " << frame;
     }
+}
+
+TEST(View, fog_and_grading_commands_set_the_cameras_components) {
+    engine_api::App app;
+    install_engine_commands(app, 0);
+    app.world().resource<EngineLog>().echo_to_stderr = false;
+    install_view(app);
+    engine_api::World& world = app.world();
+    const auto spawned = world.spawn_named("cam");
+    ASSERT_TRUE(spawned);
+    world.add<GameCamera>(*spawned, camera());
+    ASSERT_TRUE(engine_api::run_command_line(world, "camera.set_fog cam 0.1 0.2 0.3 14 46"));
+    const auto* fog = world.try_get<const engine_api::DistanceFog>(*spawned);
+    ASSERT_NE(fog, nullptr);
+    EXPECT_EQ(fog->color.y, 0.2F);
+    EXPECT_EQ(fog->start, 14.0F);
+    EXPECT_EQ(fog->end, 46.0F);
+    EXPECT_EQ(fog->alpha, 1.0F);
+    EXPECT_FALSE(engine_api::run_command_line(world, "camera.set_fog cam 0 0 0 10 10"));
+    EXPECT_FALSE(engine_api::run_command_line(world, "camera.set_fog cam 0 0 2 0 10"));
+    ASSERT_TRUE(engine_api::run_command_line(world, "camera.clear_fog cam"));
+    EXPECT_EQ(world.try_get<const engine_api::DistanceFog>(*spawned), nullptr);
+    ASSERT_TRUE(engine_api::run_command_line(world, "camera.set_grading cam -0.5 1.25"));
+    const auto* grading = world.try_get<const engine_api::ColorGrading>(*spawned);
+    ASSERT_NE(grading, nullptr);
+    EXPECT_EQ(grading->exposure, -0.5F);
+    EXPECT_EQ(grading->post_saturation, 1.25F);
+    EXPECT_FALSE(engine_api::run_command_line(world, "camera.set_grading cam 0 -1"));
+    EXPECT_FALSE(engine_api::run_command_line(world, "camera.set_grading cam inf 1"));
 }
 
 TEST(Smoothing, a_jump_is_hidden_then_fades_and_a_long_one_shows_at_once) {

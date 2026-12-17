@@ -53,5 +53,38 @@ TEST(Lighting, cube_faces_look_along_each_axis_with_a_right_handed_basis) {
     }
 }
 
+// The CPU twins of scene_mesh's fog and grading; the values are Bevy's formulas worked by hand (the GPU side is
+// checked by pictures, cpp_moods.cmds).
+TEST(Lighting, linear_fog_grows_from_start_to_end_and_alpha_scales_it) {
+    // 1 - clamp((46 - d) / (46 - 14), 0, 1): the crawler's mines fog.
+    EXPECT_EQ(linear_fog_amount(5.0F, 14.0F, 46.0F, 1.0F), 0.0F);
+    EXPECT_EQ(linear_fog_amount(14.0F, 14.0F, 46.0F, 1.0F), 0.0F);
+    EXPECT_FLOAT_EQ(linear_fog_amount(30.0F, 14.0F, 46.0F, 1.0F), 0.5F);
+    EXPECT_EQ(linear_fog_amount(46.0F, 14.0F, 46.0F, 1.0F), 1.0F);
+    EXPECT_EQ(linear_fog_amount(100.0F, 14.0F, 46.0F, 1.0F), 1.0F);
+    EXPECT_FLOAT_EQ(linear_fog_amount(30.0F, 14.0F, 46.0F, 0.5F), 0.25F);
+}
+
+TEST(Lighting, grading_exposure_is_in_stops) {
+    EXPECT_EQ(grading_exposure_scale(0.0F), 1.0F);
+    EXPECT_FLOAT_EQ(grading_exposure_scale(1.0F), 2.0F);
+    EXPECT_FLOAT_EQ(grading_exposure_scale(0.4F), 1.3195079F);
+    EXPECT_FLOAT_EQ(grading_exposure_scale(-1.0F), 0.5F);
+}
+
+TEST(Lighting, post_saturation_moves_colors_away_from_their_grey) {
+    const Vec3 color{0.8F, 0.4F, 0.2F};  // luminance 0.4706
+    const Vec3 same = post_saturated(color, 1.0F);
+    EXPECT_EQ(same.x, color.x);
+    EXPECT_EQ(same.z, color.z);
+    const Vec3 grey = post_saturated(color, 0.0F);
+    EXPECT_NEAR(grey.x, 0.4706F, 1e-5F);
+    EXPECT_NEAR(grey.z, 0.4706F, 1e-5F);
+    const Vec3 strong = post_saturated(color, 1.25F);
+    EXPECT_NEAR(strong.x, 0.88235F, 1e-5F);
+    EXPECT_NEAR(strong.y, 0.38235F, 1e-5F);
+    EXPECT_NEAR(strong.z, 0.13235F, 1e-5F);
+}
+
 }  // namespace
 }  // namespace retreat::engine_render

@@ -5,6 +5,8 @@
 // `camera.set_fov <name> <degrees>`, `camera.view_entity <name> <entity> <azimuth_degrees> <elevation_degrees>
 // <distance> <target_height>`. `camera.sync` writes each camera's Transform in PostUpdate, after every Update system
 // that moves a camera.
+// Look (scene_look.hpp): `camera.set_fog <name> <r> <g> <b> <start> <end>`, `camera.clear_fog <name>`,
+// `camera.set_grading <name> <exposure> <post_saturation>`.
 // Lights: `light.spawn_sun <name> <x> <y> <z> <illuminance>` (shines from there towards the origin),
 // `light.spawn_point <name> <x> <y> <z> <lumens> <range>`, `light.set_color <name> <r> <g> <b>`,
 // `light.set_intensity <name> <value>`, `light.set_shadows <name> <on|off>`, `light.remove <name>`,

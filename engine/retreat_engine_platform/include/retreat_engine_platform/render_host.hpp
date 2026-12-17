@@ -29,10 +29,6 @@ inline constexpr std::uint32_t default_render_width = 1280;
 inline constexpr std::uint32_t default_render_height = 720;
 
 struct RenderSettings {
-    // sRGB 0-1. The Rust build's background (Bevy's default).
-    float clear_r = 43.0F / 255.0F;
-    float clear_g = 44.0F / 255.0F;
-    float clear_b = 47.0F / 255.0F;
     // Proof scenes; while one is on it replaces the world's picture.
     bool cube_shown = false;
     // The proof scene (meshes, textures, shadows) and how many instanced cubes it adds.

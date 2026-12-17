@@ -1,0 +1,52 @@
+# The scene look settings of a camera (task R7): fog, exposure, saturation, clear color, ambient and sun at run time,
+# with the two moods of Dungeon-Crawler's light_mood.rs on the same scene. Boxes stand 6 to 40 m from the camera:
+# white lit ones, a red and green pair, a glowing one, and a see-through disc. Expected pictures:
+#   cpp_moods_plain: no fog, no grading.
+#   cpp_moods_city: bright, warm sun, light blue background, more saturated; light blue fog fades the far boxes.
+#   cpp_moods_mines: sun off, dim violet light, dark background; fog swallows the far boxes (also the glowing one).
+#   cpp_moods_cleared: the same as cpp_moods_plain.
+ui.hide_all on
+light.remove sandbox_light
+light.spawn_sun sun 25 40 15 8000
+light.set_shadows sun on
+camera.set_position sandbox_camera -2 5 12
+camera.look_at sandbox_camera 0 0 -6
+visual.spawn_prop near_white -3 1 0
+visual.set_box near_white 1.5 2 1.5 0.9 0.9 0.9 0
+visual.spawn_prop mid_red -1 1 -8
+visual.set_box mid_red 2 2 2 0.8 0.2 0.15 0
+visual.spawn_prop mid_green 2.5 1 -14
+visual.set_box mid_green 2 2 2 0.2 0.7 0.25 0
+visual.spawn_prop far_white -5 2 -24
+visual.set_box far_white 4 4 4 0.9 0.9 0.9 0
+visual.spawn_prop far_glow 8 2 -28
+visual.set_box far_glow 3 4 3 0.3 0.6 1.0 1
+# Unlit and see-through: fogged and graded too.
+visual.spawn_prop blue_disc 4 0.1 -10
+visual.set_disc blue_disc 3 0 0.2 0.4 0.9 0.6
+wait 3
+snapshot cpp_moods_plain
+render.clear_color 0.56 0.76 0.93
+light.set_ambient 0.82 0.9 1.0 650
+light.set_intensity sun 9000
+camera.set_grading sandbox_camera 0.15 1.25
+camera.set_fog sandbox_camera 0.56 0.76 0.93 8 60
+wait 2
+snapshot cpp_moods_city
+render.clear_color 0.035 0.03 0.05
+light.set_ambient 0.62 0.56 0.8 240
+light.set_intensity sun 0
+light.set_shadows sun off
+camera.set_grading sandbox_camera 0.4 1.2
+camera.set_fog sandbox_camera 0.07 0.06 0.09 14 46
+wait 2
+snapshot cpp_moods_mines
+camera.clear_fog sandbox_camera
+camera.set_grading sandbox_camera 0 1
+render.clear_color 0.168627451 0.17254902 0.184313725
+light.set_ambient 1 1 1 80
+light.set_intensity sun 8000
+light.set_shadows sun on
+wait 2
+snapshot cpp_moods_cleared
+quit

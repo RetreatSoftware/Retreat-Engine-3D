@@ -446,6 +446,27 @@ Migration task R1, 2026-12-12; it replaces the spike below, whose decisions (Daw
 
 **Fallback:** `?gpu=auto` uses WebGL2 when `navigator.gpu` is missing or no adapter or device is given; native creation gives up after 30 s.
 
+**Scene look at run time (task R7).** A game sets these from any system; none needs the renderer.
+
+| What | Set |
+|---|---|
+| Linear fog | component `DistanceFog{color, alpha, start, end}` on the camera entity (add, remove) |
+| Exposure, saturation | component `ColorGrading{exposure, post_saturation}` on the camera entity |
+| Background | resource `ClearColor{color}` (default Bevy's 43, 44, 47) |
+| Ambient | resource `GlobalAmbientLight{color, brightness}` |
+| Sun | component `DirectionalLight` (`illuminance`, `shadows`) |
+| Lamps | component `PointLight` (`range`, `radius`, `shadows`) |
+
+`scene_look.hpp` and `light.hpp`; colors are sRGB; the camera is the drawn one (first by name). The math and order
+are Bevy 0.20's, in `graded` (`mesh_common.wgsl`): light (camera exposure applied) -> fog by distance from the eye
+-> times 2^exposure -> TonyMcMapface -> saturation (Rec. 709 grey) -> dither. It covers every standard material
+(lit, unlit, blended, instanced, skinned), not material shaders (as in Rust), the clear color or the UI. A camera
+without the components runs the same math as before. Not ported: fog's sun scattering and other falloffs, hue,
+temperature, tint and sectional grading. Commands `camera.set_fog|clear_fog|set_grading`, `render.clear_color`,
+`light.set_ambient|set_intensity|set_shadows`; `scripts/verify/cpp_moods.cmds` draws the crawler's two moods.
+Measured against a Rust build of the same script (RX 7600, 2026-12-16): native and WebGL2 within 4/255 a channel,
+mean 0.1; WebGPU in the browser is pixel-identical to native.
+
 **Commands:** `render.clear_color`, `render.test_cube on|off`, `render.test_scene on|off`, `render.test_instances <n>`, `render.resize <w> <h>`, `render.benchmark <frames>` (logs `perf-render-benchmark ... ms_per_frame=`; native waits for the GPU, a browser measures submission only). Scripts `cpp_snapshot.cmds` and `cpp_render.cmds` (gate `cpp_verify`, browser lanes WebGPU and WebGL2).
 
 **Frame time** (RX 7600, 1280x720, release builds), 5000 instanced cubes / the field scene: native headless 0.23 / 0.27 ms per frame (GPU finished, PC busy with builds); browser CPU submission only, WebGPU 0.05 / 0.16 ms, WebGL2 0.75 / 0.97 ms. Spike R: native 0.10, WebGPU 0.11, WebGL2 0.32 ms for 5000 cubes without MSAA or a shadow pass. Sizes: native exe 9.9 MB plus the DXC DLLs, release wasm 0.6 MB.
@@ -541,8 +562,7 @@ atlases and renders them with `GpuDevice::render` before the frame's passes; `sc
 - `MeshRenderer::casts_shadow` / `receives_shadow` (for R6's glowing discs and crystals). No caster culling yet.
 - The proof scene (`render.test_scene`) keeps its own lighting and the graph's `shadow` pass.
 
-**Left for later:** `DistanceFog`, `ColorGrading` and `ClearColor` settings the games use (port with the games);
-a second shadowed sun; caster and cascade culling when a game's scene shows the cost.
+**Left for later:** a second shadowed sun; caster and cascade culling when a game's scene shows the cost.
 
 ## C++ animation, skinning and outfits
 
@@ -949,7 +969,7 @@ Task E1, 2026-12-11. Two libraries: `retreat_engine_api` (`engine/retreat_engine
 
 **The frame loop (`retreat_engine_core`, `AppRunner`)**: `start()` = `finish()` + `Startup`; `update(real_delta_ns)`: virtual time advances (RealTime mode: clamped real delta times speed, 0 while paused; OneTickPerUpdate: one timestep, 0 while paused), `PreUpdate`, fixed ticks (RealTime: while the accumulator holds a step, overstep kept; OneTickPerUpdate, scripts: exactly one tick unless paused), `Update`, `PostUpdate`, `Last`. **Pausing `VirtualTime` costs no tick while frames keep running** (E2's pending work holds time with it). `run_catch_up_ticks(n)` runs `TickKind::CatchUp` ticks outside the accumulator (tick pacing). Not carried over: Bevy's first scripted update running no tick (the tick number at line N is now N; E2 must check any scripted tick count against `migration/reference/`).
 
-**The engine API version** (task F1, 2026-12-15; `retreat_engine_api/engine_api_version.txt`): one line, `0.1.0`, the Rust `retreat_engine_api` package version the resolver plans of `migration/reference/modules.json` were made with (the Rust version came from Cargo; C++ has no package version, so this file is the source). CMake writes it into the generated header `retreat_engine_api/version.hpp` (`engine_api_version_text`, `version_test.cpp` pins the value) and fails the configure when the line is not `<major>.<minor>.<patch>`. It is what `module.json` `engine_api` requirements are checked against: `resolve(selection, manifests, Version::parse(engine_api_version_text))`. Retreat-Forge reads the *file* in the pinned engine checkout (it never builds the engine). Bump it when a module-visible engine change is breaking (first non-zero number) or additive (next number), and say so in the commit.
+**The engine API version** (task F1, 2026-12-15; `retreat_engine_api/engine_api_version.txt`): one line, today `0.1.1` (task R7 added `scene_look.hpp`); it started at `0.1.0`, the Rust `retreat_engine_api` package version the resolver plans of `migration/reference/modules.json` were made with (the Rust version came from Cargo; C++ has no package version, so this file is the source). CMake writes it into the generated header `retreat_engine_api/version.hpp` (`engine_api_version_text`, `version_test.cpp` pins the value) and fails the configure when the line is not `<major>.<minor>.<patch>`. It is what `module.json` `engine_api` requirements are checked against: `resolve(selection, manifests, Version::parse(engine_api_version_text))`. Retreat-Forge reads the *file* in the pinned engine checkout (it never builds the engine). Bump it when a module-visible engine change is breaking (first non-zero number) or additive (next number), and say so in the commit.
 
 **`retreat_engine_game_app(<target> <assets folder>)`** (task F1; `retreat_engine_platform/CMakeLists.txt`): what every game executable calls after `add_executable`: links the platform layer, applies the compile options, copies the GPU runtime and the assets beside the executable and sets the web page's link flags. `retreat_engine_sandbox_app` is this plus the sandbox library; a generated game (Retreat-Forge) calls it without the sandbox.
 

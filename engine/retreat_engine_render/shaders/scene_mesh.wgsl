@@ -247,7 +247,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0)
         if (material.params.w > 0.5) {
             flat_alpha = base.a;
         }
-        return vec4<f32>(dithered(tony_mc_mapface(base.rgb), in.clip.xy), flat_alpha);
+        return vec4<f32>(dithered(graded(base.rgb, in.world), in.clip.xy), flat_alpha);
     }
     var normal = normalize(in.normal);
     // The back of a double-sided surface is lit from its own side. A mirrored mesh has its winding reversed, so
@@ -290,7 +290,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0)
         }
         lit += lamp_light(surface, i, in.world) * shadow;
     }
-    let color = dithered(tony_mc_mapface(lit * frame.counts.w + glow), in.clip.xy);
+    let color = dithered(graded(lit * frame.counts.w + glow, in.world), in.clip.xy);
     var alpha = 1.0;
     if (material.params.w > 0.5) {
         alpha = base.a;

@@ -22,6 +22,8 @@ struct Frame {
     counts: vec4<f32>,  // suns, lamps, cascades, exposure
     atlas: vec4<f32>,   // sun atlas columns (rows alike), lamp atlas columns, rows
     time: vec4<f32>,    // x: seconds, wrapping at 3600
+    fog_color: vec4<f32>,  // w: alpha, 0 when there is no fog
+    look: vec4<f32>,       // fog start, fog end, exposure scale, post saturation
     suns: array<Sun, 4>,
     cascades: array<Cascade, 4>,
     lamps: array<Lamp, 64>,
@@ -83,8 +85,30 @@ fn tony_mc_mapface(color: vec3<f32>) -> vec3<f32> {
     return mix(lut_slice(uvw.xy, low), lut_slice(uvw.xy, min(low + 1.0, 47.0)), z - low);
 }
 
+// Bevy's linear distance fog, its exposure before tone mapping and its saturation after it. Each is skipped when the
+// camera does not ask, so the picture is then exactly the one without them.
+fn graded(light: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    var color = light;
+    if (frame.fog_color.w > 0.0) {
+        let distance = length(world - frame.eye.xyz);
+        let amount = frame.fog_color.w
+            * (1.0 - clamp((frame.look.y - distance) / (frame.look.y - frame.look.x), 0.0, 1.0));
+        color = mix(color, frame.fog_color.rgb, amount);
+    }
+    if (frame.look.z != 1.0) {
+        color *= frame.look.z;
+    }
+    var mapped = tony_mc_mapface(color);
+    if (frame.look.w != 1.0) {
+        let grey = vec3<f32>(dot(mapped, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        mapped = mix(grey, mapped, frame.look.w);
+    }
+    return mapped;
+}
+
 fn dithered(color: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
     let noise = fract(vec3<f32>(dot(vec2<f32>(171.0, 231.0), pixel)) / vec3<f32>(103.0, 71.0, 97.0));
-    let encoded = pow(color, vec3<f32>(1.0 / 2.2)) + (noise - 0.5) / 255.0;
+    // Sign-preserving (Bevy's powsafe): saturation above 1 can leave a channel below zero.
+    let encoded = sign(color) * pow(abs(color), vec3<f32>(1.0 / 2.2)) + (noise - 0.5) / 255.0;
     return pow(max(encoded, vec3<f32>(0.0)), vec3<f32>(2.2));
 }

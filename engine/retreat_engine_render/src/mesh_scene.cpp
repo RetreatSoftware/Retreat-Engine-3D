@@ -62,6 +62,8 @@ struct FrameData {
     glm::vec4 counts;
     glm::vec4 atlas;
     glm::vec4 time;
+    glm::vec4 fog_color;  // linear; w: alpha (0: no fog)
+    glm::vec4 look;       // fog start, fog end, exposure scale, post saturation
     std::array<SunData, max_suns> suns;
     std::array<CascadeData, max_cascades> cascades;
     std::array<LampData, max_lamps> lamps;
@@ -544,6 +546,9 @@ void MeshScene::add_to(Renderer& renderer, const SceneCamera& camera, const Scen
     frame.atlas = {static_cast<float>(sun_columns), static_cast<float>(lamp_columns), static_cast<float>(lamp_rows),
                    0.0F};
     frame.time = {seconds, 0.0F, 0.0F, 0.0F};
+    frame.fog_color = glm::vec4(to_glm(camera.fog_color), camera.fog_alpha);
+    frame.look = {camera.fog_start, camera.fog_end, grading_exposure_scale(camera.grading_exposure),
+                  camera.post_saturation};
     device_.write_buffer(frame_uniform_, std::as_bytes(std::span<const FrameData, 1>(&frame, 1)));
     const std::map<const JointPalette*, std::uint32_t> palettes = write_palettes(items);
 
