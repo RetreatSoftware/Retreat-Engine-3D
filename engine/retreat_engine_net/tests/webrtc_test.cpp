@@ -257,6 +257,7 @@ TEST(WebRtc, SignalingRefusesARequestAnotherPageCouldSendWithoutAsking) {
 TEST(Runtime, ANewUseWaitsForTheCleanupOfTheLastOne) {
     const std::uint64_t before = runtime_overlaps();
     std::vector<std::jthread> threads;
+    threads.reserve(8);
     for (int index = 0; index < 8; ++index) {
         threads.emplace_back([] {
             for (int round = 0; round < 40; ++round) {
