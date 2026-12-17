@@ -4,8 +4,11 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -21,8 +24,22 @@
 namespace retreat::engine_assets {
 namespace {
 
+// This test process's own folder (sessions and the check queue run these tests at once, so a fixed name in the shared
+// temp folder is written by all of them), removed when the process ends.
 std::filesystem::path test_folder() {
-    return std::filesystem::temp_directory_path() / "retreat_hot_reload_test";
+    static const std::filesystem::path folder = [] {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        static int anchor = 0;
+        return std::filesystem::temp_directory_path() / ("retreat_hot_reload_test_" + std::to_string(stamp) + "_" +
+                                                         std::to_string(std::hash<const void*>{}(&anchor) % 1'000'003));
+    }();
+    // Registered after `folder` exists, so it runs before `folder` is destroyed.
+    static const int cleanup = std::atexit([] {
+        std::error_code error;
+        std::filesystem::remove_all(test_folder(), error);
+    });
+    (void)cleanup;
+    return folder;
 }
 
 void copy_texture(const char* from) {

@@ -4,8 +4,10 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
 
 namespace retreat::engine_net {
@@ -30,7 +32,12 @@ TEST(WebFiles, an_encoding_is_accepted_unless_refused) {
 }
 
 TEST(WebFiles, the_best_accepted_copy_is_served_with_the_files_type) {
-    const auto root = std::filesystem::temp_directory_path() / "retreat_web_files_test";
+    // Its own folder: sessions and the check queue run this test at once.
+    static int anchor = 0;
+    const auto root =
+        std::filesystem::temp_directory_path() /
+        ("retreat_web_files_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" +
+         std::to_string(std::hash<const void*>{}(&anchor) % 1'000'003));
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root);
     const auto write = [&root](const char* name, const char* text) {
