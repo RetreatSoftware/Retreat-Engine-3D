@@ -114,14 +114,15 @@ inline HarnessConfig mover_config(std::int64_t margin, engine_net::LinkCondition
 }
 
 // Two joined clients, each with a character the server spawned.
-inline std::unique_ptr<NetHarness> mover_harness(std::int64_t margin, engine_net::LinkConditions conditions) {
-    auto harness = std::make_unique<NetHarness>(mover_config(margin, conditions, 21), 2, &add_mover_game);
+inline std::unique_ptr<NetHarness> mover_harness(std::int64_t margin, engine_net::LinkConditions conditions,
+                                                 std::uint32_t clients = 2) {
+    auto harness = std::make_unique<NetHarness>(mover_config(margin, conditions, 21), clients, &add_mover_game);
     static_cast<void>(harness->run_until_joined(600));
-    for (std::uint32_t owner = 0; owner < 2; ++owner) {
+    for (std::uint32_t owner = 0; owner < clients; ++owner) {
         spawn_mover(harness->server_app().world(), std::format("mover_{}", owner), owner, 0.0F,
                     3.0F * static_cast<float>(owner));
     }
-    harness->run(120);
+    harness->run(40);
     return harness;
 }
 
