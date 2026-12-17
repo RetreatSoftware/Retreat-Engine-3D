@@ -4,7 +4,7 @@
 if(EMSCRIPTEN)
     set(target_source src/web.cpp src/web_network.cpp)
 else()
-    set(target_source src/native.cpp src/native_network.cpp src/crash_dump.cpp)
+    set(target_source src/native.cpp src/native_network.cpp src/bots.cpp src/crash_dump.cpp)
 endif()
 retreat_add_library(retreat_engine_platform
     ${target_source} src/host.cpp src/render_host.cpp src/perf.cpp src/shader_host.cpp src/sdl_input.cpp src/snapshot.cpp)
@@ -46,7 +46,7 @@ if(RETREAT_ENGINE_BUILD_TESTS)
     endif()
     if(NOT EMSCRIPTEN)
         # Needs a GPU device (WARP).
-        target_sources(retreat_engine_platform_test PRIVATE tests/shader_host_test.cpp)
+        target_sources(retreat_engine_platform_test PRIVATE tests/shader_host_test.cpp tests/bots_test.cpp)
         target_include_directories(retreat_engine_platform_test PRIVATE
                                    "${CMAKE_CURRENT_BINARY_DIR}/../retreat_engine_render/generated")
     endif()

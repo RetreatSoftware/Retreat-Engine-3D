@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "bots.hpp"
 #include "bridge.hpp"
 #include "host.hpp"
 #include "retreat_engine_assets/hot_reload.hpp"
@@ -191,15 +192,6 @@ int fail(int code, const std::string& message) {
     return code;
 }
 
-// What the native build does not have yet: tasks of the migration plan bring them, and until then a launch that asks
-// for one stops with the reason instead of running something else.
-std::optional<std::string> unsupported_option(const engine_core::LaunchOptions& options) {
-    if (options.bots) {
-        return "--bots is not in the C++ engine yet (migration task X1); run without it";
-    }
-    return std::nullopt;
-}
-
 // The window in pixels (on a scaled display more than the size it was asked for).
 std::pair<std::uint32_t, std::uint32_t> pixel_size(SDL_Window* window) {
     int width = 0;
@@ -242,9 +234,6 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
     if (!options) {
         return fail(2, "launch: " + options.error().message);
     }
-    if (const auto unsupported = unsupported_option(*options)) {
-        return fail(2, "launch: " + *unsupported);
-    }
     std::optional<ScriptSource> script;
     if (options->commands_file) {
         // The name stays exactly as the user wrote it, so `file:line:` messages match the browser's.
@@ -256,6 +245,12 @@ int launch(int argc, char** argv, std::string_view window_title, AddGamePlugins 
         script =
             ScriptSource{.name = *options->commands_file,
                          .text = std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>())};
+    }
+
+    if (options->bots && script) {
+        const std::filesystem::path folder = asset_folder_of(*options);
+        return run_bots(*options, *script, add_game_plugins,
+                        [folder] { return std::make_unique<FileAssetSource>(folder); });
     }
 
     // A window only when a person watches; a script or a server runs headless.

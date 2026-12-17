@@ -204,6 +204,30 @@ void apply_values(World& world, const std::vector<NetValue>& server, const std::
     }
 }
 
+// A client that never rewinds keeps a retired entity for nothing, and it holds the name: when the server lists it
+// again (it came back into view), it goes, and the server's entity is made anew.
+void despawn_retired_listed_again(World& world, const ReplicatedState& server) {
+    std::set<std::string_view> listed;
+    for (const BodyState& body : server.bodies) {
+        listed.insert(body.name);
+    }
+    for (const NetValue& value : server.values) {
+        listed.insert(value.entity);
+    }
+    std::vector<Entity> gone;
+    world.for_each_named_in_name_order<const RetiredEntity>([&](Entity entity, const RetiredEntity&) {
+        if (listed.contains(*world.name_of(entity))) {
+            gone.push_back(entity);
+        }
+    });
+    for (const Entity entity : gone) {
+        static_cast<void>(world.despawn(entity));
+    }
+    if (!gone.empty()) {
+        engine_physics_app::drop_orphaned_bodies(world);
+    }
+}
+
 // An entity the server still lists is alive, even if this client removed it (bodies are only brought back by a
 // rewind: a disabled body fell through its contacts).
 void revive_retired(World& world, const std::vector<NetValue>& server, const std::set<std::string>* only) {
@@ -293,11 +317,14 @@ void apply_server_state(World& world, const ReplicatedState& server, const std::
     engine_physics_app::sync_body_readouts(world);
 }
 
-std::vector<Entity> apply_server_driven(World& world, const ReplicatedState& server,
-                                        const std::set<std::string>& only) {
+std::vector<Entity> apply_server_driven(World& world, const ReplicatedState& server, const std::set<std::string>& only,
+                                        Retired retired) {
     std::vector<Entity> removed;
     if (only.empty()) {
         return removed;
+    }
+    if (retired == Retired::Replaced) {
+        despawn_retired_listed_again(world, server);
     }
     revive_retired(world, server.values, &only);
     apply_bodies(world, server.bodies, &only, removed);

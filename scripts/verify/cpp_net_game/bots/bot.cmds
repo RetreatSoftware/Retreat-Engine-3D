@@ -1,0 +1,8 @@
+# One bot of scenario "bots" ({bot} is its number). It never predicts, so it never corrects.
+wait_until 6000 assert.net_joined
+net.send sandbox.tally_add tally 1
+net.send sandbox.tally_add bot_{bot} 1
+wait_until 6000 assert.tally bot_{bot} 1
+wait_until 6000 assert.tally tally 32
+assert.net_corrections_at_most 0
+quit

@@ -62,6 +62,10 @@ struct ClientConfig {
     std::optional<std::string> token;
     std::uint64_t reconnect_window_ticks = 3840;  // one minute
     std::uint64_t reconnect_retry_ticks = 128;
+    // Do not predict: take every value the server sends as it comes, as for server-driven entities. Nothing is
+    // compared, rewound or replayed, and no physics snapshot is kept (bot clients, `--bots`: 32 predicting clients
+    // on one PC replayed several ticks on every correction and fell far behind real time).
+    bool takes_server_values = false;
 };
 
 struct ClientStats {
@@ -88,6 +92,10 @@ struct ClientStats {
 class NetClient {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
 public:
     NetClient(ClientConfig config, engine_net::ConnectClientTransport connect);
+    // ClientConfig::takes_server_values for a client already installed (the harness); before it joins.
+    void take_server_values() {
+        config_.takes_server_values = true;
+    }
 
     [[nodiscard]] std::uint32_t id() const {
         return id_;
@@ -174,7 +182,7 @@ private:
     void reset_replication();
 
     struct HistoryEntry {
-        engine_physics_app::PhysicsSnapshot snapshot;
+        std::optional<engine_physics_app::PhysicsSnapshot> snapshot;
         ReplicatedState state;
         std::vector<std::string> inputs;
     };

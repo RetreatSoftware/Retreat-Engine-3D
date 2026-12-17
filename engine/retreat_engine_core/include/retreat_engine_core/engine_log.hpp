@@ -18,6 +18,8 @@ struct EngineLog {  // NOLINT(bugprone-exception-escape): the implicit move of s
     std::size_t max_lines = 1024;
     // Also write each line to stderr (a check's process output). Tests that expect errors turn it off.
     bool echo_to_stderr = true;
+    // Written before each echoed line, so the lines of several apps in one process (bots) can be told apart.
+    std::string echo_prefix;
 };
 
 void log_info(engine_api::World& world, std::string_view text);
