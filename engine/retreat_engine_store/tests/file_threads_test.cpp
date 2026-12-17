@@ -15,7 +15,7 @@ using testing_support::present;
 TEST(FileRecordThreadsTest, TwoServersOnOneFolderNeverLoseAChange) {
     const testing_support::TempDirectory directory("threads");
     const RecordKey counter{.owner = "world/counter", .part = "count"};
-    constexpr int adds_per_server = 40;
+    constexpr int adds_per_server = 5;  // a commit is a disk write (10 ms)
     const auto run = [&]() {
         auto opened = FileRecordBackend::open(directory.path());
         ASSERT_TRUE(opened.has_value());

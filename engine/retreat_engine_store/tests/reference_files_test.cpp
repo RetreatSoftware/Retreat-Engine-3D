@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <set>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -51,6 +53,7 @@ TEST(ReferenceFilesTest, EveryDungeonCrawlerRecordWritesBackToTheSameBytesThroug
     auto opened = FileRecordBackend::open(target.path());
     ASSERT_TRUE(opened.has_value()) << opened.error();
     RecordStore store(std::move(*opened));
+    std::set<std::pair<std::size_t, std::string>> kinds_written;
     for (const auto& file : files) {
         // `<set>/<owner segments>/<part>.json`: the first folder is the scenario's records folder.
         const std::filesystem::path relative = std::filesystem::relative(file, source);
@@ -71,7 +74,11 @@ TEST(ReferenceFilesTest, EveryDungeonCrawlerRecordWritesBackToTheSameBytesThroug
         const auto decoded = decode_record(record_key, text);
         ASSERT_TRUE(decoded.has_value()) << file.string() << ": " << decoded.error().message;
         ASSERT_EQ(encode_record(record_key, decoded->version, decoded->data), text) << file.string();
-        // Through the real store: write, then the file on disk has the same bytes.
+        // Through the real store (a disk write each, 10 ms): one file of every kind, that is every part name at every
+        // depth of owner. Every file's bytes were checked above; what the store adds is where it puts the file.
+        if (!kinds_written.insert({segments.size(), part}).second) {
+            continue;
+        }
         ASSERT_TRUE(store.put(record_key, decoded->version, decoded->data).has_value());
         std::filesystem::path written = target.path();
         for (const auto& segment : segments) {

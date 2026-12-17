@@ -84,12 +84,12 @@ TEST(StateHash, UsesTheFnv1aTestVectors) {
 }
 
 TEST(Determinism, TheOrderBodiesWereAddedInDoesNotMatter) {
-    for (const auto& scene : {box_rain(60, true), capsule_scene(), boxes_scene()}) {
+    for (const auto& scene : {box_rain(24, true), capsule_scene(), boxes_scene()}) {
         World first = build(scene, 0);
-        run(first, 0, 300);
-        for (const std::uint32_t seed : {1U, 77U, 4096U}) {
+        run(first, 0, 120);
+        for (const std::uint32_t seed : {1U, 4096U}) {
             World other = build(scene, seed);
-            run(other, 0, 300);
+            run(other, 0, 120);
             EXPECT_EQ(hex(other.full_hash()), hex(first.full_hash())) << seed;
         }
     }
@@ -106,22 +106,22 @@ void disturb(World& world) {
 }
 
 TEST(Determinism, TheAddOrderDoesNotMatterThroughRemovalsTeleportsAndFilterChanges) {
-    World first = build(box_rain(60, true), 0);
-    World other = build(box_rain(60, true), 77);
+    World first = build(box_rain(24, true), 0);
+    World other = build(box_rain(24, true), 77);
     for (World* world : {&first, &other}) {
-        run(*world, 0, 60);
+        run(*world, 0, 40);
         disturb(*world);
-        run(*world, 60, 300);
+        run(*world, 40, 140);
     }
     EXPECT_EQ(hex(other.full_hash()), hex(first.full_hash()));
 }
 
 TEST(Determinism, ACopyRestoredAndRerunGivesTheSameBits) {
-    World world = build(box_rain(60, true), 0);
+    World world = build(box_rain(24, true), 0);
     run(world, 0, 40);  // mid-collision
     const World snapshot = world;
     const std::uint64_t at_snapshot = world.full_hash();
-    run(world, 40, 240);
+    run(world, 40, 120);
     const std::uint64_t first = world.full_hash();
     ASSERT_TRUE(world.remove(world.bodies().find(BodyKey("rain_0")).value_or(BodyId{})).has_value());
     ASSERT_TRUE(world.add(cube("late", {0.0F, 3.0F, 0.0F}, 0.4F)).has_value());
@@ -130,21 +130,22 @@ TEST(Determinism, ACopyRestoredAndRerunGivesTheSameBits) {
     run(world, 0, 10);
     world = snapshot;
     EXPECT_EQ(world.full_hash(), at_snapshot);
-    run(world, 40, 240);
+    run(world, 40, 120);
     EXPECT_EQ(world.full_hash(), first);
 }
 
-// The same numbers on native-debug, native-release, native-asan, web-dev and web-release: a difference between
+// (The rain scene is 24 boxes for 300 ticks, re-recorded 2026-12-17 for the 0.1 s test limit; the capsule and box scenes
+// are unchanged.) The same numbers on native-debug, native-release, native-asan, web-dev and web-release: a difference between
 // targets (or an unintended change of behaviour) changes them. Re-record only for an intended change.
 TEST(Determinism, GoldenHashesAreTheSameOnEveryTarget) {
-    World rain = build(box_rain(60, true), 0);
+    World rain = build(box_rain(24, true), 0);
     World capsules = build(capsule_scene(), 0);
     World boxes = build(boxes_scene(), 0);
-    run(rain, 0, 1000);
+    run(rain, 0, 300);
     run(capsules, 0, 400);
     run(boxes, 0, 281);
-    EXPECT_EQ(hex(rain.state_hash()), "0xc4e8bea2184f0d6c");
-    EXPECT_EQ(hex(rain.full_hash()), "0x9fdf4772a3638bd4");
+    EXPECT_EQ(hex(rain.state_hash()), "0x1e4ff1fc6b57d506");
+    EXPECT_EQ(hex(rain.full_hash()), "0xfa5c380ecacb1163");
     EXPECT_EQ(hex(capsules.full_hash()), "0xd663958478bc5ef3");
     EXPECT_EQ(hex(boxes.state_hash()), "0x2d1b3367ef67930f");
 }

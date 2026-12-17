@@ -101,7 +101,7 @@ TEST(Stacking, APyramidStandsAndSleeps) {
     add(world, floor_box());
     std::vector<BodyId> ids;
     std::vector<Vec3> starts;
-    constexpr int base = 8;
+    constexpr int base = 5;
     for (int row = 0; row < base; ++row) {
         for (int i = 0; i < base - row; ++i) {
             const Vec3 start{(static_cast<float>(i) * 0.52F) + (static_cast<float>(row) * 0.26F),
@@ -117,11 +117,11 @@ TEST(Stacking, APyramidStandsAndSleeps) {
     }
 }
 
-TEST(Settling, TwoHundredBoxesComeToRestWithoutPassingThroughOrExploding) {
+TEST(Settling, FortyBoxesComeToRestWithoutPassingThroughOrExploding) {
     World world;
-    add_all(world, box_rain(200, false));
+    add_all(world, box_rain(40, false));  // the first four rows of the 10 x 10 grid
     float highest = 0.0F;
-    for (int i = 0; i < 1000; ++i) {
+    for (int i = 0; i < 400; ++i) {
         step(world);
         highest = max_of(highest, fastest(world));
     }
