@@ -162,6 +162,23 @@ TEST(InputScript, tap_holds_the_key_for_exactly_one_tick_and_runs_the_command_on
     EXPECT_EQ(released.seen().hits, 1U);
 }
 
+// DC4 (from A2): a real press and release that reach the same frame. The bound command still runs once (it fires on
+// the press), but the key is already up when the tick reads held state, so a held action (an attack) sees nothing.
+// The Rust engine does the same (`update_held_actions` reads `pressed`, never `just_pressed`, input_actions.rs), so this
+// is parity, not a defect: latching the press for one tick would be a design change.
+TEST(InputDevice, a_press_and_release_in_one_frame_runs_the_command_but_is_never_held) {
+    InputApp input;
+    engine_core::AppRunner runner(input.app);
+    ASSERT_TRUE(runner.start().has_value());
+    const auto tick = input.app.world().resource<engine_api::FixedTime>().timestep_ns();
+    auto& events = input.app.world().resource<PendingInputEvents>().events;
+    events.emplace_back(key_event(InputKey::Space, true));
+    events.emplace_back(key_event(InputKey::Space, false));
+    runner.update(tick * 3);
+    EXPECT_EQ(input.seen().hits, 1U) << "the command runs on the press";
+    EXPECT_EQ(input.seen().held_log, (std::vector<bool>{false, false, false})) << "no tick saw the key down";
+}
+
 // A slow frame runs many ticks: a tap must not be held in all of them (one click fired two or three shots).
 TEST(InputRealTime, a_tap_is_held_for_one_tick_of_a_slow_frame) {
     InputApp input;
