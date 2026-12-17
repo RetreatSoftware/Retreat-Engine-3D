@@ -26,6 +26,15 @@ struct WireError {
 
 class ByteWriter {
 public:
+    // Room for a typical message part up front: growing byte by byte cost several allocations an item.
+    ByteWriter() {
+        bytes_.reserve(64);
+    }
+    // Empties the writer and keeps its room, so one writer can measure or hash many items.
+    void clear() {
+        bytes_.clear();
+    }
+
     void write_u8(std::uint8_t value);
     void write_bool(bool value);
     void write_u32(std::uint32_t value);

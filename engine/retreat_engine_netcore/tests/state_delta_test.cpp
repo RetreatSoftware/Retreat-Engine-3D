@@ -331,4 +331,34 @@ TEST(StateDelta, AHeldBackEntityIsTakenWholeFromTheOwnState) {
 }
 
 }  // namespace
+// The send cost: what a client only sees costs no encode and no search, however much it sees (32 clients each saw
+// 530 module values and were sent 20; encoding and searching them all again was most of the server's send).
+TEST(StateDelta, ARestingViewIsNotEncodedOrSearchedAgain) {
+    ReplicatedState state;
+    for (int index = 0; index < 200; ++index) {
+        state.values.push_back(
+            {.entity = "entity_with_a_long_name_" + std::to_string(1000 + index), .id = "test.value", .data = {1, 2}});
+    }
+    const PreparedState prepared = prepare_state(state);
+    EXPECT_EQ(prepared.encodes, state.values.size());
+    DeltaEncoder encoder;
+    SendContext context;
+    context.budget = 1'000'000;
+    const EncodedState first = encoder.encode(whole_view(prepared), context);
+    EXPECT_EQ(first.lists.values.size(), 200U);
+    EXPECT_EQ(encoder.name_searches(), 200U) << "once each, when new to the client";
+    for (std::uint32_t broadcast = 0; broadcast < listed_unchanged_broadcasts; ++broadcast) {
+        static_cast<void>(encoder.encode(whole_view(prepared), context));
+    }
+    const EncodedState resting = encoder.encode(whole_view(prepared), context);
+    EXPECT_TRUE(resting.lists.values.empty());
+    EXPECT_EQ(resting.encodes, 0U);
+    state.values[7].data = {3};
+    const PreparedState changed = prepare_state(state);
+    const EncodedState one = encoder.encode(whole_view(changed), context);
+    EXPECT_EQ(one.lists.values.size(), 1U);
+    EXPECT_EQ(one.encodes, 3U) << "the value itself, and its tag counted while it waited";
+    EXPECT_EQ(encoder.name_searches(), 200U);
+}
+
 }  // namespace retreat::engine_netcore::testing

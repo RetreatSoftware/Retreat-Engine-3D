@@ -4,6 +4,7 @@
 #include <bit>
 #include <format>
 #include <map>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -246,6 +247,7 @@ void revive_retired(World& world, const std::vector<NetValue>& server, const std
 
 ReplicatedState read_replicated_state(World& world, std::size_t* oversized) {
     ReplicatedState state;
+    engine_api::ByteWriter encoded;
     const auto& physics = world.resource<PhysicsScene>().world;
     world.for_each_named_in_name_order<const PhysicsBody, const PhysicsLink>(
         [&](Entity entity, const PhysicsBody& description, const PhysicsLink& link) {
@@ -270,7 +272,7 @@ ReplicatedState read_replicated_state(World& world, std::size_t* oversized) {
             if (synced.syncs(SyncedKind::Sleeping)) {
                 one.sleeping = body.asleep;
             }
-            engine_api::ByteWriter encoded;
+            encoded.clear();
             write_sent_body(encoded, quantize_body(one));
             if (encoded.bytes().size() > max_state_payload_bytes) {
                 if (oversized != nullptr) {
@@ -280,9 +282,14 @@ ReplicatedState read_replicated_state(World& world, std::size_t* oversized) {
             }
             state.bodies.push_back(std::move(one));
         });
-    for (NetValue& value : engine_api::read_net_values(world)) {
+    std::vector<NetValue> values = engine_api::read_net_values(world);
+    state.values.reserve(values.size());
+    // Values come sorted by entity: its body is looked at once, not once a value.
+    std::string_view looked_up;
+    bool body_pending = false;
+    for (NetValue& value : values) {
         // Too large to send: the data itself, or with its names more than one message holds.
-        engine_api::ByteWriter encoded;
+        encoded.clear();
         write_net_value(encoded, value);
         if (value.data.size() > engine_api::max_module_state_bytes ||
             encoded.bytes().size() > max_state_payload_bytes) {
@@ -291,11 +298,17 @@ ReplicatedState read_replicated_state(World& world, std::size_t* oversized) {
             }
             continue;
         }
-        const auto found = world.find_by_name(value.entity);
-        if (found.has_value() && world.has<PhysicsBody>(*found) && !world.has<PhysicsLink>(*found)) {
+        if (value.entity != looked_up) {
+            const auto found = world.find_by_name(value.entity);
+            body_pending = found.has_value() && world.has<PhysicsBody>(*found) && !world.has<PhysicsLink>(*found);
+            // Points into `values` until the value moves (below).
+            looked_up = value.entity;
+        }
+        if (body_pending) {
             continue;
         }
         state.values.push_back(std::move(value));
+        looked_up = state.values.back().entity;
     }
     return state;
 }

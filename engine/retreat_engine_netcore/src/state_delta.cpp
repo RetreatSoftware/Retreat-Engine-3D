@@ -37,19 +37,22 @@ float distance(coresdk_math::Vec3 a, coresdk_math::Vec3 b) {
 }
 
 // FNV-1a 64, written out: it must not change between builds or platforms.
+constexpr std::uint64_t fnv_offset = 0xcbf29ce484222325ULL;
+constexpr std::uint64_t fnv_prime = 0x00000100000001b3ULL;
 std::uint64_t fnv1a(std::span<const std::uint8_t> bytes) {
-    std::uint64_t hash = 0xcbf29ce484222325ULL;
+    std::uint64_t hash = fnv_offset;
     for (const std::uint8_t byte : bytes) {
-        hash = (hash ^ byte) * 0x00000100000001b3ULL;
+        hash = (hash ^ byte) * fnv_prime;
     }
     return hash;
 }
 
+// Encodes `item` into `scratch` (reused, so measuring does not allocate) and returns its size.
 template <class Item>
-std::size_t encoded_size(const Item& item, void (*write)(ByteWriter&, const Item&)) {
-    ByteWriter writer;
-    write(writer, item);
-    return writer.bytes().size();
+std::size_t encoded_size(ByteWriter& scratch, const Item& item, void (*write)(ByteWriter&, const Item&)) {
+    scratch.clear();
+    write(scratch, item);
+    return scratch.bytes().size();
 }
 
 std::uint64_t body_hash(const SentBody& body) {
@@ -146,8 +149,10 @@ BodyState dequantize_body(const SentBody& body, const BodyShape& shape) {
 }
 
 std::uint16_t name_tag(std::string_view name) {
-    const std::vector<std::uint8_t> bytes(name.begin(), name.end());
-    const std::uint64_t hash = fnv1a(bytes);
+    std::uint64_t hash = fnv_offset;
+    for (const char character : name) {
+        hash = (hash ^ static_cast<std::uint8_t>(character)) * fnv_prime;
+    }
     return static_cast<std::uint16_t>(hash ^ (hash >> 16U) ^ (hash >> 32U) ^ (hash >> 48U));
 }
 
@@ -214,33 +219,52 @@ RemovedKey read_removed_key(ByteReader& reader) {
     return key;
 }
 
-PreparedBody prepare_body(const BodyState& body) {
+namespace {
+
+PreparedBody prepare_body_with(ByteWriter& scratch, const BodyState& body) {
     PreparedBody prepared;
     prepared.wire = quantize_body(body);
-    SentBody without = prepared.wire;
-    without.shape.reset();
-    ByteWriter shape;
-    write_shape(shape, *prepared.wire.shape);
-    prepared.size = encoded_size(without, &write_sent_body);
-    prepared.shape_size = shape.bytes().size();
-    prepared.shape_hash = fnv1a(shape.bytes());
-    prepared.hash = body_hash(prepared.wire);
+    scratch.clear();
+    write_shape(scratch, *prepared.wire.shape);
+    prepared.shape_size = scratch.bytes().size();
+    prepared.shape_hash = fnv1a(scratch.bytes());
+    scratch.clear();
+    write_sent_body(scratch, prepared.wire);
+    prepared.size = scratch.bytes().size() - prepared.shape_size;
+    prepared.hash = fnv1a(scratch.bytes());
     return prepared;
 }
 
-PreparedValue prepare_value(const NetValue& value) {
-    return {.value = value, .size = encoded_size(value, &write_net_value), .hash = value_hash(value)};
+PreparedValue prepare_value_with(ByteWriter& scratch, NetValue value) {
+    const std::size_t size = encoded_size(scratch, value, &write_net_value);
+    const std::uint64_t hash = fnv1a(scratch.bytes());
+    return {.value = std::move(value), .size = size, .hash = hash};
 }
 
-PreparedState prepare_state(const ReplicatedState& state) {
+}  // namespace
+
+PreparedBody prepare_body(const BodyState& body) {
+    ByteWriter scratch;
+    return prepare_body_with(scratch, body);
+}
+
+PreparedValue prepare_value(NetValue value) {
+    ByteWriter scratch;
+    return prepare_value_with(scratch, std::move(value));
+}
+
+PreparedState prepare_state(ReplicatedState state) {
     PreparedState prepared;
+    ByteWriter scratch;
     prepared.bodies.reserve(state.bodies.size());
     for (const BodyState& body : state.bodies) {
-        prepared.bodies.push_back(prepare_body(body));
+        prepared.bodies.push_back(prepare_body_with(scratch, body));
+        prepared.encodes += 2;  // the shape, then the body with it
     }
     prepared.values.reserve(state.values.size());
-    for (const NetValue& value : state.values) {
-        prepared.values.push_back(prepare_value(value));
+    for (NetValue& value : state.values) {
+        prepared.values.push_back(prepare_value_with(scratch, std::move(value)));
+        ++prepared.encodes;
     }
     return prepared;
 }
@@ -256,17 +280,24 @@ StateView whole_view(const PreparedState& state) {
     return view;
 }
 
-// One entity of a view with what its keys need.
+// One entity of a view with what its keys need. `name` and `memory` point into the view and `memory_`.
 struct DeltaEncoder::EntityPlan {
-    std::string name;
+    std::string_view name;
+    EntityMemory* memory = nullptr;  // none yet for an entity the client has nothing of
     const PreparedBody* body = nullptr;
     Need body_need = Need::Rest;
     bool with_shape = false;
-    std::vector<std::pair<const PreparedValue*, Need>> values;
+    std::size_t first_value = 0;  // in Plans::values
+    std::size_t value_count = 0;
     std::size_t cost = 0;  // bytes if listed
     bool needs = false;    // something of it has to be listed
     bool changed = false;  // new or changed: held back, the client's copy is older than the tick
     bool must = false;
+};
+
+struct DeltaEncoder::Plans {  // NOLINT(bugprone-exception-escape): an implicit container move may allocate
+    std::vector<EntityPlan> entities;
+    std::vector<std::pair<const PreparedValue*, Need>> values;  // of every entity, in turn
 };
 
 DeltaEncoder::Need DeltaEncoder::need_of(const Remembered* memory, std::uint64_t hash) {
@@ -279,67 +310,80 @@ DeltaEncoder::Need DeltaEncoder::need_of(const Remembered* memory, std::uint64_t
     return memory->unchanged < listed_unchanged_broadcasts ? Need::Guard : Need::Rest;
 }
 
-std::vector<DeltaEncoder::EntityPlan> DeltaEncoder::plan(const StateView& view, const SendContext& context,
-                                                         bool full) const {
-    std::vector<EntityPlan> plans;
+DeltaEncoder::Plans DeltaEncoder::plan(const StateView& view, const SendContext& context, bool full) {
+    Plans plans;
+    plans.entities.reserve(view.bodies.size() + memory_.size());
+    plans.values.reserve(view.values.size());
     std::size_t body_index = 0;
     std::size_t value_index = 0;
+    // Walks the memory beside the view: both are in name order. It never passes an equal name (names may repeat).
+    auto known = memory_.begin();
     const auto fresh = [](Need need) { return need == Need::New || need == Need::Changed; };
     while (body_index < view.bodies.size() || value_index < view.values.size()) {
         // The next entity name in order across both sorted lists.
         const bool take_body = body_index < view.bodies.size() &&
                                (value_index >= view.values.size() ||
                                 view.bodies[body_index]->wire.name <= view.values[value_index]->value.entity);
-        const std::string& name =
-            take_body ? view.bodies[body_index]->wire.name : view.values[value_index]->value.entity;
         EntityPlan entity;
-        entity.name = name;
-        const auto body_memory = bodies_.find(entity.name);
+        entity.name = take_body ? view.bodies[body_index]->wire.name : view.values[value_index]->value.entity;
+        while (known != memory_.end() && known->first < entity.name) {
+            ++known;
+        }
+        if (known != memory_.end() && known->first == entity.name) {
+            entity.memory = &known->second;
+        }
+        const Remembered* body_memory =
+            entity.memory != nullptr && entity.memory->body.has_value() ? &*entity.memory->body : nullptr;
         if (body_index < view.bodies.size() && view.bodies[body_index]->wire.name == entity.name) {
             entity.body = view.bodies[body_index++];
-            const Remembered* memory = body_memory == bodies_.end() ? nullptr : &body_memory->second;
-            entity.body_need = full ? Need::New : need_of(memory, entity.body->hash);
-            entity.with_shape = full || memory == nullptr || memory->shape_hash != entity.body->shape_hash;
+            entity.body_need = full ? Need::New : need_of(body_memory, entity.body->hash);
+            entity.with_shape = full || body_memory == nullptr || body_memory->shape_hash != entity.body->shape_hash;
             if (entity.body_need != Need::Rest) {
                 entity.needs = true;
                 entity.cost += entity.body->size + (entity.with_shape ? entity.body->shape_size : 0);
             }
             entity.changed = fresh(entity.body_need);
         }
-        const auto value_memory = values_.find(entity.name);
+        entity.first_value = plans.values.size();
+        std::size_t slot = 0;
         while (value_index < view.values.size() && view.values[value_index]->value.entity == entity.name) {
             const PreparedValue* value = view.values[value_index++];
             const Remembered* memory = nullptr;
-            if (value_memory != values_.end()) {
-                const auto found = value_memory->second.find(value->value.id);
-                if (found != value_memory->second.end()) {
-                    memory = &found->second;
+            if (entity.memory != nullptr) {
+                const auto& held = entity.memory->values;
+                while (slot < held.size() && held[slot].first < value->value.id) {
+                    ++slot;
+                }
+                if (slot < held.size() && held[slot].first == value->value.id) {
+                    memory = &held[slot].second;
                 }
             }
             const Need need = full ? Need::New : need_of(memory, value->hash);
-            entity.values.emplace_back(value, need);
+            plans.values.emplace_back(value, need);
+            ++entity.value_count;
             if (need != Need::Rest) {
                 entity.needs = true;
                 entity.cost += value->size;
             }
             entity.changed = entity.changed || fresh(need);
         }
-        const bool unknown = body_memory == bodies_.end() && value_memory == values_.end();
-        entity.must = full || unknown || context.must.contains(entity.name);
-        plans.push_back(std::move(entity));
+        entity.must = full || entity.memory == nullptr || context.must.contains(entity.name);
+        plans.entities.push_back(entity);
     }
     return plans;
 }
 
-std::vector<bool> DeltaEncoder::choose(const std::vector<EntityPlan>& plans, const SendContext& context) {
-    std::vector<bool> listed(plans.size(), false);
+std::vector<bool> DeltaEncoder::choose(const Plans& plans, const SendContext& context, EncodedState& encoded) {
+    std::vector<bool> listed(plans.entities.size(), false);
+    ByteWriter scratch;
     std::size_t used = 0;
     for (const auto& [key, left] : removals_) {
-        used += encoded_size(key, &write_removed_key);
+        used += encoded_size(scratch, key, &write_removed_key);
+        ++encoded.encodes;
     }
     std::vector<std::pair<std::size_t, float>> waiting;
-    for (std::size_t index = 0; index < plans.size(); ++index) {
-        const EntityPlan& entity = plans[index];
+    for (std::size_t index = 0; index < plans.entities.size(); ++index) {
+        const EntityPlan& entity = plans.entities[index];
         if (!entity.needs) {
             continue;
         }
@@ -354,13 +398,19 @@ std::vector<bool> DeltaEncoder::choose(const std::vector<EntityPlan>& plans, con
                 gain = 1.0F / (1.0F + (distance(*context.viewer, at->second) / priority_distance));
             }
         }
-        float& priority = priority_[entity.name];
+        // Not `must`, so the client has something of it and there is a memory.
+        float& priority = entity.memory->priority;
         priority += gain;
         waiting.emplace_back(index, priority);
     }
     // Every changed entity that waits costs its tag in `deferred`: counted first, given back when listed.
-    const auto tag_cost = [&plans](std::size_t index) {
-        return plans[index].changed ? encoded_size(name_tag(plans[index].name), &write_tag) : std::size_t{0};
+    const auto tag_cost = [&](std::size_t index) {
+        const EntityPlan& entity = plans.entities[index];
+        if (!entity.changed) {
+            return std::size_t{0};
+        }
+        ++encoded.encodes;
+        return encoded_size(scratch, name_tag(entity.name), &write_tag);
     };
     for (const auto& [index, priority] : waiting) {
         used += tag_cost(index);
@@ -371,7 +421,7 @@ std::vector<bool> DeltaEncoder::choose(const std::vector<EntityPlan>& plans, con
     });
     for (std::size_t rank = 0; rank < waiting.size(); ++rank) {
         const std::size_t index = waiting[rank].first;
-        const std::size_t after = used + plans[index].cost - tag_cost(index);
+        const std::size_t after = used + plans.entities[index].cost - tag_cost(index);
         if (rank > 0 && after > context.budget) {
             break;
         }
@@ -381,17 +431,7 @@ std::vector<bool> DeltaEncoder::choose(const std::vector<EntityPlan>& plans, con
     return listed;
 }
 
-void DeltaEncoder::remember(Memory& memory, const std::string& key, Need need, bool listed, std::uint64_t hash,
-                            std::uint64_t shape_hash) {
-    const auto found = memory.find(key);
-    if (found == memory.end()) {
-        if (listed) {
-            roster_ ^= hash;
-            memory.emplace(key, Remembered{.hash = hash, .shape_hash = shape_hash, .seen = broadcasts_});
-        }
-        return;
-    }
-    Remembered& slot = found->second;
+void DeltaEncoder::update(Remembered& slot, Need need, bool listed, std::uint64_t hash, std::uint64_t shape_hash) {
     slot.seen = broadcasts_;
     if (need == Need::Rest || (need == Need::Guard && listed)) {
         ++slot.unchanged;
@@ -403,10 +443,24 @@ void DeltaEncoder::remember(Memory& memory, const std::string& key, Need need, b
     }
 }
 
-void DeltaEncoder::commit(const EntityPlan& entity, bool listed, EncodedState& encoded) {
+void DeltaEncoder::commit(const Plans& plans, const EntityPlan& entity, bool listed, EncodedState& encoded) {
+    EntityMemory* memory = entity.memory;
+    if (memory == nullptr) {
+        // The client has nothing of it, so it is listed (an entity new to the client must arrive).
+        if (!listed) {
+            return;
+        }
+        ++name_searches_;
+        memory = &memory_.try_emplace(std::string(entity.name)).first->second;
+    }
+    const auto removal = [&entity](RemovedKey::Kind kind, const std::string& id) {
+        return RemovedKey{.kind = kind, .entity = std::string(entity.name), .id = id};
+    };
     if (listed) {
-        priority_.erase(entity.name);
-        removals_.erase({.kind = RemovedKey::Kind::Entity, .entity = entity.name, .id = ""});
+        memory->priority = 0.0F;
+        if (!removals_.empty()) {
+            removals_.erase(removal(RemovedKey::Kind::Entity, ""));
+        }
     } else if (entity.changed) {
         encoded.lists.deferred.push_back(name_tag(entity.name));
     }
@@ -417,48 +471,71 @@ void DeltaEncoder::commit(const EntityPlan& entity, bool listed, EncodedState& e
                 sent.shape.reset();
             }
             encoded.lists.bodies.push_back(std::move(sent));
-            removals_.erase({.kind = RemovedKey::Kind::Body, .entity = entity.name, .id = ""});
+            if (!removals_.empty()) {
+                removals_.erase(removal(RemovedKey::Kind::Body, ""));
+            }
         }
-        remember(bodies_, entity.name, entity.body_need, listed, entity.body->hash, entity.body->shape_hash);
+        if (memory->body.has_value()) {
+            update(*memory->body, entity.body_need, listed, entity.body->hash, entity.body->shape_hash);
+        } else if (listed) {
+            roster_ ^= entity.body->hash;
+            memory->body =
+                Remembered{.hash = entity.body->hash, .shape_hash = entity.body->shape_hash, .seen = broadcasts_};
+        }
     }
-    for (const auto& [value, need] : entity.values) {
+    std::size_t slot = 0;
+    for (std::size_t index = entity.first_value; index < entity.first_value + entity.value_count; ++index) {
+        const auto& [value, need] = plans.values[index];
+        const std::string& id = value->value.id;
         if (listed && need != Need::Rest) {
             encoded.lists.values.push_back(value->value);
-            removals_.erase({.kind = RemovedKey::Kind::Value, .entity = entity.name, .id = value->value.id});
+            if (!removals_.empty()) {
+                removals_.erase(removal(RemovedKey::Kind::Value, id));
+            }
         }
-        remember(values_[entity.name], value->value.id, need, listed, value->hash, 0);
+        while (slot < memory->values.size() && memory->values[slot].first < id) {
+            ++slot;
+        }
+        if (slot < memory->values.size() && memory->values[slot].first == id) {
+            update(memory->values[slot].second, need, listed, value->hash, 0);
+        } else if (listed) {
+            roster_ ^= value->hash;
+            memory->values.emplace(memory->values.begin() + static_cast<std::ptrdiff_t>(slot), id,
+                                   Remembered{.hash = value->hash, .seen = broadcasts_});
+        }
     }
 }
 
 void DeltaEncoder::forget_gone_keys() {
     std::vector<RemovedKey> gone;
-    std::erase_if(bodies_, [this, &gone](const auto& entry) {
-        if (entry.second.seen == broadcasts_) {
-            return false;
+    for (auto it = memory_.begin(); it != memory_.end();) {
+        EntityMemory& memory = it->second;
+        const std::size_t first_gone = gone.size();
+        if (memory.body.has_value() && memory.body->seen != broadcasts_) {
+            roster_ ^= memory.body->hash;
+            gone.push_back({.kind = RemovedKey::Kind::Body, .entity = it->first, .id = ""});
+            memory.body.reset();
         }
-        roster_ ^= entry.second.hash;
-        gone.push_back({.kind = RemovedKey::Kind::Body, .entity = entry.first, .id = ""});
-        return true;
-    });
-    for (auto& [entity, ids] : values_) {
-        std::erase_if(ids, [this, &gone, &entity](const auto& entry) {
+        std::erase_if(memory.values, [this, &gone, &it](const auto& entry) {
             if (entry.second.seen == broadcasts_) {
                 return false;
             }
             roster_ ^= entry.second.hash;
-            gone.push_back({.kind = RemovedKey::Kind::Value, .entity = entity, .id = entry.first});
+            gone.push_back({.kind = RemovedKey::Kind::Value, .entity = it->first, .id = entry.first});
             return true;
         });
-    }
-    std::erase_if(values_, [](const auto& entry) { return entry.second.empty(); });
-    const auto known = [this](const std::string& name) { return bodies_.contains(name) || values_.contains(name); };
-    std::erase_if(priority_, [&known](const auto& entry) { return !known(entry.first); });
-    for (RemovedKey& key : gone) {
-        // An entity with nothing left is removed as a whole (one name instead of one per key).
-        if (!known(key.entity)) {
-            key.kind = RemovedKey::Kind::Entity;
-            key.id.clear();
+        if (memory.body.has_value() || !memory.values.empty()) {
+            ++it;
+            continue;
         }
+        // An entity with nothing left is removed as a whole (one name instead of one per key).
+        for (std::size_t index = first_gone; index < gone.size(); ++index) {
+            gone[index].kind = RemovedKey::Kind::Entity;
+            gone[index].id.clear();
+        }
+        it = memory_.erase(it);
+    }
+    for (RemovedKey& key : gone) {
         removals_.insert_or_assign(std::move(key), listed_unchanged_broadcasts + 1);
     }
 }
@@ -468,18 +545,16 @@ EncodedState DeltaEncoder::encode(const StateView& view, const SendContext& cont
     force_full_ = false;
     ++broadcasts_;
     if (full) {
-        bodies_.clear();
-        values_.clear();
-        priority_.clear();
+        memory_.clear();
         removals_.clear();
         roster_ = 0;
     }
     EncodedState encoded;
     encoded.full = full;
-    const std::vector<EntityPlan> plans = plan(view, context, full);
-    const std::vector<bool> listed = choose(plans, context);
-    for (std::size_t index = 0; index < plans.size(); ++index) {
-        commit(plans[index], listed[index], encoded);
+    const Plans plans = plan(view, context, full);
+    const std::vector<bool> listed = choose(plans, context, encoded);
+    for (std::size_t index = 0; index < plans.entities.size(); ++index) {
+        commit(plans, plans.entities[index], listed[index], encoded);
     }
     forget_gone_keys();
     for (auto it = removals_.begin(); it != removals_.end();) {
@@ -487,17 +562,22 @@ EncodedState DeltaEncoder::encode(const StateView& view, const SendContext& cont
         it = --it->second == 0 ? removals_.erase(it) : std::next(it);
     }
     encoded.roster = fold(roster_);
+    ByteWriter scratch;
+    const auto add = [&encoded](std::size_t size) {
+        encoded.bytes += size;
+        ++encoded.encodes;
+    };
     for (const SentBody& body : encoded.lists.bodies) {
-        encoded.bytes += encoded_size(body, &write_sent_body);
+        add(encoded_size(scratch, body, &write_sent_body));
     }
     for (const NetValue& value : encoded.lists.values) {
-        encoded.bytes += encoded_size(value, &write_net_value);
+        add(encoded_size(scratch, value, &write_net_value));
     }
     for (const RemovedKey& key : encoded.lists.removed) {
-        encoded.bytes += encoded_size(key, &write_removed_key);
+        add(encoded_size(scratch, key, &write_removed_key));
     }
     for (const std::uint16_t tag : encoded.lists.deferred) {
-        encoded.bytes += encoded_size(tag, &write_tag);
+        add(encoded_size(scratch, tag, &write_tag));
     }
     return encoded;
 }
@@ -506,6 +586,7 @@ std::vector<StateLists> split_into_chunks(EncodedState encoded) {
     std::vector<StateLists> chunks;
     StateLists current;
     std::size_t used = 0;
+    ByteWriter scratch;
     const auto make_room = [&](std::size_t size, bool body) {
         if (used > 0 && (used + size > max_state_payload_bytes ||
                          (body && current.bodies.size() >= max_bodies_per_state_message))) {
@@ -516,19 +597,19 @@ std::vector<StateLists> split_into_chunks(EncodedState encoded) {
         used += size;
     };
     for (RemovedKey& key : encoded.lists.removed) {
-        make_room(encoded_size(key, &write_removed_key), false);
+        make_room(encoded_size(scratch, key, &write_removed_key), false);
         current.removed.push_back(std::move(key));
     }
     for (const std::uint16_t tag : encoded.lists.deferred) {
-        make_room(encoded_size(tag, &write_tag), false);
+        make_room(encoded_size(scratch, tag, &write_tag), false);
         current.deferred.push_back(tag);
     }
     for (SentBody& body : encoded.lists.bodies) {
-        make_room(encoded_size(body, &write_sent_body), true);
+        make_room(encoded_size(scratch, body, &write_sent_body), true);
         current.bodies.push_back(std::move(body));
     }
     for (NetValue& value : encoded.lists.values) {
-        make_room(encoded_size(value, &write_net_value), false);
+        make_room(encoded_size(scratch, value, &write_net_value), false);
         current.values.push_back(std::move(value));
     }
     chunks.push_back(std::move(current));

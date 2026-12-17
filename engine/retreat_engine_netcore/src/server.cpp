@@ -377,7 +377,7 @@ void NetServer::send_timing_reports() {
 
 void NetServer::broadcast(World& world) {
     std::size_t oversized = 0;
-    const ReplicatedState state = read_replicated_state(world, &oversized);
+    ReplicatedState state = read_replicated_state(world, &oversized);
     if (oversized > 0) {
         stats_.oversized_values += oversized;
         const std::string message = std::format(
@@ -386,7 +386,8 @@ void NetServer::broadcast(World& world) {
             oversized, engine_api::max_module_state_bytes, max_state_payload_bytes);
         engine_core::fail_running_script(world, message);
     }
-    const PreparedState prepared = prepare_state(state);
+    const PreparedState prepared = prepare_state(std::move(state));
+    send_stats_.encodes += prepared.encodes;
     const Picture picture = picture_of(world, prepared);
     const std::map<std::uint32_t, Viewer> viewers = viewers_of(world);
     const auto* limit = world.try_resource<engine_api::NetInterestRadius>();
@@ -409,11 +410,13 @@ void NetServer::broadcast(World& world) {
         if (const auto mine = picture.private_names.find(id); mine != picture.private_names.end()) {
             context.must.insert(mine->second.begin(), mine->second.end());
         }
-        const InterestAudience audience =
-            grid.audience(id, from, [&](std::size_t index) { return connection.seen.contains(picture.names[index]); });
-        connection.seen.clear();
-        for (const std::size_t index : audience.zoned_visible) {
-            connection.seen.emplace(picture.names[index]);
+        const InterestAudience audience = grid.audience(id, from, [&](std::size_t index) {
+            return std::ranges::binary_search(connection.seen, picture.names[index]);
+        });
+        // Rewritten in place (sorted as the picture is), so an unchanged audience allocates nothing.
+        connection.seen.resize(audience.zoned_visible.size());
+        for (std::size_t slot = 0; slot < audience.zoned_visible.size(); ++slot) {
+            connection.seen[slot] = picture.names[audience.zoned_visible[slot]];
         }
         StateView view;
         for (std::size_t index = 0; index < prepared.bodies.size(); ++index) {
@@ -432,6 +435,7 @@ void NetServer::broadcast(World& world) {
         send_stats_.over_budget += encoded.bytes > send_budget_ ? 1U : 0U;
         send_stats_.held_back += encoded.lists.deferred.size();
         send_stats_.payload_bytes += encoded.bytes;
+        send_stats_.encodes += encoded.encodes;
         const bool full = encoded.full;
         const std::uint32_t roster = encoded.roster;
         std::vector<StateLists> chunks = split_into_chunks(std::move(encoded));
