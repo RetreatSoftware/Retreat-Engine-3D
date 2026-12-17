@@ -23,11 +23,8 @@
 // - uses: exclusive resources: two gates that use one resource never run at once (e.g. Cargo's
 //   lock on target/debug, the sandbox's `saves` folder).
 // - mode: "full" (default: only the full check), "fast" (only `--fast`), "both".
-// - minRisk: "low" | "medium" | "high": the lowest finished-task risk that runs it, when that differs
-//   from its pool's (`RISK_POOLS` in lane_plan.mjs).
-// - lowWhenChanged: { paths: [patterns], except: [patterns] }: a gate whose `minRisk` is above the run's risk
-//   still runs when a changed file matches (the C++ release lane: medium risk, but low when a simulation-math
-//   folder changed; engine CLAUDE.md, "One check runner"). Unknown changes (git cannot tell) run it too.
+//   Only gates named in `TEST_GATES` (lane_plan.mjs) run without being asked for by name.
+// - minRisk: accepted and ignored (risk levels were removed 2026-12-17; older gate lists still name it).
 // - fastArgs: in `--fast`, the arguments after `--` replace these trailing arguments of `run`
 //   (e.g. `cargo test --workspace` becomes `cargo test -p retreat_engine art_zones`).
 // - env: extra environment variables.
@@ -46,7 +43,6 @@
 //   gates 14400 (CPP_TIMEOUT_SECONDS: they may wait for another session's vcpkg install, 48 min seen,
 //   before a dependency build of their own).
 
-import { RISK_LEVELS } from "./lane_plan.mjs";
 
 /** The lanes a gate can run in. `timing` gates run last, one at a time (normal CPU priority; every other lane runs below it). */
 export const POOLS = ["tool", "cargo", "cpp", "native", "browser", "timing"];
@@ -56,7 +52,7 @@ export const CARGO_TIMEOUT_SECONDS = 7200;
 export const CPP_TIMEOUT_SECONDS = 14400;
 const POOL_TIMEOUTS = { cargo: CARGO_TIMEOUT_SECONDS, cpp: CPP_TIMEOUT_SECONDS };
 
-const GATE_KEYS = ["name", "pool", "run", "needs", "uses", "mode", "fastArgs", "env", "whenChanged", "skipUnless", "coveredBy", "timeoutSeconds", "minRisk", "lowWhenChanged"];
+const GATE_KEYS = ["name", "pool", "run", "needs", "uses", "mode", "fastArgs", "env", "whenChanged", "skipUnless", "coveredBy", "timeoutSeconds", "minRisk"];
 const EACH_KEYS = [...GATE_KEYS, "each", "usesFor"];
 const NAME_PATTERN = /^[A-Za-z0-9_:.-]+$/;
 
@@ -118,19 +114,10 @@ function normalizeGate(gate, where) {
       refuse(at, "whenChanged needs paths (a non-empty array of patterns) and optionally except (an array of patterns)");
     }
   }
-  if (gate.lowWhenChanged !== undefined) {
-    const { paths, except = [], ...extra } = gate.lowWhenChanged;
-    const strings = (list) => Array.isArray(list) && list.every((item) => typeof item === "string");
-    if (!strings(paths) || paths.length === 0 || !strings(except) || Object.keys(extra).length > 0) {
-      refuse(at, "lowWhenChanged needs paths (a non-empty array of patterns) and optionally except (an array of patterns)");
-    }
-    if (gate.minRisk === undefined) refuse(at, "lowWhenChanged lowers a minRisk: give the gate a minRisk");
-  }
   if ((gate.whenChanged !== undefined || gate.skipUnless !== undefined) && gate.pool !== "timing") {
     refuse(at, "only timing gates may be skipped by what changed (fast checks always run: the root CLAUDE.md)");
   }
   const timeoutSeconds = gate.timeoutSeconds ?? (POOL_TIMEOUTS[gate.pool] ?? DEFAULT_TIMEOUT_SECONDS);
-  if (gate.minRisk !== undefined && !RISK_LEVELS.includes(gate.minRisk)) refuse(at, `minRisk ${JSON.stringify(gate.minRisk)} must be one of ${RISK_LEVELS.join(", ")}`);
   if (!(Number.isFinite(timeoutSeconds) && timeoutSeconds > 0)) refuse(at, "timeoutSeconds must be a positive number");
   return {
     name: gate.name,
@@ -145,8 +132,6 @@ function normalizeGate(gate, where) {
     skipUnless: gate.skipUnless ? { ...gate.skipUnless } : null,
     coveredBy: gate.coveredBy ?? null,
     timeoutSeconds,
-    minRisk: gate.minRisk ?? null,
-    lowWhenChanged: gate.lowWhenChanged ? { paths: [...gate.lowWhenChanged.paths], except: [...(gate.lowWhenChanged.except ?? [])] } : null,
   };
 }
 

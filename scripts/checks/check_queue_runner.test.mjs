@@ -1,6 +1,6 @@
 // End to end: real git repositories in a temp folder (a bare "origin" and one clone per session), the real
 // submit and runner code, and a tiny check command that fails when a file `bad.txt` exists (and, when
-// QUEUE_TEST_ARGS_FILE is set, appends its arguments there, so a test sees the risk it was run at).
+// QUEUE_TEST_ARGS_FILE is set, appends its arguments there, so a test sees the options it was run with).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { removeBrowserProfile } from "../web/browser_profiles.mjs";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-import { batchRisk, checkCommandForRisk, enqueue, listPending, liveRunnerPid, readResult, workFolder } from "./check_queue.mjs";
+import { enqueue, listPending, liveRunnerPid, readResult, workFolder } from "./check_queue.mjs";
 import { assertSubmissionsContained } from "./queue_git.mjs";
 import { handOver, processQueue, processQueueSafely, runCheck } from "./queue_runner.mjs";
 import { copyRunnerCode, submitHead } from "./queue_submit.mjs";
@@ -53,13 +53,13 @@ function makeWorld(names) {
   return { root, origin, folder: join(root, "queue"), sessions };
 }
 
-/** A session commits `file` with `text` and submits at `risk`. Returns the submission id. */
-function commitAndSubmit(world, name, file, text, risk = "high") {
+/** A session commits `file` with `text` and submits. Returns the submission id. */
+function commitAndSubmit(world, name, file, text) {
   const path = world.sessions[name];
   writeFileSync(join(path, file), text);
   git(path, "add", "-A");
   git(path, "commit", "--quiet", "-m", `${name} adds ${file}`);
-  return submitHead(path, risk, world.folder).id;
+  return submitHead(path, world.folder).id;
 }
 
 const originFiles = (world) => git(world.origin, "ls-tree", "-r", "--name-only", "main").split("\n");
@@ -150,31 +150,17 @@ test("two submissions that edit the same line: the second fails with a rebase in
   }
 });
 
-test("a batch is checked at its highest risk; high adds no option, so older runners still work", async () => {
-  assert.equal(batchRisk([{ risk: "low" }, { risk: "medium" }, { risk: "low" }]), "medium");
-  assert.equal(batchRisk([{ risk: "low" }, {}]), "high", "a submission from before risks counts as high");
-  assert.equal(checkCommandForRisk("node scripts/verify/all.mjs", "high"), "node scripts/verify/all.mjs");
-  assert.equal(checkCommandForRisk("node scripts/verify/all.mjs", "low"), "node scripts/verify/all.mjs --risk low");
-  const world = makeWorld(["a", "b"]);
+test("a batch runs the check command as it is, and the result says the automated tests passed", async () => {
+  const world = makeWorld(["a"]);
   const argsFile = join(world.root, "check-args.txt");
   process.env.QUEUE_TEST_ARGS_FILE = argsFile;
   try {
-    const a = commitAndSubmit(world, "a", "a.txt", "a\n", "low");
-    const b = commitAndSubmit(world, "b", "b.txt", "b\n", "medium");
+    const a = commitAndSubmit(world, "a", "a.txt", "a\n");
     await processQueue({ folder: world.folder, checkCommand: CHECK, log: quiet });
-    assert.equal(readFileSync(argsFile, "utf8"), "[--risk medium]\n", "one run, at the batch's highest risk");
-    for (const id of [a, b]) assert.match(readResult(id, world.folder).note, /^medium-risk check passed/);
+    assert.equal(readFileSync(argsFile, "utf8"), "[]\n", "one run, no options");
+    assert.match(readResult(a, world.folder).note, /^automated tests passed/);
   } finally {
     delete process.env.QUEUE_TEST_ARGS_FILE;
-    rmSync(world.root, { recursive: true, force: true });
-  }
-});
-
-test("a submission without a risk level is refused, naming the rubric", () => {
-  const world = makeWorld(["a"]);
-  try {
-    assert.throws(() => submitHead(world.sessions.a, undefined, world.folder), /--risk low\|medium\|high is required/);
-  } finally {
     rmSync(world.root, { recursive: true, force: true });
   }
 });
@@ -183,7 +169,7 @@ test("submitting with uncommitted changes to tracked files is refused, naming wh
   const world = makeWorld(["a"]);
   try {
     writeFileSync(join(world.sessions.a, "shared.txt"), "edited, not committed\n");
-    assert.throws(() => submitHead(world.sessions.a, "low", world.folder), /uncommitted changes to tracked files; commit them first/);
+    assert.throws(() => submitHead(world.sessions.a, world.folder), /uncommitted changes to tracked files; commit them first/);
     assert.equal(readFileSync(join(world.sessions.a, "shared.txt"), "utf8"), "edited, not committed\n");
   } finally {
     rmSync(world.root, { recursive: true, force: true });

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Every check of the engine, in parallel lanes: THE gate list of this repository (the one place;
+// Every gate of the engine: a run starts only the automated tests (`TEST_GATES` in scripts/checks/lane_plan.mjs, the
+// user's rule of 2026-12-17); the others run only when named (`--only`, `--fast --verify`). THE gate list of this repository (the one place;
 // CLAUDE.md points here instead of repeating it). The runner and its options: scripts/checks/run_checks.mjs.
 //
-//   node scripts/verify/all.mjs                 the full check, once, when a task is finished
+//   node scripts/verify/all.mjs                 the automated tests, once, when a task is finished
 //   node scripts/verify/all.mjs --fast [--verify outfit] [-- -p retreat_engine art_zones]   while working
 //   node scripts/verify/all.mjs --list          the plan
 //
@@ -17,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import { cppGates } from "../checks/cpp_gates.mjs";
 import { runChecks } from "../checks/run_checks.mjs";
-import { CPP_SIMULATION_FOLDERS, CPP_SIMULATION_MATH, CPP_VERIFY_SCRIPTS } from "./cpp_lists.mjs";
+import { CPP_SIMULATION_FOLDERS, CPP_VERIFY_SCRIPTS } from "./cpp_lists.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
 const SANDBOX = resolve(ROOT, "target", "debug", process.platform === "win32" ? "retreat_sandbox.exe" : "retreat_sandbox");
@@ -120,7 +121,7 @@ function networkCheck(name, scenario, { browser = false, servedPage = false } = 
 export const ENGINE_RUST_GATES = ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:", "browser:", "net:"];
 
 export const ENGINE_GATES = [
-  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationMath: CPP_SIMULATION_MATH, simulationFolders: CPP_SIMULATION_FOLDERS,
+  ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationFolders: CPP_SIMULATION_FOLDERS,
     // storage.cmds writes the real save backend in `saves/`, as the Rust gate does.
     verifyUses: { storage: ["saves-folder"] } }),
   // A failing script fails the run (exit code 1 with the line and the reason), natively.
@@ -138,7 +139,7 @@ export const ENGINE_GATES = [
     run: ["node", "scripts/verify/cpp_hot_reload.mjs", CPP_SANDBOX],
   },
   // The C++ page: the web-dev build (made by `cpp_web`) and index_cpp.html in one folder for the runner.
-  { name: "cpp_web_page", pool: "tool", minRisk: "high", needs: ["cpp_web"], run: ["node", "scripts/web/build_web.mjs", "--cpp", "web-dev", "--no-build", "--out", CPP_WEB_DIR] },
+  { name: "cpp_web_page", pool: "tool", needs: ["cpp_web"], run: ["node", "scripts/web/build_web.mjs", "--cpp", "web-dev", "--no-build", "--out", CPP_WEB_DIR] },
   ...CPP_VERIFY_SCRIPTS.flatMap((stem) => [cppBrowserCheck(stem, "webgpu"), cppBrowserCheck(stem, "webgl2")]),
   cppPageInputCheck("devices", "cpp_input_page", "--real-input", "webgpu"),
   cppPageInputCheck("devices", "cpp_input_page", "--real-input", "webgl2"),

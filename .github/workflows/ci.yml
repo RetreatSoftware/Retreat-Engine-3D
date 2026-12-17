@@ -1,7 +1,5 @@
-# Fast checks of the engine workspace on every push.
-# Only the fast checks run here (decided with the user 2026-11-28): formatting, lints, tests and
-# the wasm32 build. Snapshot scripts, network, browser and other end-to-end checks are local
-# gates run before every commit (see CLAUDE.md), not CI.
+# The automated tests on every push, and nothing else (the user's rule, 2026-12-17; root CLAUDE.md, "When to run
+# which checks"): no format, lint, wasm check, release build, snapshot, network or browser step.
 name: ci
 
 on:
@@ -22,16 +20,10 @@ jobs:
       # Pinned to the toolchain this PC builds with (`rustc --version`), so CI and the local gates
       # see the same lints. Change it together with the local default toolchain, never alone.
       - uses: dtolnay/rust-toolchain@1.98.1
-        with:
-          components: clippy, rustfmt
-          targets: wasm32-unknown-unknown
       - name: Install Bevy's Linux system libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace 
-      - run: cargo check --workspace --target wasm32-unknown-unknown
 
   # The C++ build (engine/, CLAUDE.md "C++ toolchain"), beside the Rust job until cutover. Windows, so
   # CI uses the same presets, clang-cl and MSVC STL as the PC. Versions come from cpp/toolchain.json of the
@@ -123,8 +115,6 @@ jobs:
           git -C C:/vcpkg-pinned checkout "$PIN_VCPKG_COMMIT"
           cmd //c "C:\\vcpkg-pinned\\bootstrap-vcpkg.bat -disableMetrics"
       - run: node scripts/cpp/cpp.mjs check-toolchain
-      - run: node scripts/cpp/cpp.mjs format-check
-      - run: node scripts/cpp/cpp.mjs tidy
       - run: node scripts/cpp/cpp.mjs test native-debug
       - run: node scripts/cpp/cpp.mjs test web-dev
       # Saved only when something was built, or every run would upload the whole cache again.

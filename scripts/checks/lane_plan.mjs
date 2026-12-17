@@ -44,55 +44,23 @@ export function coveredGates(selected) {
     .map((gate) => ({ name: gate.name, reason: `covered by ${gate.coveredBy}, which is in this run` }));
 }
 
-import { filesThatTouch } from "./timing_selection.mjs";
-
 /**
- * Risk levels of a finished task (the user's rule, 2026-12-10; how to choose one: root `CLAUDE.md`,
- * "When to run which checks"), lowest first. Only `high` runs the full check.
+ * The automated tests of every repository, by gate name (the one list; the user's rule, 2026-12-17: the full check
+ * is removed, a check runs only automated tests). A run without `--only` starts these and nothing else: no format,
+ * lint, ASan, release build, verify script, browser or timing gate. Those gates stay in the gate lists as tools a
+ * session starts by name (`--only`, `--fast --verify`). A new test suite is added here.
  */
-export const RISK_LEVELS = ["low", "medium", "high"];
-
-/**
- * The gate pools each risk level runs (the one mapping). low: what CI runs (formats, tool tests, builds,
- * tests, lints, the wasm builds); medium: plus the native verify scripts (snapshots) and whatever
- * gates name `minRisk: "medium"` (C++ ASan); high: every pool, browser checks and timing gates
- * included (the full check).
- */
-export const RISK_POOLS = {
-  low: ["tool", "cargo", "cpp"],
-  medium: ["tool", "cargo", "cpp", "native"],
-  high: ["tool", "cargo", "cpp", "native", "browser", "timing"],
-};
-
-/** The lowest risk that runs a gate: its `minRisk`, else the lowest risk that runs its pool. */
-export function minRiskOf(gate) {
-  return gate.minRisk ?? RISK_LEVELS.find((level) => RISK_POOLS[level].includes(gate.pool));
-}
-
-function runsAtRisk(gate, risk) {
-  return RISK_LEVELS.indexOf(minRiskOf(gate)) <= RISK_LEVELS.indexOf(risk);
-}
-
-/** True when the gate's `lowWhenChanged` rule picks a changed file, or the changes are unknown (`{ error }`). */
-function loweredByChange(gate, changed) {
-  if (!gate.lowWhenChanged || changed === null) return false;
-  if (!Array.isArray(changed)) return true;
-  return filesThatTouch(gate.lowWhenChanged, changed).length > 0;
-}
+export const TEST_GATES = ["test", "node_tests", "cpp_native", "cpp_web", "cpp_changed", "items_python", "ui_art_python", "platform:unit"];
 
 /**
  * The gates a run executes, in list order.
- * - fast: the gates of mode "fast" or "both", plus the gates named in `verify` (with their needs).
- * - otherwise: the gates of mode "full" or "both" that the `risk` level runs (`RISK_POOLS`, or a
- *   gate's own `minRisk`; default "high": all of them).
+ * - default: the automated tests (`testGates`) of mode "full" or "both".
+ * - fast: the automated tests of mode "fast" or "both", plus the gates named in `verify` (with their needs).
  * - only: just the named gates (names or `prefix:`), plus everything they need.
  * - skip: removes the named gates (a gate that needs a removed gate is then skipped when run).
- * - changed: the changed files (or `{ error }` when git cannot tell): a gate with `lowWhenChanged` then runs at
- *   any risk when one of them matches it (never skipped on doubt).
  * Throws when a selector matches no gate, so a typo does not silently run nothing.
  */
-export function selectGates(gates, { fast = false, verify = [], only = null, skip = [], risk = "high", changed = null } = {}) {
-  if (!RISK_POOLS[risk]) throw new Error(`risk ${JSON.stringify(risk)} must be one of ${RISK_LEVELS.join(", ")}`);
+export function selectGates(gates, { fast = false, verify = [], only = null, skip = [], testGates = TEST_GATES } = {}) {
   const byName = new Map(gates.map((gate) => [gate.name, gate]));
   const requireMatch = (selectors, option) => {
     for (const selector of selectors) {
@@ -104,13 +72,14 @@ export function selectGates(gates, { fast = false, verify = [], only = null, ski
   requireMatch(verify, "--verify");
   requireMatch(only ?? [], "--only");
   requireMatch(skip, "--skip");
+  const isTest = (gate) => matchesSelector(gate.name, testGates);
   let chosen;
   if (only) {
     chosen = gates.filter((gate) => matchesSelector(gate.name, only));
   } else if (fast) {
-    chosen = gates.filter((gate) => gate.mode !== "full" || matchesSelector(gate.name, verify));
+    chosen = gates.filter((gate) => (gate.mode !== "full" && isTest(gate)) || matchesSelector(gate.name, verify));
   } else {
-    chosen = gates.filter((gate) => gate.mode !== "fast" && (runsAtRisk(gate, risk) || loweredByChange(gate, changed)));
+    chosen = gates.filter((gate) => gate.mode !== "fast" && isTest(gate));
   }
   const names = new Set();
   const add = (gate) => {

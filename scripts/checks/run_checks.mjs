@@ -3,10 +3,9 @@
 // every failed gate and its log. Dungeon-Crawler loads this file from the engine checkout its
 // Cargo.lock pins (`engine_checkout.mjs`), as it does `run_in_browser.mjs`.
 //
-//   node scripts/verify/all.mjs                       the full check (every gate), before a commit
-//   node scripts/verify/all.mjs --risk low|medium     a lighter finished-task check (`RISK_POOLS` in
-//                                                     lane_plan.mjs; the check queue passes the submission's risk)
-//   node scripts/verify/all.mjs --fast [-- <args>]    fmt and the tests while working; <args> replace the
+//   node scripts/verify/all.mjs                       the automated tests (`TEST_GATES` in lane_plan.mjs);
+//                                                     nothing else runs unless it is named
+//   node scripts/verify/all.mjs --fast [-- <args>]    the tests a change reaches; <args> replace the
 //                                                     test gate's default arguments (a package, a filter)
 //   node scripts/verify/all.mjs --fast --verify <n>   ... plus the build and the named verify script(s)
 //   node scripts/verify/all.mjs --only <names>        only these gates (and what they need); `browser:` is a prefix
@@ -38,7 +37,7 @@ import { POOLS, expandGateList } from "./gate_list.mjs";
 import { applyGatePriority } from "./gate_priority.mjs";
 import { pruneCppBuilds, pruneTarget } from "./target_size.mjs";
 import { RUST_MODES, rustDecision, rustGatesToSkip } from "./rust_inputs.mjs";
-import { RISK_LEVELS, blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
+import { TEST_GATES, blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
 import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timing_selection.mjs";
 
 /** Browser checks at once (measured by Dungeon-Crawler on 2026-12-08: 4 as fast as 6, 8 failed). */
@@ -75,7 +74,6 @@ export function parseCheckArguments(argv) {
     base: DEFAULT_BASE,
     rust: "auto",
     passedArgs: null,
-    risk: "high",
   };
   const separator = argv.indexOf("--");
   const own = separator < 0 ? argv : argv.slice(0, separator);
@@ -108,18 +106,14 @@ export function parseCheckArguments(argv) {
     else if (option === "--rust") {
       options.rust = value(++index, option);
       if (!RUST_MODES.includes(options.rust)) throw new Error(`--rust needs one of ${RUST_MODES.join(", ")}`);
-    } else if (option === "--risk") {
-      options.risk = value(++index, option);
-      if (!RISK_LEVELS.includes(options.risk)) throw new Error(`--risk needs one of ${RISK_LEVELS.join(", ")} (how to choose: root CLAUDE.md, "When to run which checks")`);
     } else if (option === "--timing") {
       options.timing = value(++index, option);
       if (!TIMING_MODES.includes(options.timing)) throw new Error(`--timing needs one of ${TIMING_MODES.join(", ")}`);
     } else throw new Error(`unknown option ${option} (see the header of scripts/checks/run_checks.mjs)`);
   }
-  if (options.verify.length > 0 && !options.fast) throw new Error("--verify goes with --fast (a full check runs every verify script)");
+  if (options.verify.length > 0 && !options.fast) throw new Error("--verify goes with --fast (or name the gate with --only)");
   if (options.passedArgs !== null && !options.fast) throw new Error("arguments after -- go with --fast (they replace the test gate's arguments)");
   if (options.only && options.fast) throw new Error("--only and --fast do not go together; use one");
-  if (options.risk !== "high" && (options.fast || options.only)) throw new Error("--risk picks a finished-task check; it does not go with --fast or --only");
   return options;
 }
 
@@ -254,7 +248,7 @@ function formatSeconds(seconds) {
  * `frozenRust` names the Rust gates skipped when no Rust input changed (`rust_inputs.mjs`).
  * Returns the exit code (0 when every selected gate passed or was skipped by its condition).
  */
-export async function runChecks({ root, entries, argv, title, pictureFolders = [], frozenRust = [] }) {
+export async function runChecks({ root, entries, argv, title, pictureFolders = [], frozenRust = [], testGates = TEST_GATES }) {
   const print = (line) => console.log(`${title}: ${line}`);
   let options;
   let gates;
@@ -264,21 +258,13 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
   try {
     options = parseCheckArguments(argv);
     const all = expandGateList(entries, (dir) => readdirSync(join(root, dir)));
-    // Only a full-check run reads the changes for this (a gate's `lowWhenChanged`).
-    const needsChanges = !options.fast && !options.only && all.some((gate) => gate.lowWhenChanged);
-    const changed = needsChanges ? changedFiles(root, options.base) : null;
-    gates = selectGates(all, { ...options, changed });
+    gates = selectGates(all, { ...options, testGates });
     // `--only` names its gates, so it runs them whatever changed.
     if (frozenRust.length > 0 && !options.only) {
       const toSkip = rustGatesToSkip(all, gates, frozenRust, options.verify);
       const decision = rustDecision(options.rust === "all" ? [] : changedFiles(root, options.base), options.rust, options.base);
       rustReason = decision.reason;
       if (!decision.run) rustSkipped = new Set(toSkip);
-    }
-    for (const gate of gates) {
-      if (gate.lowWhenChanged && RISK_LEVELS.indexOf(gate.minRisk) > RISK_LEVELS.indexOf(options.risk)) {
-        print(`${gate.name}: runs at ${options.risk} risk because a file it watches changed (or the changes are unknown)`);
-      }
     }
   } catch (error) {
     console.error(`${title}: ${error.message}`);
@@ -313,7 +299,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
   pruneCppBuilds(root, print);
   mkdirSync(logDir, { recursive: true });
   for (const file of readdirSync(logDir)) if (file.endsWith(".log")) unlinkSync(join(logDir, file));
-  // Any finished-task check (every risk) starts from no old pictures, so the ones left are this run's.
+  // Any finished-task check starts from no old pictures, so the ones left are this run's.
   const fullRun = !options.fast && !options.only && options.skip.length === 0;
   if (fullRun && pictureFolders.length > 0) print(`removed ${removePictures(root, pictureFolders)} old pictures`);
 
@@ -429,7 +415,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
   const skipped = gates.filter((gate) => results.get(gate.name)?.status === "skipped");
   const passed = gates.filter((gate) => results.get(gate.name)?.status === "passed");
   const gateSeconds = passed.concat(failed).reduce((sum, gate) => sum + results.get(gate.name).seconds, 0);
-  lines.push(`summary (${options.fast ? "fast" : !fullRun ? "partial" : options.risk === "high" ? "full" : `${options.risk}-risk`} run, ${new Date().toISOString()})`);
+  lines.push(`summary (${options.fast ? "fast" : !fullRun ? "partial" : "tests"} run, ${new Date().toISOString()})`);
   for (const pool of POOLS) {
     const inPool = runnable.filter((gate) => gate.pool === pool);
     if (inPool.length === 0) continue;

@@ -28,28 +28,22 @@ function sampleGates() {
 
 const names = (gates) => gates.map((gate) => gate.name);
 const statesOf = (gates, overrides = {}) => new Map(gates.map((gate) => [gate.name, overrides[gate.name] ?? "pending"]));
+/** Counts every sample gate as a test, to select the whole list. */
+const EVERY_GATE = names(sampleGates());
 const POOLS = { native: 2, browser: 4, timing: 1 };
 
-test("the full run selects every full gate; fast selects fmt, test and the named verify scripts with their needs", () => {
+test("a run is the automated tests only; fast adds the named verify scripts with their needs", () => {
   const gates = sampleGates();
-  assert.equal(selectGates(gates).length, gates.length);
-  assert.deepEqual(names(selectGates(gates, { fast: true })), ["fmt", "test"]);
-  assert.deepEqual(names(selectGates(gates, { fast: true, verify: ["verify:b"] })), ["fmt", "build", "test", "verify:b"]);
-});
-
-test("risk levels: low runs tools and Cargo gates, medium adds verify scripts, high runs everything", () => {
-  const gates = sampleGates();
-  assert.deepEqual(names(selectGates(gates, { risk: "low" })), ["fmt", "build", "test", "clippy", "wasm32", "web_build"]);
-  assert.deepEqual(names(selectGates(gates, { risk: "medium" })), ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:a", "verify:b", "verify:c"]);
-  assert.deepEqual(names(selectGates(gates, { risk: "high" })), names(selectGates(gates)));
-  assert.throws(() => selectGates(gates, { risk: "tiny" }), /risk "tiny" must be one of low, medium, high/);
+  assert.deepEqual(names(selectGates(gates)), ["test"]);
+  assert.deepEqual(names(selectGates(gates, { fast: true })), ["test"]);
+  assert.deepEqual(names(selectGates(gates, { fast: true, verify: ["verify:b"] })), ["build", "test", "verify:b"]);
 });
 
 test("only takes names and prefixes plus everything they need; skip removes", () => {
   const gates = sampleGates();
   assert.deepEqual(names(selectGates(gates, { only: ["browser:"] })), ["web_build", "browser:a"]);
   assert.deepEqual(names(selectGates(gates, { only: ["net:browser"] })), ["build", "web_build", "net:browser"]);
-  assert.deepEqual(names(selectGates(gates, { skip: ["net:", "browser:a"] })), ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:a", "verify:b", "verify:c"]);
+  assert.deepEqual(names(selectGates(gates, { skip: ["net:", "browser:a"], testGates: EVERY_GATE })), ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:a", "verify:b", "verify:c"]);
   assert.throws(() => selectGates(gates, { only: ["nope"] }), /--only nope: no gate is called that/);
   // One wrong name among right ones fails too, and the message lists the valid names.
   for (const option of ["only", "skip", "verify"]) {
@@ -68,7 +62,7 @@ test("at the start: one gate per Cargo lock, the longest path first, the tools a
   // build's path (60 + 450) is longer than test's (400) and build goes first.
   assert.deepEqual(started, ["build", "web_build", "fmt", "wasm32"]);
   // Without timing work behind it, the longer test would go first.
-  const noTiming = selectGates(gates, { skip: ["net:"] });
+  const noTiming = selectGates(gates, { skip: ["net:"], testGates: EVERY_GATE });
   assert.deepEqual(names(gatesToStart(noTiming, statesOf(noTiming), POOLS, durations)), ["test", "web_build", "fmt", "wasm32"]);
   // Without durations every gate counts the same, and the build's chain (build -> verify) is longest.
   assert.deepEqual(names(gatesToStart(gates, statesOf(gates), POOLS, {})), ["build", "web_build", "fmt", "wasm32"]);
@@ -131,7 +125,7 @@ test("a failed need skips its dependents, and any failure skips the timing gates
 });
 
 test("a need left out of the selection skips the gate with the reason", () => {
-  const gates = selectGates(sampleGates(), { skip: ["build"] });
+  const gates = selectGates(sampleGates(), { skip: ["build"], testGates: EVERY_GATE });
   const blocked = blockedGates(gates, statesOf(gates));
   assert.equal(blocked[0].name, "verify:a");
   assert.match(blocked[0].reason, /needs build, which is not selected/);
@@ -170,8 +164,9 @@ test("a gate covered by another selected gate is skipped; alone it runs", () => 
     ],
     () => [],
   );
-  assert.deepEqual(coveredGates(selectGates(gates)), [{ name: "wasm32", reason: "covered by web_build, which is in this run" }]);
-  assert.deepEqual(coveredGates(selectGates(gates, { fast: true })), []);
+  const testGates = ["web_build", "wasm32"];
+  assert.deepEqual(coveredGates(selectGates(gates, { testGates })), [{ name: "wasm32", reason: "covered by web_build, which is in this run" }]);
+  assert.deepEqual(coveredGates(selectGates(gates, { fast: true, testGates })), []);
   assert.deepEqual(coveredGates(selectGates(gates, { only: ["wasm32"] })), []);
   assert.throws(() => expandGateList([{ name: "x", pool: "tool", run: ["a"], coveredBy: "y" }], () => []), /coveredBy "y" must name another gate/);
 });

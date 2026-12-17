@@ -13,22 +13,18 @@ export function cppBuildJobs(threads = availableParallelism()) {
 /**
  * The gates. `verify` lists the C++ verify script stems (`scripts/verify/<stem>.cmds`) run with `app`
  * (the built executable) once a repository has one; empty until then.
- * Risk: format, tidy, native tests and web build/tests run from "low" (pools `tool` and `cpp`), ASan and the
- * release tests (`cpp_release_native`, `cpp_release_web`) from "medium", the verify scripts from "medium" (pool
- * `native`). The release tests also run at "low" when a changed file matches `simulationMath`: the repository's
- * simulation-math paths (patterns as in `whenChanged`), where an optimizer or a wasm release difference can
- * change the bits (decided by task C1, replacing D1's interim rule that a session runs release builds itself).
- * `simulationFolders` are the folders of simulation code: the gate `cpp_libm` (from "low", also in `--fast`)
- * fails when one calls libm math (`libm_scan.mjs`).
+ * `cpp_native`, `cpp_web` and (in `--fast`) `cpp_changed` are the automated tests every check runs (`TEST_GATES` in
+ * lane_plan.mjs). Format, tidy, libm, ASan, release and verify gates run only when a session names them (`--only`).
+ * `simulationFolders` are the folders of simulation code: the gate `cpp_libm` fails
+ * when one calls libm math (`libm_scan.mjs`).
  */
-export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = null, appEnv = {}, simulationMath = [], simulationFolders = [], verifyUses = {} } = {}) {
+export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = null, appEnv = {}, simulationFolders = [], verifyUses = {} } = {}) {
   const env = { CMAKE_BUILD_PARALLEL_LEVEL: String(cppBuildJobs()) };
   // One resource per `vcpkg_installed` folder (native, web): two configures must not write into one.
   const gate = (name, uses, args, extra = {}) => ({ name, pool: "cpp", uses: [uses], env, run: ["node", script, ...args], ...extra });
-  const lowWhenChanged = simulationMath.length > 0 ? { lowWhenChanged: { paths: simulationMath } } : {};
   const releaseGates = [
-    gate("cpp_release_native", "cpp-native", ["test", "native-release"], { minRisk: "medium", ...lowWhenChanged }),
-    gate("cpp_release_web", "cpp-web", ["test", "web-release"], { minRisk: "medium", ...lowWhenChanged }),
+    gate("cpp_release_native", "cpp-native", ["test", "native-release"]),
+    gate("cpp_release_web", "cpp-web", ["test", "web-release"]),
   ];
   if (verify.length > 0 && !app) throw new Error("cppGates: verify scripts need the app that runs them");
   const libm = fileURLToPath(new URL("./libm_scan.mjs", import.meta.url));
@@ -41,7 +37,7 @@ export function cppGates({ script = "scripts/cpp/cpp.mjs", verify = [], app = nu
     // that adds a library fails in a warm clone (the queue's) with "file not found".
     gate("cpp_tidy", "cpp-native", ["tidy"], { needs: ["cpp_native"] }),
     gate("cpp_web", "cpp-web", ["test", "web-dev"]),
-    gate("cpp_asan", "cpp-native", ["test", "native-asan"], { minRisk: "medium" }),
+    gate("cpp_asan", "cpp-native", ["test", "native-asan"]),
     // `--fast`: only the tests the change can reach (`changed_tests.mjs`); nothing when no C++ changed.
     gate("cpp_changed", "cpp-native", ["test-changed"], { mode: "fast" }),
     ...releaseGates,

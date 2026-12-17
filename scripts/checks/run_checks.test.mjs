@@ -27,10 +27,7 @@ test("options: fast with verify names and test arguments; mistakes are refused",
   assert.equal(parseCheckArguments([]).base, "origin/main");
   assert.equal(parseCheckArguments(["--timing", "all", "--base", "HEAD~2"]).timing, "all");
   assert.throws(() => parseCheckArguments(["--timing", "some"]), /--timing needs one of auto, all, none/);
-  assert.equal(parseCheckArguments([]).risk, "high");
-  assert.equal(parseCheckArguments(["--risk", "low"]).risk, "low");
-  assert.throws(() => parseCheckArguments(["--risk", "none"]), /--risk needs one of low, medium, high/);
-  assert.throws(() => parseCheckArguments(["--fast", "--risk", "low"]), /does not go with --fast or --only/);
+  assert.throws(() => parseCheckArguments(["--risk", "low"]), /unknown option --risk/);
 });
 
 test("the native lane default is a third of the hardware threads, at least one", () => {
@@ -66,6 +63,7 @@ test("a run: lanes in parallel, a failure named with its log, dependents and tim
         sleeper("after_c", "native", 10, 0, { needs: ["verify:c"] }),
         sleeper("net:x", "timing", 10, 0, { needs: ["build"] }),
       ],
+      testGates: ["build", "verify:", "after_c", "net:"],
     });
     assert.equal(code, 1);
     // The three verify scripts ran at once: each started before any of them ended.
@@ -116,13 +114,13 @@ test("timing gates run only when a changed file touches them; --timing all runs 
   const log = console.log;
   console.log = (line) => lines.push(line);
   try {
-    assert.equal(await runChecks({ root, title: "t", argv: ["--base", "HEAD"], entries }), 0);
+    assert.equal(await runChecks({ root, title: "t", argv: ["--base", "HEAD"], entries, testGates: ["fmt", "net:", "load"] }), 0);
     let text = lines.join("\n");
     assert.match(text, /run {2}net:x: changed: src\/net\/a\.rs/);
     assert.match(text, /skip load: nothing it proves changed/);
     assert.match(text, /PASS net:x/);
     lines.length = 0;
-    assert.equal(await runChecks({ root, title: "t", argv: ["--base", "HEAD", "--timing", "all"], entries }), 0);
+    assert.equal(await runChecks({ root, title: "t", argv: ["--base", "HEAD", "--timing", "all"], entries, testGates: ["fmt", "net:", "load"] }), 0);
     text = lines.join("\n");
     assert.match(text, /PASS load/);
   } finally {

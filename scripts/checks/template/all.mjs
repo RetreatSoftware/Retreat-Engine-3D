@@ -3,8 +3,8 @@
 // whole check (the check queue runs exactly `node scripts/verify/all.mjs`). Options and lanes: the
 // engine's `scripts/checks/run_checks.mjs`; gate fields: `scripts/checks/gate_list.mjs`.
 //
-//   node scripts/verify/all.mjs [--risk low|medium]     finished-task check
-//   node scripts/verify/all.mjs --fast                  formats and the tests of what changed
+//   node scripts/verify/all.mjs                         the automated tests
+//   node scripts/verify/all.mjs --fast                  the tests of what changed
 //
 // The repository needs: a gitignored `target/` (check logs land in `target/checks/`), and for the C++
 // gates `scripts/cpp/cpp.mjs`, the fixed shim (copy CoreSDK's `scripts/cpp/cpp.mjs`, set `CPP_FOLDER`) plus
@@ -15,7 +15,6 @@
 // `scripts/checks/rust_inputs.mjs`). A repository whose Rust is not frozen leaves `frozenRust` out.
 // List every Rust gate of the repository, and first check that its Rust tests read none of the
 // `NOT_RUST_INPUTS` paths (Dungeon-Crawler's read every `.cmds` under `scripts/`, `cpp_*` included).
-// `cppGates({ simulationMath: [paths] })` lists the folders whose change runs the release tests at low risk.
 
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
