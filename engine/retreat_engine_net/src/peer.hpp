@@ -34,6 +34,8 @@ inline constexpr std::size_t max_early_bytes = max_reliable_message_bytes;
 
 // libdatachannel's process-wide settings and shutdown: hold one as long as any connection lives.
 [[nodiscard]] std::shared_ptr<void> acquire_runtime();
+// How many times a runtime started while another was still cleaning up (must stay 0; the test hammers it).
+[[nodiscard]] std::uint64_t runtime_overlaps();
 
 // The received side of a connection.
 class MessageQueue {

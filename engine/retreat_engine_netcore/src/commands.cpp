@@ -215,6 +215,7 @@ struct NetCounters {
     const char* role = "";
     std::uint64_t bytes_sent = 0;
     std::uint64_t bytes_received = 0;
+    std::uint64_t input_bytes_repeated = 0;  // clients only
     std::optional<std::uint64_t> corrections;
     std::optional<std::uint64_t> late_inputs;
     std::optional<std::uint64_t> refusals;
@@ -233,6 +234,7 @@ std::optional<NetCounters> read_counters(World& world) {
         return NetCounters{.role = "client",
                            .bytes_sent = client->stats().bytes_sent,
                            .bytes_received = client->stats().bytes_received,
+                           .input_bytes_repeated = client->stats().input_bytes_repeated,
                            .corrections = client->stats().corrections,
                            .late_inputs = std::nullopt,
                            .refusals = std::nullopt};
@@ -254,6 +256,9 @@ CommandResult stats_command(World& world, const CommandArgs& args) {
                     "refusals={}",
                     counters->role, counters->bytes_sent, counters->bytes_received, counters->corrections.value_or(0),
                     counters->late_inputs.value_or(0), counters->refusals.value_or(0)));
+    if (std::string_view(counters->role) == "client") {
+        engine_core::log_info(world, std::format("net-send-inputs repeated_bytes={}", counters->input_bytes_repeated));
+    }
     // How long this client's inputs wait in the server, and how fast its clock runs to correct it.
     if (const auto* client = world.try_resource<NetClient>()) {
         const std::optional<std::int64_t> wait = client->stats().input_wait_ticks;
@@ -355,8 +360,8 @@ CommandResult assert_bytes_below_command(World& world, const CommandArgs& args) 
     if (!direction) {
         return std::unexpected(direction.error());
     }
-    if (*direction != "sent" && *direction != "received") {
-        return fail(args, std::format("direction `{}` is not `sent` or `received`", *direction));
+    if (*direction != "sent" && *direction != "sent_new" && *direction != "received") {
+        return fail(args, std::format("direction `{}` is not `sent`, `sent_new` or `received`", *direction));
     }
     const auto limit = args.parse<std::uint64_t>(1, "bytes");
     if (!limit) {
@@ -366,7 +371,11 @@ CommandResult assert_bytes_below_command(World& world, const CommandArgs& args) 
     if (!counters) {
         return fail(args, not_networked);
     }
-    const std::uint64_t actual = *direction == "sent" ? counters->bytes_sent : counters->bytes_received;
+    // `sent_new`: what was sent without the input entries repeated while waiting for acknowledgements, which grow
+    // with how late those are (a busy PC) and not with what the client has to say.
+    const std::uint64_t actual = *direction == "sent"       ? counters->bytes_sent
+                                 : *direction == "sent_new" ? counters->bytes_sent - counters->input_bytes_repeated
+                                                            : counters->bytes_received;
     if (actual >= *limit) {
         return fail(args, std::format("{} {} bytes, expected fewer than {}", *direction, actual, *limit));
     }
@@ -432,7 +441,7 @@ void install_net_commands(engine_api::App& app) {
     register_command(app, "assert.net_joined", "assert.net_joined", &assert_joined_command);
     register_command(app, "assert.net_clients", "assert.net_clients <count>", &assert_clients_command);
     register_command(app, "net.stats", "net.stats", &stats_command);
-    register_command(app, "assert.net_bytes_below", "assert.net_bytes_below <sent|received> <bytes>",
+    register_command(app, "assert.net_bytes_below", "assert.net_bytes_below <sent|sent_new|received> <bytes>",
                      &assert_bytes_below_command);
     register_command(app, "assert.net_late_inputs_at_most", "assert.net_late_inputs_at_most <count>",
                      &assert_late_inputs_command);

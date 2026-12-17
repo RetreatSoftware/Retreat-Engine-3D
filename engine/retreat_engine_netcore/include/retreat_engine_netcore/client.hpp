@@ -72,6 +72,8 @@ struct ClientStats {
     std::uint64_t states_received = 0;
     std::uint64_t bytes_received = 0;
     std::uint64_t bytes_sent = 0;
+    // Of bytes_sent, input entries carried again while their acknowledgement was awaited (input_resend.hpp).
+    std::uint64_t input_bytes_repeated = 0;
     std::uint64_t reconnects = 0;  // connections opened after a lost one
     std::uint64_t states_matching = 0;
     std::uint64_t corrections = 0;

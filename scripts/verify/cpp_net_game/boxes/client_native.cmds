@@ -13,7 +13,10 @@ net.bodies
 assert.tally tally 5
 net.states
 net.stats
-assert.net_bytes_below sent 60000
+# What the client had to say stays small; the input entries it repeats while acknowledgements are late grow with
+# that delay (a busy PC: 66.9 KB sent in the queue, about 48 KB alone, half of it repeats), so they get a loose cap.
+assert.net_bytes_below sent_new 40000
+assert.net_bytes_below sent 150000
 assert.net_bytes_below received 200000
 assert.net_corrections_at_most 200
 snapshot cpp_net_boxes_native
