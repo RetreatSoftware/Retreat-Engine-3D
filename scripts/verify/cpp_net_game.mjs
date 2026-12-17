@@ -5,11 +5,12 @@
 //   node <engine>/scripts/verify/cpp_net_game.mjs [--app <exe>] [--web-dir <page folder>] [--scenarios <file.json>]
 // Script and snapshot paths are relative to the current directory, so another repository runs its own scenarios with its
 // own app. Defaults: the Engine Sandbox, target/web_cpp and the engine's scenarios below (run from the engine's root).
-// A scenario: {name, server (its script), clients: [{kind: "native"|"browser", script, draws}], compareBodies,
+// A scenario: {name, server (its script), clients: [{kind: "native"|"browser"|"bots", script, draws, count, first}]
+// (bots: one `--bots <count> --bot-first <first>` process, every bot of which must pass), compareBodies,
 // walkers: [body names that must have walked east], moved: {bodies, spawnZ, atLeast, idleBelow} (exactly one of the
 // bodies moved forward, -z, the others stayed)}. The defaults are "join" (sessions and a counter), "boxes" (replicated
-// bodies, a walker and a counter; every process prints its bodies with `net.bodies` and they agree within 0.05) and
-// "walkers" (two characters, a predicted rocket and its explosion).
+// bodies, a walker and a counter; every process prints its bodies with `net.bodies` and they agree within 0.05),
+// "walkers" (two characters, a predicted rocket and its explosion) and "bots" (two processes of 16 `--bots`).
 // Needs the app built and the page built (`build_web.mjs --cpp web-dev`, `--build-dir` for another app).
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -38,6 +39,11 @@ const DEFAULT_SCENARIOS = [
   engineScenario("join", SCRIPTS, false),
   engineScenario("boxes", `${SCRIPTS}/boxes`, true, { compareBodies: true }),
   engineScenario("walkers", `${SCRIPTS}/walkers`, true, { compareBodies: true, walkers: ["walker_0", "walker_1"] }),
+  {
+    name: "bots",
+    server: `${SCRIPTS}/bots/server.cmds`,
+    clients: [1, 17].map((first) => ({ kind: "bots", script: `${SCRIPTS}/bots/bot.cmds`, count: 16, first })),
+  },
 ];
 const file = option("--scenarios", null);
 const SCENARIOS = file === null ? DEFAULT_SCENARIOS : JSON.parse(readFileSync(file, "utf8"));
@@ -144,6 +150,9 @@ async function runScenario({ name: scenario, server: serverScript, clients, comp
     if (client.kind === "browser") {
       return start(name, process.execPath, [join(ENGINE, "scripts", "web", "run_in_browser.mjs"), client.script, "--url", page, "--query", "real_time=1", "--snapshot-dir", "target/snapshots/web_cpp_net"]);
     }
+    if (client.kind === "bots") {
+      return start(name, APP, ["--connect", url, "--bots", String(client.count), "--bot-first", String(client.first), "--commands", client.script]);
+    }
     const flags = client.draws ? headless.filter((flag) => flag !== "--no-render") : headless;
     return start(name, APP, ["--connect", url, ...flags, client.script]);
   });
@@ -151,9 +160,11 @@ async function runScenario({ name: scenario, server: serverScript, clients, comp
   let failed = false;
   const results = await Promise.all([server.done, ...started.map((child) => child.done)]);
   for (const result of results) {
-    const lines = result.output.split(/\r?\n/).filter((line) => /net-stats|net-body|net server|net client|run_in_browser/.test(line));
+    const lines = result.output.split(/\r?\n/).filter((line) => /net-stats|net-body|net server|net client|net-tick-time|retreat-bots|run_in_browser/.test(line));
     console.log(`cpp_net_game: ${scenario}: ${result.name} exit ${result.code}\n  ${lines.join("\n  ")}`);
-    if (result.code !== 0) {
+    const bots = clients[results.indexOf(result) - 1];
+    const missing = bots?.kind === "bots" && !result.output.includes(`retreat-bots: ${bots.count} of ${bots.count} bots passed`);
+    if (result.code !== 0 || missing) {
       failed = true;
       console.error(result.output.split(/\r?\n/).slice(-30).join("\n"));
     }

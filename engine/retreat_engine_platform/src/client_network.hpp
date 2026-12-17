@@ -26,6 +26,7 @@ inline void install_webrtc_client(engine_api::App& app, const engine_core::Launc
     config.nonce = (std::uint64_t{random()} << 32U) | random();
     config.token = options.identity_token;
     config.margin_ticks = client_margin_ticks;
+    config.takes_server_values = options.bots.has_value();
     // NOLINTNEXTLINE(bugprone-exception-escape): copying the captured URL may allocate
     engine_netcore::install_client(app, config, [transport] { return engine_net::connect_webrtc(transport); });
 }

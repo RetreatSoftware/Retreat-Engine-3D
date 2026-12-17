@@ -12,7 +12,7 @@ void write_line(engine_api::World& world, std::string_view level, std::string_vi
     line += ' ';
     line += text;
     if (log.echo_to_stderr) {
-        std::println(stderr, "{}", line);
+        std::println(stderr, "{}{}", log.echo_prefix, line);
     }
     log.lines.push_back(std::move(line));
     while (log.lines.size() > log.max_lines) {

@@ -376,7 +376,17 @@ void NetClient::receive_state(World& world, std::uint64_t server_tick, std::uint
         return;
     }
     keep_own_stale(server, entry->second.state, stale);
-    const std::set<std::string> driven = server_driven_names(server, entry->second.state);
+    std::set<std::string> driven = server_driven_names(server, entry->second.state);
+    if (config_.takes_server_values) {
+        for (const ReplicatedState* state : {&std::as_const(server), &std::as_const(entry->second.state)}) {
+            for (const BodyState& body : state->bodies) {
+                driven.insert(body.name);
+            }
+            for (const engine_api::NetValue& value : state->values) {
+                driven.insert(value.entity);
+            }
+        }
+    }
     // Neither side of the comparison has what only the server simulates or could not make yet.
     ReplicatedState predicted = entry->second.state;
     ReplicatedState listed = server;
@@ -402,7 +412,8 @@ void NetClient::apply_driven(World& world, const ReplicatedState& server, const 
                              const std::set<std::string, std::less<>>& stale) {
     std::set<std::string> fresh = driven;
     std::erase_if(fresh, [&stale](const std::string& name) { return stale.contains(name); });
-    for (const engine_api::Entity entity : apply_server_driven(world, server, fresh)) {
+    const Retired retired = config_.takes_server_values ? Retired::Replaced : Retired::KeptForRewind;
+    for (const engine_api::Entity entity : apply_server_driven(world, server, fresh, retired)) {
         removed_.emplace_back(tick_, entity);
     }
 }
@@ -415,12 +426,15 @@ void NetClient::correct(World& world, std::uint64_t server_tick, const Replicate
     }
     const auto before = engine_core::poses_before_correction(world);
     HistoryEntry& entry = history_.at(server_tick);
+    if (!entry.snapshot.has_value()) {
+        return;  // a client that takes the server's values keeps none, and never finds a difference either
+    }
     std::vector<engine_api::Entity> removed;
     removed.reserve(removed_.size());
     for (const auto& [tick, entity] : removed_) {
         removed.push_back(entity);
     }
-    if (const auto restored = engine_physics_app::restore_physics(world, entry.snapshot, removed);
+    if (const auto restored = engine_physics_app::restore_physics(world, *entry.snapshot, removed);
         !restored.has_value()) {
         // Something was despawned directly: take the server's state as it is.
         ++stats_.refused_rollbacks;
@@ -597,9 +611,16 @@ void NetClient::after_tick(World& world) {
     if (world.resource<engine_api::TickContext>().is_live()) {
         advance_view(world, 1.0 / static_cast<double>(pacing_.time_scale()));
     }
-    snap_replicated_bodies(world);
+    // A predicting client holds exactly what the wire carries, and records what it needs to rewind.
+    std::optional<engine_physics_app::PhysicsSnapshot> snapshot;
+    if (!config_.takes_server_values) {
+        snap_replicated_bodies(world);
+    }
     ++tick_;
-    history_.insert_or_assign(tick_, HistoryEntry{.snapshot = engine_physics_app::capture_physics(world),
+    if (!config_.takes_server_values) {
+        snapshot = engine_physics_app::capture_physics(world);
+    }
+    history_.insert_or_assign(tick_, HistoryEntry{.snapshot = std::move(snapshot),
                                                   .state = read_replicated_state(world),
                                                   .inputs = replaying_ ? replay_lines_ : current_inputs_});
     while (history_.size() > history_ticks) {

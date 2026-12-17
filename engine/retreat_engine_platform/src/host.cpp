@@ -15,6 +15,7 @@
 #include "retreat_engine_core/app_exit.hpp"
 #include "retreat_engine_core/command_script.hpp"
 #include "retreat_engine_core/engine_install.hpp"
+#include "retreat_engine_core/engine_log.hpp"
 #include "retreat_engine_core/motion_record.hpp"
 #include "retreat_engine_core/pending_work.hpp"
 #include "retreat_engine_core/platform_install.hpp"
@@ -60,6 +61,9 @@ std::expected<std::unique_ptr<Host>, std::string> Host::create_unchecked(
     std::unique_ptr<Host> host(new Host());  // NOLINT(cppcoreguidelines-owning-memory): private constructor
     engine_api::App& app = host->app_;
     engine_core::install_engine_commands(app, options.seed);
+    if (script.has_value()) {
+        app.world().resource<engine_core::EngineLog>().echo_prefix = script->log_prefix;
+    }
     engine_core::LaunchOptions launched = options;
     if (launched.modules.empty() && script.has_value()) {
         launched.modules = engine_core::modules_of_script(script->text);

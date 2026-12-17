@@ -1,0 +1,9 @@
+# Scenario "bots" of cpp_net_game.mjs: two bot processes of 16 (`--bots`, `--bot-first`) join one server. Every bot
+# adds one to a shared counter through the server, so 32 means 32 different clients ran their scripts.
+wait_until 6000 assert.net_clients 32
+wait_until 6000 assert.tally tally 32
+wait_until 6000 assert.net_clients 0
+assert.net_refusals_at_most 0
+net.tick_time
+net.stats
+quit

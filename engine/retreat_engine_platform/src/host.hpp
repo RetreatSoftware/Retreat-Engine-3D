@@ -27,6 +27,8 @@ namespace retreat::engine_platform {
 struct ScriptSource {
     std::string name;
     std::string text;
+    // Starts every echoed log line of the app, the start-up ones too (a bot's `bot{n=3}: `).
+    std::string log_prefix = {};
 };
 
 class Host {

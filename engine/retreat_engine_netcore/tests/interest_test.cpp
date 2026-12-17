@@ -267,13 +267,14 @@ TEST(ServerDriven, AppliesBetweenTicksFreeTheBodyNameAndReportEveryDespawn) {
                                      .version = 1,
                                      .data = engine_api::encode_net_state(Health{.points = 1})};
     const std::set<std::string> only{"monster"};
-    static_cast<void>(apply_server_driven(world, {.bodies = {}, .values = {value}}, only));
+    static_cast<void>(apply_server_driven(world, {.bodies = {}, .values = {value}}, only, Retired::KeptForRewind));
     ASSERT_TRUE(world.find_by_name("monster").has_value());
     const ReplicatedState whole{.bodies = {body}, .values = {value}};
-    EXPECT_EQ(apply_server_driven(world, whole, only).size(), 1U) << "the stand-in gave way to the body";
-    EXPECT_EQ(apply_server_driven(world, {}, only).size(), 1U) << "the body left the state";
+    EXPECT_EQ(apply_server_driven(world, whole, only, Retired::KeptForRewind).size(), 1U)
+        << "the stand-in gave way to the body";
+    EXPECT_EQ(apply_server_driven(world, {}, only, Retired::KeptForRewind).size(), 1U) << "the body left the state";
     EXPECT_FALSE(world.find_by_name("monster").has_value());
-    static_cast<void>(apply_server_driven(world, whole, only));
+    static_cast<void>(apply_server_driven(world, whole, only, Retired::KeptForRewind));
     const auto again = world.find_by_name("monster");
     ASSERT_TRUE(again.has_value());
     EXPECT_TRUE(world.has<engine_physics_app::PhysicsLink>(*again)) << "the old body's name is free";

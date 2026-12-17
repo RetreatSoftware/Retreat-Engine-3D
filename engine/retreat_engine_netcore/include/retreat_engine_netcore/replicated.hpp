@@ -35,11 +35,15 @@ void snap_replicated_bodies(engine_api::World& world);
 // them yet) are left alone.
 void apply_server_state(engine_api::World& world, const ReplicatedState& server, const std::set<std::string>& keep);
 
+// What becomes of an entity this machine retired when the server lists its name again: a predicting client keeps it
+// for a rewind (only values revive a bodiless one); one that never rewinds replaces it.
+enum class Retired : std::uint8_t { KeptForRewind, Replaced };
+
 // Writes the server's newest values of the entities named in `only` (server-driven ones) into the present: the
 // same as apply_server_state for them and nothing else. Returns the entities it despawned, which older rewind
 // snapshots still hold.
 [[nodiscard]] std::vector<engine_api::Entity> apply_server_driven(engine_api::World& world,
                                                                   const ReplicatedState& server,
-                                                                  const std::set<std::string>& only);
+                                                                  const std::set<std::string>& only, Retired retired);
 
 }  // namespace retreat::engine_netcore

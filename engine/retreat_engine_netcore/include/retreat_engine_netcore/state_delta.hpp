@@ -113,6 +113,8 @@ struct EncodedState {
     std::uint32_t roster = 0;
     StateLists lists{};
     std::size_t bytes = 0;  // of the lists, as the budget counts them (not on the wire)
+    // Items this broadcast encoded to measure them: what it lists, not what it sees.
+    std::uint64_t encodes = 0;
 };
 
 void write_sent_body(engine_api::ByteWriter& writer, const SentBody& body);
@@ -138,15 +140,17 @@ struct PreparedValue {
 };
 
 [[nodiscard]] PreparedBody prepare_body(const BodyState& body);
-[[nodiscard]] PreparedValue prepare_value(const engine_api::NetValue& value);
+[[nodiscard]] PreparedValue prepare_value(engine_api::NetValue value);
 
 // One broadcast's world: bodies sorted by name, values by (entity, id).
 struct PreparedState {
     std::vector<PreparedBody> bodies;
     std::vector<PreparedValue> values;
+    std::uint64_t encodes = 0;  // encodes made preparing it: the same however many clients it goes to
 };
 
-[[nodiscard]] PreparedState prepare_state(const ReplicatedState& state);
+// Takes the values over (move the state in when it is not needed afterwards).
+[[nodiscard]] PreparedState prepare_state(ReplicatedState state);
 
 // What one client may see of a broadcast, pointing into its PreparedState; sorted like it.
 struct StateView {
@@ -175,6 +179,10 @@ public:
         force_full_ = true;
     }
     [[nodiscard]] EncodedState encode(const StateView& view, const SendContext& context);
+    // How often an entity was looked up by name: only one new to the client is (tests hold the send cost by it).
+    [[nodiscard]] std::uint64_t name_searches() const {
+        return name_searches_;
+    }
 
 private:
     struct Remembered {
@@ -185,22 +193,27 @@ private:
     };
     // Why one key is listed: the client has nothing of it, it changed, loss guard, or resting (omitted).
     enum class Need : std::uint8_t { New, Changed, Guard, Rest };
+    // What the client has of one entity. Never kept empty.
+    struct EntityMemory {
+        std::optional<Remembered> body;
+        std::vector<std::pair<std::string, Remembered>> values;  // by id, sorted
+        float priority = 0.0F;                                   // gained while it waits
+    };
     struct EntityPlan;
-    using Memory = std::map<std::string, Remembered, std::less<>>;
+    struct Plans;
 
-    [[nodiscard]] std::vector<EntityPlan> plan(const StateView& view, const SendContext& context, bool full) const;
-    [[nodiscard]] std::vector<bool> choose(const std::vector<EntityPlan>& plans, const SendContext& context);
-    void commit(const EntityPlan& entity, bool listed, EncodedState& encoded);
-    void remember(Memory& memory, const std::string& key, Need need, bool listed, std::uint64_t hash,
-                  std::uint64_t shape_hash);
+    [[nodiscard]] Plans plan(const StateView& view, const SendContext& context, bool full);
+    [[nodiscard]] std::vector<bool> choose(const Plans& plans, const SendContext& context, EncodedState& encoded);
+    void commit(const Plans& plans, const EntityPlan& entity, bool listed, EncodedState& encoded);
+    void update(Remembered& slot, Need need, bool listed, std::uint64_t hash, std::uint64_t shape_hash);
     void forget_gone_keys();
     [[nodiscard]] static Need need_of(const Remembered* memory, std::uint64_t hash);
 
-    Memory bodies_;                                       // by entity name
-    std::map<std::string, Memory, std::less<>> values_;   // by entity, id
-    std::map<std::string, float, std::less<>> priority_;  // of entities waiting to be listed
-    std::map<RemovedKey, std::uint32_t> removals_;        // with how many more broadcasts carry them
-    std::uint64_t roster_ = 0;                            // XOR of the remembered hashes
+    // By entity name, in the order of a view (bytes), so a broadcast walks both together without searching.
+    std::map<std::string, EntityMemory, std::less<>> memory_;
+    std::uint64_t name_searches_ = 0;
+    std::map<RemovedKey, std::uint32_t> removals_;  // with how many more broadcasts carry them
+    std::uint64_t roster_ = 0;                      // XOR of the remembered hashes
     std::uint64_t broadcasts_ = 0;
     bool force_full_ = false;
 };

@@ -72,6 +72,29 @@ TEST(Prediction, CorrectionsStopOnceTheWorldComesToRest) {
     expect_converged(harness);
 }
 
+// A bot's way (`--bots`): nothing is predicted, so nothing is ever compared, rewound or replayed, and the client
+// still ends with the server's bodies, also through removals.
+TEST(Prediction, AClientThatTakesServerValuesNeverReplaysAndFollowsTheServer) {
+    NetHarness harness(net_config(6, link(3, 2, 0.1F), link(3, 2, 0.1F)), 1, &add_game);
+    harness.client(0).take_server_values();
+    join(harness);
+    std::vector<PlanLine> plan = two_box_plan();
+    plan.push_back({.tick = 60, .line = "physics.remove b"});
+    run_plan(harness, plan, 200);
+    harness.run(600);
+    EXPECT_EQ(harness.client(0).stats().corrections, 0U);
+    EXPECT_EQ(harness.client(0).stats().replayed_ticks, 0U);
+    EXPECT_GT(harness.client(0).stats().states_matching, 50U);
+    EXPECT_EQ(body_names(harness.client_app(0)), (Names{"a"}));
+    EXPECT_EQ(body_names(harness.client_app(0)), body_names(harness.server_app()));
+    const auto server = read_replicated_state(harness.server_app().world());
+    const auto client = read_replicated_state(harness.client_app(0).world());
+    ASSERT_EQ(client.bodies.size(), server.bodies.size());
+    for (std::size_t index = 0; index < server.bodies.size(); ++index) {
+        EXPECT_LT(coresdk_math::length(client.bodies[index].translation - server.bodies[index].translation), 0.05F);
+    }
+}
+
 TEST(Prediction, ARemovalDuringCorrectionsConverges) {
     NetHarness harness(net_config(-5, link(6), link(2)), 1, &add_game);
     join(harness);

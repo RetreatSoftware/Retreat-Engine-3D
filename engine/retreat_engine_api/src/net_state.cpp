@@ -36,7 +36,9 @@ std::vector<NetValue> read_net_values(World& world) {
         return values;
     }
     for (const auto& [id, type] : registry->by_id) {
-        for (const Entity entity : type.entities(world)) {
+        const std::vector<Entity> entities = type.entities(world);
+        values.reserve(values.size() + entities.size());
+        for (const Entity entity : entities) {
             const auto name = world.name_of(entity);
             if (!name.has_value() || world.has<RetiredEntity>(entity)) {
                 continue;

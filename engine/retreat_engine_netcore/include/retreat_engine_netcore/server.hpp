@@ -48,6 +48,8 @@ struct SendStats {
     std::uint64_t over_budget = 0;  // broadcasts over the budget: more had to arrive
     std::uint64_t held_back = 0;    // entities left for a later broadcast
     std::uint64_t payload_bytes = 0;
+    // Items encoded to measure and hash them: what broadcasts prepare once and list, never what clients only see.
+    std::uint64_t encodes = 0;
 };
 
 // How often the server refused something. Every counter only grows.
@@ -133,8 +135,8 @@ private:
         InputWindow timing;  // how early its inputs arrived since the last timing report
         bool joined = false;
         DeltaEncoder encoder;
-        std::set<std::string, std::less<>> seen;  // the zoned entities it was last sent (interest hysteresis)
-        std::uint64_t full_served = 0;            // the newest full-state request answered
+        std::vector<std::string> seen;  // the zoned entities it was last sent, sorted (interest hysteresis)
+        std::uint64_t full_served = 0;  // the newest full-state request answered
     };
     struct BufferedInput {
         std::uint32_t client_id = 0;
