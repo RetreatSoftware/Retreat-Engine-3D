@@ -904,7 +904,10 @@ items are encoded. Guard: `StateDelta.ARestingViewIsNotEncodedOrSearchedAgain` (
 Per broadcast (every second tick), before -> after: read state 3.1 -> 1.75, prepare 2.6 -> 0.25, encode (32 clients)
 7.4 -> 2.5, chunk 0.67 -> 0.15, transport send 1.8 -> 1.8. What is left is mostly reading 1640 values from the World,
 the encoders and SCTP + DTLS + `sendto`, which libdatachannel does on the tick thread (Rust's transport had its own
-threads). The inputs figure is not a defect: 0.6-1.1 ms only in the first window (32 logins writing records), 0.2 after.
+threads). The Dungeon-Crawler load gate (`scripts/verify/load/run.mjs`: two `--bots 16` processes, 16 in the city, 16 in
+the dungeon, server at High priority) passed twice on the same build: steady tick 7.1-7.5 ms, send 4.3 ms, simulation
+2.8 ms, inputs 0.21 ms, 12 of about 2700 ticks over budget, no client correction, server 67-76 MB, 16 bots 313-424 MB.
+The inputs figure is not a defect: 0.6-1.1 ms only in the first window (32 logins writing records), 0.2 after.
 
 ## C++ UI
 
