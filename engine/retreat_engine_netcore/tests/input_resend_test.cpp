@@ -70,6 +70,22 @@ TEST(InputResend, InputsWithLinesAreNumberedAndRepeatUntilAcknowledged) {
     EXPECT_EQ(numbers(waiting.message(11).entries), range(3, 3));
 }
 
+TEST(InputResend, OnlyEntriesCarriedAgainCountAsRepeated) {
+    UnacknowledgedInputs waiting;
+    push(waiting, 1, "a");
+    push(waiting, 2, "b");
+    EXPECT_EQ(waiting.message(2).entries.size(), 2U);
+    EXPECT_EQ(waiting.repeated_bytes(), 0U) << "the first message with each entry is not a repeat";
+    push(waiting, 3, "c");
+    const std::uint64_t before = waiting.repeated_bytes();
+    EXPECT_EQ(waiting.message(3).entries.size(), 3U);
+    EXPECT_GT(waiting.repeated_bytes(), before) << "a and b went out again";
+    waiting.acknowledge(3);
+    const std::uint64_t after = waiting.repeated_bytes();
+    EXPECT_TRUE(waiting.message(4).entries.empty());
+    EXPECT_EQ(waiting.repeated_bytes(), after) << "nothing left to repeat";
+}
+
 TEST(InputResend, ConsecutiveMessagesSweepABacklogLargerThanOneMessage) {
     UnacknowledgedInputs waiting = backlog(200);
     std::vector<std::uint64_t> covered;

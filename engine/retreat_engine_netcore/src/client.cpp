@@ -636,7 +636,9 @@ void NetClient::after_tick(World& world) {
         engine_core::log_error(world, std::format("net client: {}", kept.error()));
     }
     current_inputs_.clear();
+    const std::uint64_t repeated_before = unacknowledged_.repeated_bytes();
     Input message = unacknowledged_.message(tick_);
+    stats_.input_bytes_repeated += unacknowledged_.repeated_bytes() - repeated_before;
     message.full_wanted = full_wanted_;
     const std::vector<std::uint8_t> bytes = encode_client_message(message);
     if (transport_->send(Channel::Unreliable, bytes) == engine_net::SendOutcome::Sent) {

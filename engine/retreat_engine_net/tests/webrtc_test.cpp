@@ -252,4 +252,21 @@ TEST(WebRtc, SignalingRefusesARequestAnotherPageCouldSendWithoutAsking) {
     EXPECT_EQ(response->status, 415);
 }
 
+// A runtime must never start while the last one is still cleaning up (N7, `peer.cpp`): eight threads take and drop
+// uses, so some start one just as another ends the last.
+TEST(Runtime, ANewUseWaitsForTheCleanupOfTheLastOne) {
+    const std::uint64_t before = runtime_overlaps();
+    std::vector<std::jthread> threads;
+    threads.reserve(8);
+    for (int index = 0; index < 8; ++index) {
+        threads.emplace_back([] {
+            for (int round = 0; round < 40; ++round) {
+                const auto use = acquire_runtime();
+            }
+        });
+    }
+    threads.clear();
+    EXPECT_EQ(runtime_overlaps(), before);
+}
+
 }  // namespace

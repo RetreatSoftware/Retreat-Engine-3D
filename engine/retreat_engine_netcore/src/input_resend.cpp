@@ -68,12 +68,16 @@ Input UnacknowledgedInputs::message(std::uint64_t tick) {
     Input input{.tick = tick, .newest = newest_, .entries = {}};
     std::size_t bytes = 0;
     for (std::size_t index = start; index < entries_.size(); ++index) {
-        const Kept& kept = entries_[index];
+        Kept& kept = entries_[index];
         if (input_message_bytes(tick, newest_, input.entries.size() + 1, bytes + kept.bytes) >
             input_message_budget_bytes) {
             break;
         }
         bytes += kept.bytes;
+        if (kept.sent) {
+            repeated_bytes_ += kept.bytes;
+        }
+        kept.sent = true;
         input.entries.push_back(kept.entry);
     }
     // A run that reached the newest input ends the sweep: the next message starts at the oldest kept one.

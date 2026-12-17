@@ -1,7 +1,11 @@
 #include "peer.hpp"
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <exception>
+#include <mutex>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -14,23 +18,54 @@ constexpr std::size_t index_of(Channel channel) {
     return static_cast<std::size_t>(channel);
 }
 
-struct Runtime {
-    Runtime() {
-        // Survives an outage of 20 s (spike N); the defaults give up after about 8 s.
-        rtc::SctpSettings settings;
-        settings.maxRetransmitAttempts = 30;
-        settings.maxRetransmitTimeout = std::chrono::milliseconds(2000);
-        rtc::SetSctpSettings(settings);
+// The process-wide libdatachannel state. Every change of the user count, the start (settings) and the end
+// (`rtc::Cleanup`) happen under one mutex, so a connection made while the last one is still being cleaned up waits
+// for the cleanup and then starts a fresh runtime (decided N7, 2026-12-16: with a `weak_ptr` and a destructor that ran
+// `Cleanup` outside the mutex, a new runtime could start, with peers, while the old one was cleaning up).
+struct RuntimeState {
+    std::mutex mutex;
+    int users = 0;
+    bool cleaning = false;  // set and cleared under `mutex`; read by the overlap counter only
+    std::atomic<std::uint64_t> overlaps = 0;
+};
+
+RuntimeState& runtime_state() {
+    static RuntimeState state;
+    return state;
+}
+
+// One per connection or server; its life is one use of the runtime.
+struct RuntimeUse {
+    RuntimeUse() {
+        RuntimeState& state = runtime_state();
+        const std::scoped_lock lock(state.mutex);
+        if (state.users == 0) {
+            if (state.cleaning) {
+                ++state.overlaps;
+            }
+            // Survives an outage of 20 s (spike N); the defaults give up after about 8 s.
+            rtc::SctpSettings settings;
+            settings.maxRetransmitAttempts = 30;
+            settings.maxRetransmitTimeout = std::chrono::milliseconds(2000);
+            rtc::SetSctpSettings(settings);
+        }
+        ++state.users;
     }
-    Runtime(const Runtime&) = delete;
-    Runtime& operator=(const Runtime&) = delete;
-    Runtime(Runtime&&) = delete;
-    Runtime& operator=(Runtime&&) = delete;
-    ~Runtime() {
-        try {
-            rtc::Cleanup().wait();
-        } catch (const std::exception& error) {
-            std::fputs(error.what(), stderr);
+    RuntimeUse(const RuntimeUse&) = delete;
+    RuntimeUse& operator=(const RuntimeUse&) = delete;
+    RuntimeUse(RuntimeUse&&) = delete;
+    RuntimeUse& operator=(RuntimeUse&&) = delete;
+    ~RuntimeUse() {
+        RuntimeState& state = runtime_state();
+        const std::scoped_lock lock(state.mutex);
+        if (--state.users == 0) {
+            state.cleaning = true;
+            try {
+                rtc::Cleanup().wait();
+            } catch (const std::exception& error) {
+                std::fputs(error.what(), stderr);
+            }
+            state.cleaning = false;
         }
     }
 };
@@ -43,15 +78,11 @@ std::int64_t steady_now_ms() {
 }
 
 std::shared_ptr<void> acquire_runtime() {
-    static std::mutex mutex;
-    static std::weak_ptr<Runtime> shared;
-    const std::scoped_lock lock(mutex);
-    std::shared_ptr<Runtime> runtime = shared.lock();
-    if (!runtime) {
-        runtime = std::make_shared<Runtime>();
-        shared = runtime;
-    }
-    return runtime;
+    return std::make_shared<RuntimeUse>();
+}
+
+std::uint64_t runtime_overlaps() {
+    return runtime_state().overlaps.load();
 }
 
 bool MessageQueue::push(Channel channel, std::span<const std::uint8_t> bytes, bool open, TransportStats& stats) {

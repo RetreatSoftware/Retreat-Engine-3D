@@ -2,7 +2,7 @@
 // A networked C++ game end to end (CLAUDE.md "C++ network core"): an app as `--server` and its clients, native or the
 // browser client on the page that server serves, on 127.0.0.1. Each runs its script in real time; all must pass.
 // Prints every net-stats line.
-//   node <engine>/scripts/verify/cpp_net_game.mjs [--app <exe>] [--web-dir <page folder>] [--scenarios <file.json>]
+//   node <engine>/scripts/verify/cpp_net_game.mjs [--app <exe>] [--web-dir <page folder>] [--scenarios <file.json>] [--only <scenario name>]
 // Script and snapshot paths are relative to the current directory, so another repository runs its own scenarios with its
 // own app. Defaults: the Engine Sandbox, target/web_cpp and the engine's scenarios below (run from the engine's root).
 // A scenario: {name, server (its script), clients: [{kind: "native"|"browser"|"bots", script, draws, count, first}]
@@ -46,7 +46,8 @@ const DEFAULT_SCENARIOS = [
   },
 ];
 const file = option("--scenarios", null);
-const SCENARIOS = file === null ? DEFAULT_SCENARIOS : JSON.parse(readFileSync(file, "utf8"));
+const only = option("--only", null);
+const SCENARIOS = (file === null ? DEFAULT_SCENARIOS : JSON.parse(readFileSync(file, "utf8"))).filter((scenario) => only === null || scenario.name === only);
 const BODY_TOLERANCE = 0.05;
 const TIMEOUT_MS = 180_000;
 const children = new Set();
@@ -160,7 +161,7 @@ async function runScenario({ name: scenario, server: serverScript, clients, comp
   let failed = false;
   const results = await Promise.all([server.done, ...started.map((child) => child.done)]);
   for (const result of results) {
-    const lines = result.output.split(/\r?\n/).filter((line) => /net-stats|net-body|net server|net client|net-tick-time|retreat-bots|run_in_browser/.test(line));
+    const lines = result.output.split(/\r?\n/).filter((line) => /net-stats|net-send-inputs|net-body|net server|net client|net-tick-time|retreat-bots|run_in_browser/.test(line));
     console.log(`cpp_net_game: ${scenario}: ${result.name} exit ${result.code}\n  ${lines.join("\n  ")}`);
     const bots = clients[results.indexOf(result) - 1];
     const missing = bots?.kind === "bots" && !result.output.includes(`retreat-bots: ${bots.count} of ${bots.count} bots passed`);

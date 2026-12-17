@@ -49,10 +49,17 @@ public:
     // The Input message of client tick `tick`: the run of kept inputs where the sweep stands.
     [[nodiscard]] Input message(std::uint64_t tick);
 
+    // Entry bytes sent again, after the first message that carried the entry: the price of repeating until
+    // acknowledged, which grows with how late the acknowledgements are (a loaded server, a slow link).
+    [[nodiscard]] std::uint64_t repeated_bytes() const {
+        return repeated_bytes_;
+    }
+
 private:
     struct Kept {
         InputEntry entry;
         std::size_t bytes = 0;  // measured once, so a message is built in one pass
+        bool sent = false;      // carried by a message already
     };
 
     std::deque<Kept> entries_;
@@ -60,6 +67,7 @@ private:
     std::uint64_t acknowledged_ = 0;
     std::uint64_t next_to_send_ = 0;  // 0: the oldest kept
     std::uint64_t too_large_dropped_ = 0;
+    std::uint64_t repeated_bytes_ = 0;
 };
 
 // Encoded bytes of an Input message of `tick` and `newest` with `count` entries taking `entries_bytes`.

@@ -929,6 +929,23 @@ the dungeon, server at High priority) passed twice on the same build: steady tic
 2.8 ms, inputs 0.21 ms, 12 of about 2700 ticks over budget, no client correction, server 67-76 MB, 16 bots 313-424 MB.
 The inputs figure is not a defect: 0.6-1.1 ms only in the first window (32 logins writing records), 0.2 after.
 
+**Client bytes in `cpp_net_game` `boxes` (N7 follow-up, 2026-12-16).** The native client sent 47-48 KB alone and 66.9 KB
+in the queue against a bound of 60 KB. Cause (measured, not guessed): the walker queues a command line every tick, each
+input is repeated in every message until a state acknowledges it (`input_resend.hpp`, the same rule as Rust), so a
+message holds about as many entries as ticks pass before the acknowledgement arrives. **Half of the bytes are repeats**
+(26 KB of 48 KB alone), and one tick more of acknowledgement delay on a busy PC adds tens of percent. Not reproduced
+here by CPU burners (45.9-47.7 KB). Decision: the repeats are the loss protection and stay; the assertion now measures
+what the client had to say: `assert.net_bytes_below sent_new` (sent minus repeated entry bytes, `net-send-inputs
+repeated_bytes=` in `net.stats`) below 40 KB (about 22 KB measured), and `sent` only as a runaway guard (150 KB).
+`cpp_net_game.mjs --only <scenario>` runs one scenario.
+
+**libdatachannel's runtime** (`peer.cpp`, `RuntimeUse`): starting (settings) and ending (`rtc::Cleanup`) happen under one
+mutex with a user count, so a connection made while the last one cleans up waits for it. Before, a `weak_ptr` and a
+destructor outside the lock let a new runtime start with peers while the old one cleaned up. Test
+`Runtime.ANewUseWaitsForTheCleanupOfTheLastOne` (fails on the old order, checked). It cannot explain the 0xC0000005 seen
+at `quit` in `spawner_input` and `third_person_camera`: those scripts run without `--server` or `--connect`, and only
+WebRTC peers and servers call `acquire_runtime`.
+
 ## C++ UI
 
 Task U1 (2026-12-13), after spike U (`engine/spikes/ui/`, throwaway; task U chose **RmlUi 6.2** with FreeType, SDL3 input on both targets). The Rust UI rules ("UI toolkit", "UI themes", "HUD readouts", "Debug UI" above) still hold: same command ids, usages, error texts and layouts.

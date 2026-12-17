@@ -132,6 +132,8 @@ TEST(Join, NetCommandsSendReportAndCheckRoles) {
     EXPECT_EQ(run(server, "assert.net_refusals_at_most 0"), "");
     EXPECT_EQ(run(server, "assert.net_bytes_below sent 1000000"), "");
     EXPECT_TRUE(has(run(client, "assert.net_bytes_below sent 1"), "expected fewer than 1"));
+    EXPECT_EQ(run(client, "assert.net_bytes_below sent_new 1000000"), "");
+    EXPECT_TRUE(has(run(client, "assert.net_bytes_below sideways 1"), "is not `sent`, `sent_new` or `received`"));
     EXPECT_TRUE(has(run(client, "assert.net_refusals_at_most 0"), "only exists on a network server"));
     EXPECT_EQ(run(server, "net.stats"), "");
     EXPECT_EQ(run(client, "net.status"), "");
