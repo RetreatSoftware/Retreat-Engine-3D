@@ -1245,6 +1245,8 @@ Real defects found on the way: the mip chain of every texture and the byte-by-by
 - **Pacing:** a client whose clock runs 5% fast never piles up lead (needs about 2000 ticks); a slow renderer's late
   inputs fall below 64 per 640 ticks once its pacing has converged (about 600 ticks); a stall longer than 2 s and frame rates
   of 60 and 144 per second in `Frames` are not tried.
+- **Chunking on a real size limit:** the loopback network has no message size limit, so no integration test fails when
+  the chunk size is removed (checked by mutation); the cutting is tested by `state_delta_test` only.
 - **Send budget:** many moving bodies converge under a 200 byte budget with latency, jitter and 5% loss (30 boxes, 900
   ticks; `SendBudget.ManyMovingBodies...` deleted, an 8 box version did not converge in 0.1 s). The budget's own rules are
   `state_delta_test`.

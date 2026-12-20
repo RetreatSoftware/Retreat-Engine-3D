@@ -201,10 +201,10 @@ void spawn_boxes(NetHarness& harness, int count, const std::string& name_prefix 
 TEST(Replication, ManyBodiesAreSentInChunks) {
     NetHarness harness(net_config(8, link(2, 1), link(2, 1)), 2, &add_game);
     join(harness);
-    // Long names make one broadcast about 1.6 KB, over the 1100 bytes of a state message and the 1150 of a datagram:
-    // it only arrives when it is cut into chunks (a datagram that is too large is refused and counted).
-    spawn_boxes(harness, 12, std::string(90, 'b') + "_");
-    EXPECT_EQ(body_names(harness.client_app(1)).size(), 12U);
+    // Ten bodies reach a second client together. The cutting into chunks is state_delta_test's: the loopback network
+    // has no message size limit, so this test cannot see it (CLAUDE.md, "Rules without a fast test").
+    spawn_boxes(harness, 10);
+    EXPECT_EQ(body_names(harness.client_app(1)).size(), 10U);
     expect_converged(harness, 2);
 }
 
