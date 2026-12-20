@@ -2,9 +2,9 @@
 // Runs a command script in the browser build of the sandbox, in a headless Chrome or Edge,
 // and reports the result like a native run: exit code 0 when the script passes, 1 when it fails.
 //
-//   node scripts/web/run_in_browser.mjs scripts/verify/physics_boxes.cmds [--seed 0]
+//   node scripts/web/run_in_browser.mjs scripts/verify/cpp_snapshot.cmds [--seed 0]
 //
-//   node scripts/web/run_in_browser.mjs scripts/verify/browser/text_field_page.cmds --type-into-field "Ada"
+//   node scripts/web/run_in_browser.mjs scripts/verify/browser/cpp_text_field_page.cmds --type-into-field "Ada"
 //
 //   node scripts/web/run_in_browser.mjs <script.cmds> --measure
 //
@@ -17,7 +17,7 @@
 //
 //   node scripts/web/run_in_browser.mjs <script.cmds> --url https://192.168.1.20:8443/ [--query real_time=1]
 //
-// `--url` opens a page that a game server serves (--serve-web) instead of serving target/web here, and
+// `--url` opens a page that a game server serves (--serve-web) instead of serving target/web_cpp here, and
 // passes an https certificate warning the way a player does (Advanced, Proceed). The script must be in the
 // served directory.
 //
@@ -31,7 +31,7 @@
 // No npm packages.
 //
 // What it does:
-// 1. Serves target/web on a free localhost port (its own tiny static server).
+// 1. Serves target/web_cpp on a free localhost port (its own tiny static server).
 // 2. Starts the browser headless on the PC's GPU, or on SwiftShader (CPU WebGL2) when there is none
 //    (`browser_renderer.mjs`, the user's rule of 2026-12-08), and prints which renderer it uses
 //    (`run_in_browser: renderer gpu|swiftshader (<WebGL renderer>)`). `--renderer gpu|swiftshader`
@@ -60,7 +60,7 @@ import { DownloadTally, browserMemory, groupLine, measureLine } from "./load_mea
 
 
 // `--web-dir` and `--snapshot-dir` replace these (the C++ build serves target/web_cpp, pictures in target/snapshots/web_cpp).
-let WEB_DIR = resolve("target/web");
+let WEB_DIR = resolve("target/web_cpp");
 let SNAPSHOT_DIR = resolve("target/snapshots/web");
 const POLL_INTERVAL_MS = 500;
 const DEFAULT_TIMEOUT_SECONDS = 300;
@@ -284,7 +284,7 @@ async function main() {
       pressed = true;
     }
     // `--type-into-field`: once the game has given a text field the focus (the page's own <input>
-    // over it, see web/index.html), type into it the way a keyboard or IME does (trusted input).
+    // over it, see web/index_cpp.html), type into it the way a keyboard or IME does (trusted input).
     if (options.typeIntoField !== null && !typed) {
       const focused = await evaluate("document.activeElement?.classList.contains('retreat-text-field') ?? false").catch(() => false);
       if (focused) {
@@ -342,7 +342,7 @@ async function main() {
 
   // A network client: what the page's datagram stream did (written, done, most waiting at once,
   // dropped because the queue was full), so a check can require that sends never pile up
-  // (`web/index.html`, `DATAGRAM_QUEUE`).
+  // (former Rust page, `DATAGRAM_QUEUE`).
   const sending = await evaluate("window.__retreatNet?.sendStats?.() ?? null").catch(() => null);
   if (sending && sending.written > 0) {
     console.log(

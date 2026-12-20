@@ -25,7 +25,7 @@ writeFileSync(probe, readFileSync(join(assetRoot, "assets", "textures", "checker
 rmSync(snapshot("hot_reload_before"), { force: true });
 rmSync(snapshot("hot_reload_after"), { force: true });
 
-const child = spawn(app, ["--headless", "--commands", "scripts/verify/hot_reload/texture.cmds"], {
+const child = spawn(app, ["--headless", "--commands", "scripts/verify/cpp_hot_reload/texture.cmds"], {
   cwd: root,
   env: { ...process.env, RETREAT_ASSET_ROOT: assetRoot },
   stdio: "inherit",
@@ -34,7 +34,7 @@ const child = spawn(app, ["--headless", "--commands", "scripts/verify/hot_reload
 const swap = setInterval(() => {
   if (existsSync(snapshot("hot_reload_before"))) {
     clearInterval(swap);
-    writeFileSync(probe, readFileSync(join(root, "scripts", "verify", "hot_reload", "probe_red.png")));
+    writeFileSync(probe, readFileSync(join(root, "scripts", "verify", "cpp_hot_reload", "probe_red.png")));
   }
 }, 100);
 const timeout = setTimeout(() => {
