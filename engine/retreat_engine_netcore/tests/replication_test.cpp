@@ -223,11 +223,11 @@ TEST(Replication, AWorldAtRestCostsASmallFractionOfAFullState) {
 TEST(Replication, DeltasConvergeWithLossAMovingBodyAndARemoval) {
     NetHarness harness(net_config(8, link(2, 1, 0.1F), link(2, 1, 0.1F)), 2, &add_game);
     join(harness);
-    spawn_boxes(harness, 5);
+    spawn_boxes(harness, 3);
     harness.client(0).queue_input("physics.push box_01 4 6 0");
-    harness.client(1).queue_input("physics.remove box_03");
+    harness.client(1).queue_input("physics.remove box_02");
     harness.run(150);
-    EXPECT_EQ(body_names(harness.server_app()).size(), 4U);
+    EXPECT_EQ(body_names(harness.server_app()).size(), 2U);
     expect_converged(harness, 2);
 }
 

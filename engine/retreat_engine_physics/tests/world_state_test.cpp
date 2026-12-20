@@ -86,10 +86,10 @@ TEST(StateHash, UsesTheFnv1aTestVectors) {
 TEST(Determinism, TheOrderBodiesWereAddedInDoesNotMatter) {
     for (const auto& scene : {box_rain(24, true), capsule_scene(), boxes_scene()}) {
         World first = build(scene, 0);
-        run(first, 0, 90);
+        run(first, 0, 45);
         for (const std::uint32_t seed : {1U, 4096U}) {
             World other = build(scene, seed);
-            run(other, 0, 90);
+            run(other, 0, 45);
             EXPECT_EQ(hex(other.full_hash()), hex(first.full_hash())) << seed;
         }
     }

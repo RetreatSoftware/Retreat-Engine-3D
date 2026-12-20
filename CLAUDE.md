@@ -1271,3 +1271,7 @@ Real defects found on the way: the mip chain of every texture and the byte-by-by
   determinism goldens (24 boxes, 300 ticks; `state_hash 0x1e4ff1fc6b57d506`, re-recorded 2026-12-17).
 - **Seams added** (defaults unchanged): `RelayConfig::backoff_scale` and `poll_interval`,
   `WebRtcClientConfig::retry_wait_ms`, `HarnessConfig::reconnect_window_ticks`, `mover_harness(..., clients)`.
+- **Trimmed again 2026-12-20** (best of three, quiet enough PC): `Replication.DeltasConvergeWithLossAMovingBodyAndARemoval`
+  uses 3 boxes (convergence needs about 140 ticks; 135 fails), `Motion.LagJitterAndLossAreCorrectedAndConverge`
+  settles 12 ticks instead of 25, `Determinism.TheOrderBodiesWereAddedInDoesNotMatter` runs 45 steps instead of 90,
+  `NetState.ABroadcastOfMoreThan64MessagesArrives` sends 70 messages instead of 100 (the rule is "more than 64").

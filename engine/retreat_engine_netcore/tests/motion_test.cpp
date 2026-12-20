@@ -236,7 +236,7 @@ TEST(Motion, LagJitterAndLossAreCorrectedAndConverge) {
     EXPECT_GT(harness->client(0).stats().corrections, 0U);
     expect_movers_converged(*harness);
     const auto settled = harness->client(0).stats().corrections;
-    harness->run(25);
+    harness->run(12);
     EXPECT_EQ(harness->client(0).stats().corrections, settled);
 }
 

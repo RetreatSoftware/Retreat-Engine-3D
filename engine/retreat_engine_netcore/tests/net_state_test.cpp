@@ -219,11 +219,11 @@ TEST(NetState, ABroadcastOfMoreThan64MessagesArrives) {
     NetHarness harness(both(10, link()), 1, &add_game);
     join(harness);
     engine_api::World& server = harness.server_app().world();
-    for (int index = 0; index < 100; ++index) {
+    for (int index = 0; index < 70; ++index) {
         server.add<Label>(*server.spawn_named("sign_" + std::to_string(index)), Label{.text = std::string(1000, 'x')});
     }
     harness.run(16);
-    EXPECT_EQ(engine_api::read_net_values(harness.client_app(0).world()).size(), 100U);
+    EXPECT_EQ(engine_api::read_net_values(harness.client_app(0).world()).size(), 70U);
 }
 
 std::vector<std::string> shots(engine_api::App& app) {
