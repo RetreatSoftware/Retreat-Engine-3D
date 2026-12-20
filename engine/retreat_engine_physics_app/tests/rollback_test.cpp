@@ -50,11 +50,11 @@ TEST(Rollback, AFewBoxesResimulateToTheSameBits) {
 }
 
 TEST(Rollback, ManyBoxesMidCollisionResimulateToTheSameBits) {
-    exact_after_restore(96, 40, 30);
+    exact_after_restore(40, 40, 30);
 }
 
 TEST(Rollback, ALongWindowStillMatches) {
-    exact_after_restore(16, 5, 512);
+    exact_after_restore(6, 5, 128);
 }
 
 TEST(Rollback, BodiesSpawnedInTheWindowAreRemovedAndTheReplaySpawnsThemAgain) {

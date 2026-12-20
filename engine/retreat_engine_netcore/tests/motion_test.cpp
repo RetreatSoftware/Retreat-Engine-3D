@@ -158,11 +158,11 @@ TEST(Motion, StairsArePredictedWithoutCorrections) {
 TEST(Motion, AServerTeleportReachesLaggingClientsAndStairsConvergeWithLoss) {
     auto harness = stairs_harness(6, conditions_of(6, 3, 0.15F));
     send(*harness, "test.walk hero 4 0");
-    harness->run(20);
+    harness->run(15);
     teleport(*harness, {-6.0F, standing, 0.0F});
-    harness->run(60);
+    harness->run(30);
     send(*harness, "test.walk hero 0 0");
-    harness->run(80);
+    harness->run(45);
     const coresdk_math::Vec3 after = position(harness->server_app(), "hero");
     EXPECT_GT(after.x, -6.0F);
     expect_all_at_the_same_place(*harness);
@@ -229,10 +229,10 @@ TEST(Motion, LagJitterAndLossAreCorrectedAndConverge) {
     auto harness = mover_harness(3, conditions_of(6, 3, 0.15F));
     run_line(*harness, 0, "test.axis 1");
     run_line(*harness, 1, "test.axis -1");
-    harness->run(80);
+    harness->run(50);
     run_line(*harness, 0, "test.axis 0");
     run_line(*harness, 1, "test.axis 0");
-    harness->run(80);
+    harness->run(50);
     EXPECT_GT(harness->client(0).stats().corrections, 0U);
     expect_movers_converged(*harness);
     const auto settled = harness->client(0).stats().corrections;

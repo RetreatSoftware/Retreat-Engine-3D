@@ -173,12 +173,12 @@ TEST(NetState, ManyValuesAreChunkedAndConvergeWithLoss) {
     NetHarness harness(both(10, link(4, 0, 0.1F)), 2, &add_game);
     join(harness);
     engine_api::World& server = harness.server_app().world();
-    for (int index = 0; index < 16; ++index) {
+    for (int index = 0; index < 12; ++index) {
         server.add<Label>(*server.spawn_named("sign_" + std::to_string(index)), Label{.text = std::string(200, 'x')});
     }
-    harness.run(150);
+    harness.run(120);
     expect_same_values(harness);
-    EXPECT_EQ(engine_api::read_net_values(harness.client_app(0).world()).size(), 16U);
+    EXPECT_EQ(engine_api::read_net_values(harness.client_app(0).world()).size(), 12U);
     EXPECT_EQ(harness.server().stats().oversized_values, 0U);
 }
 

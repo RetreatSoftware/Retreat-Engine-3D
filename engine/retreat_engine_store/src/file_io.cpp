@@ -34,8 +34,13 @@ std::expected<std::optional<std::string>, std::string> read_text_file(const std:
     if (!stream) {
         return std::unexpected("cannot read `" + path_text(file) + "`: the file cannot be opened");
     }
-    std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    if (stream.bad()) {
+    // One read of the whole file (a byte-by-byte iterator is slow in a debug build).
+    stream.seekg(0, std::ios::end);
+    const std::streamoff size = stream.tellg();
+    stream.seekg(0, std::ios::beg);
+    std::string text(size > 0 ? static_cast<std::size_t>(size) : 0, '\0');
+    stream.read(text.data(), static_cast<std::streamsize>(text.size()));
+    if (stream.bad() || size < 0 || stream.gcount() != static_cast<std::streamsize>(text.size())) {
         return std::unexpected("cannot read `" + path_text(file) + "`: the read failed");
     }
     if (!is_valid_utf8(text)) {

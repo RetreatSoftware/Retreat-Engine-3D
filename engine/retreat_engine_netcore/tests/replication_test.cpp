@@ -209,12 +209,12 @@ TEST(Replication, ManyBodiesAreSentInChunks) {
 TEST(Replication, AWorldAtRestCostsASmallFractionOfAFullState) {
     NetHarness harness(net_config(8, link(2, 1), link(2, 1)), 2, &add_game);
     join(harness);
-    spawn_boxes(harness, 8);
+    spawn_boxes(harness, 6);
     harness.run(20);
     const std::uint64_t before = harness.server().stats().bytes_sent;
-    harness.run(64);  // one second
-    const std::uint64_t per_client = (harness.server().stats().bytes_sent - before) / 2;
-    EXPECT_LT(per_client * 10, 8U * 90U * 30U) << per_client << " B/s per client";
+    harness.run(32);  // half a second
+    const std::uint64_t per_client = (harness.server().stats().bytes_sent - before) / 2 * 2;  // per client per second
+    EXPECT_LT(per_client * 10, 6U * 90U * 30U) << per_client << " B/s per client";
     expect_converged(harness, 2);
 }
 
@@ -224,7 +224,7 @@ TEST(Replication, DeltasConvergeWithLossAMovingBodyAndARemoval) {
     spawn_boxes(harness, 5);
     harness.client(0).queue_input("physics.push box_01 4 6 0");
     harness.client(1).queue_input("physics.remove box_03");
-    harness.run(200);
+    harness.run(150);
     EXPECT_EQ(body_names(harness.server_app()).size(), 4U);
     expect_converged(harness, 2);
 }

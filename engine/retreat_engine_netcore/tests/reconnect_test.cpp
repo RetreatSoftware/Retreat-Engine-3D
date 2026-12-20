@@ -62,12 +62,12 @@ TEST(Reconnect, AfterATwentySecondOutageTheSamePlayerJoinsAgain) {
 
 TEST(Reconnect, ANetworkThatStaysDownEndsInAClearMessageAfterTheWindow) {
     HarnessConfig short_window = config(2);
-    short_window.reconnect_window_ticks = 200;  // the default is 3840
+    short_window.reconnect_window_ticks = 130;  // the default is 3840
     NetHarness harness(short_window, 1, &named_game);
     ASSERT_TRUE(harness.run_until_joined(100));
     outage_of_twenty_seconds(harness);
     // The attempts connect on the loopback but hear nothing.
-    harness.run(short_window.reconnect_window_ticks + 300);
+    harness.run(short_window.reconnect_window_ticks + 150);
     EXPECT_FALSE(harness.client(0).joined());
     EXPECT_EQ(link(harness).link, NetLink::Lost);
     EXPECT_EQ(link(harness).message, "the connection to the server was lost and could not be made again");

@@ -24,7 +24,16 @@ FileReader folder_reader(std::string folder) {
             return std::unexpected(
                 ReadError("cannot read the file " + file.generic_string(), !std::filesystem::exists(file, ignored)));
         }
-        return Bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        // One read of the whole file: a byte-by-byte iterator took 70% of a model load in a debug build.
+        in.seekg(0, std::ios::end);
+        const std::streamoff size = in.tellg();
+        in.seekg(0, std::ios::beg);
+        Bytes bytes(size > 0 ? static_cast<std::size_t>(size) : 0);
+        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): istream reads chars
+        if (in.bad() || size < 0 || in.gcount() != static_cast<std::streamsize>(bytes.size())) {
+            return std::unexpected(ReadError("cannot read the file " + file.generic_string(), false));
+        }
+        return bytes;
     };
 }
 

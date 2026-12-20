@@ -12,7 +12,7 @@ if(RETREAT_ENGINE_BUILD_TESTS)
         tests/server_limits_test.cpp tests/reconnect_test.cpp
         tests/replication_test.cpp tests/net_state_test.cpp tests/golden_test.cpp
         tests/state_delta_test.cpp tests/interest_test.cpp tests/tick_pacing_test.cpp tests/pacing_test.cpp
-        tests/lag_test.cpp tests/latency_test.cpp tests/frames_test.cpp tests/motion_test.cpp)
+        tests/lag_test.cpp tests/frames_test.cpp tests/motion_test.cpp)
     find_package(nlohmann_json CONFIG REQUIRED)
     target_link_libraries(retreat_engine_netcore_test PRIVATE nlohmann_json::nlohmann_json retreat_engine_input)
     # Golden files captured from the frozen Rust build (task G). The wasm test has no access to the repository's

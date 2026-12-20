@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -93,7 +94,11 @@ TEST(Host, a_snapshot_is_written_as_a_png_before_the_next_line_runs) {
     EXPECT_EQ(done.progress.kind, ScriptProgress::Kind::Failed);
     EXPECT_NE(done.progress.failure.find("assert.entity_exists"), std::string::npos) << done.progress.failure;
     ASSERT_TRUE(std::filesystem::exists(file)) << done.log;
-    EXPECT_GT(std::filesystem::file_size(file), 1000U);
+    // An 8 x 8 grey picture compresses to a few dozen bytes: check the PNG signature, not a size.
+    std::ifstream stream(file, std::ios::binary);
+    std::string signature(8, '\0');
+    stream.read(signature.data(), 8);
+    EXPECT_EQ(signature, std::string("\x89PNG\r\n\x1a\n"));
 }
 #endif
 

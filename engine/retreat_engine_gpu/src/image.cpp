@@ -14,19 +14,23 @@ constexpr std::size_t channels = 4;
 MipLevel half_of(const MipLevel& above) {
     MipLevel below{.width = std::max(above.width / 2, 1U), .height = std::max(above.height / 2, 1U)};
     below.rgba.resize(std::size_t{below.width} * below.height * channels);
+    // Plain pointers and one offset per source pixel: this runs over every texture of every model, and a debug
+    // build spent 60% of a model load in the checked indexing of the old per-channel loops. Same sums, same bits.
+    const std::uint8_t* const source = above.rgba.data();
+    std::uint8_t* out = below.rgba.data();
     for (std::uint32_t y = 0; y < below.height; ++y) {
+        const std::size_t row_0 = std::size_t{std::min(y * 2, above.height - 1)} * above.width;
+        const std::size_t row_1 = std::size_t{std::min(y * 2 + 1, above.height - 1)} * above.width;
         for (std::uint32_t x = 0; x < below.width; ++x) {
+            const std::uint32_t column_0 = std::min(x * 2, above.width - 1);
+            const std::uint32_t column_1 = std::min(x * 2 + 1, above.width - 1);
+            const std::uint8_t* const p00 = source + ((row_0 + column_0) * channels);
+            const std::uint8_t* const p01 = source + ((row_0 + column_1) * channels);
+            const std::uint8_t* const p10 = source + ((row_1 + column_0) * channels);
+            const std::uint8_t* const p11 = source + ((row_1 + column_1) * channels);
             for (std::size_t channel = 0; channel < channels; ++channel) {
-                std::uint32_t sum = 0;
-                for (const std::uint32_t dy : {0U, 1U}) {
-                    for (const std::uint32_t dx : {0U, 1U}) {
-                        const std::uint32_t from_x = std::min(x * 2 + dx, above.width - 1);
-                        const std::uint32_t from_y = std::min(y * 2 + dy, above.height - 1);
-                        sum += above.rgba[(std::size_t{from_y} * above.width + from_x) * channels + channel];
-                    }
-                }
-                below.rgba[(std::size_t{y} * below.width + x) * channels + channel] =
-                    static_cast<std::uint8_t>((sum + 2) / 4);
+                const std::uint32_t sum = std::uint32_t{p00[channel]} + p01[channel] + p10[channel] + p11[channel];
+                *out++ = static_cast<std::uint8_t>((sum + 2) / 4);
             }
         }
     }
