@@ -78,7 +78,7 @@ struct Dice {
 // Every entity the full rewind places within a sphere is also in the near-only answer, with the same pose.
 TEST(PoseHistory, TheNearRewindKeepsEverythingThatMayBeReached) {
     Dice dice;
-    for (int world = 0; world < 12; ++world) {  // the full property test uses 40 worlds (CLAUDE.md)
+    for (int world = 0; world < 12; ++world) {  // 40 before task Q4a
         PoseHistory history;
         std::vector<Vec3> positions(30);
         for (Vec3& position : positions) {

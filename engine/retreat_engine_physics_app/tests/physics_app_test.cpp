@@ -151,5 +151,21 @@ TEST(PhysicsApp, ADespawnedEntityTakesItsBodyAlong) {
     EXPECT_EQ(ray_down(h, 0.0F), "ground");
 }
 
+// The lifecycle skips its name-ordered pass when nothing wants a body (2000 fixed bodies cost 39 ms a tick): a body
+// that is wanted later is still made, and one whose description is removed is still dropped.
+TEST(PhysicsApp, ABodyAddedAfterManyQuietTicksIsMadeAndOneWhoseDescriptionIsRemovedIsDropped) {
+    Harness h;
+    h.ground();
+    h.ticks(20);
+    EXPECT_EQ(compute_state_hash(h.world()).bodies, 1U);
+    h.ok("physics.spawn_box late_box 0 3 0 1");
+    h.ok("physics.spawn_box early_box 4 3 0 1");
+    h.ticks(1);
+    EXPECT_EQ(compute_state_hash(h.world()).bodies, 3U);
+    h.world().remove<engine_api::PhysicsBody>(h.named("late_box"));
+    h.ticks(1);
+    EXPECT_EQ(compute_state_hash(h.world()).bodies, 2U);
+}
+
 }  // namespace
 }  // namespace retreat::engine_physics_app::test

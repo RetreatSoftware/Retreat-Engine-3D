@@ -41,7 +41,9 @@ void wait_for_socket(curl_socket_t socket, bool writing, std::chrono::millisecon
     fd_set set{};
     FD_ZERO(&set);
     FD_SET(socket, &set);
-    const timeval limit{.tv_sec = 0, .tv_usec = static_cast<long>(poll_interval.count() * 1000)};
+    const auto microseconds = std::chrono::duration_cast<std::chrono::microseconds>(poll_interval).count();
+    const timeval limit{.tv_sec = static_cast<long>(microseconds / 1'000'000),
+                        .tv_usec = static_cast<long>(microseconds % 1'000'000)};
     select(0, writing ? nullptr : &set, writing ? &set : nullptr, nullptr, &limit);
 }
 

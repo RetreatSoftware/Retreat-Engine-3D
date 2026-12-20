@@ -1,4 +1,6 @@
 // Snapshot, restore and replay (Rust `physics_rollback.rs`), retirement included.
+#include "retreat_engine_api/rollback.hpp"
+
 #include <gtest/gtest.h>
 
 #include <string>
@@ -217,6 +219,23 @@ TEST(Rollback, IntangibilityAndSteppingStateAreRewound) {
     h.ok("assert.grounded hero true");
     EXPECT_FALSE(h.world().has<engine_api::Intangible>(h.named("hero")));
     EXPECT_NEAR(h.position("hero").y, 0.91F, 0.05F);
+}
+
+// A snapshot holds only the registered components some entity had; a restore still removes the others.
+struct Marker {
+    int value = 0;
+};
+
+TEST(Rollback, AComponentNoEntityHeldAtTheCaptureIsRemovedByTheRestore) {
+    Harness h;
+    engine_api::register_rollback_component<Marker>(h.world(), "test.marker");
+    const PhysicsSnapshot snapshot = capture_physics(h.world());
+    const engine_api::Entity thing = *h.world().spawn_named("thing");
+    h.world().add<Marker>(thing, Marker{.value = 3});
+    h.ticks(1);
+    ASSERT_TRUE(restore_physics(h.world(), snapshot).has_value());
+    // The entity was made after the capture; whatever happens to it, no Marker survives.
+    EXPECT_TRUE(h.world().holders_of<Marker>().empty());
 }
 
 }  // namespace

@@ -259,7 +259,7 @@ Rules for a C++ verify script:
 
 ## C++ physics
 
-Spike P (2026-12-11), `engine/spikes/physics/` (throwaway; lift the parts, do not depend on it). It proves the plan's own-physics choice: the `physics_boxes` scene settles as the script describes, a box rain of 200 comes to rest, ten boxes stack and sleep, fast boxes stop at a thin wall, a character walks up a step and a gentle slope and stops at a ledge and a steep one, and state and full hashes are bit-equal on `native-debug`, `native-release`, `web-dev` and `native-asan` (golden constants in `tests/world_test.cpp` and `math_test.cpp`; a target that differs fails its own test run). An Opus advisor reviewed the design and the code.
+Spike P (2026-12-11), `engine/spikes/physics/` (throwaway; lift the parts, do not depend on it). It proves the plan's own-physics choice: the `physics_boxes` scene settles as the script describes, a box rain of 200 comes to rest (the unit test now rains 24 boxes, no second layer), ten boxes stack and sleep, fast boxes stop at a thin wall, a character walks up a step and a gentle slope and stops at a ledge and a steep one, and state and full hashes are bit-equal on `native-debug`, `native-release`, `web-dev` and `native-asan` (golden constants in `tests/world_test.cpp` and `math_test.cpp`; a target that differs fails its own test run). An Opus advisor reviewed the design and the code.
 
 **Approach (P1-P5 keep unless measured otherwise).**
 - `float` everywhere, own `Vec3`/`Quat`/`Mat3`, own `sin`/`cos`/`atan2` polynomials, own `min_of`/`max_of`/`clamp` (the `std` ones differ for NaN and signed zero). Only `+ - * / sqrt` in the step. The trig belongs in CoreSDK (gameplay yaw needs it too), not in physics.
@@ -527,8 +527,8 @@ Migration task R2, 2026-12-13. `engine/retreat_engine_assets/` (`retreat::engine
 - **Order:** blended draws go after opaque ones, far to near. A proof scene replaces the world's picture while on. Shading is in "C++ lighting and cameras".
 - **Read-back timeout** (native): 30 s (`DeviceRequest::read_timeout_ms`), reported in `Pixels::error` and by `snapshot`; the callback runs exactly once.
   A read given up on is unmapped and its aborted map collected at once, so no callback is left for Dawn to run while the
-  device is torn down (2026-12-16; it did before: `GpuDevice::reads_in_flight`, test in `gpu_webgpu_test.cpp`, which
-  failed an assertion but showed no memory error under ASan). `render.benchmark` fails when its wait fails.
+  device is torn down (2026-12-16; it did before: `GpuDevice::reads_in_flight`; its test was removed by Q4a, see
+  "Rules without a fast test"). `render.benchmark` fails when its wait fails.
 - **Not here:** texture hot reload and `texture.wait_for_reload` (R6), animation (R4). Prefabs and `licensed://`: see "instancing, prefabs and art streaming".
 
 ## C++ lighting and cameras
@@ -885,8 +885,8 @@ Past rotations are slerped with CoreSDK math. `assert.lag_ray_hit`.
 **Sandbox.** `walker_combat.cpp` and `walker_rocket.cpp` port the Rust demos (`cpp_combat.cmds`, `cpp_rocket.cmds`;
 hashes new, as every physics hash).
 
-**Proof and measurements.** `retreat_engine_netcore_test` (`tick_pacing`, `pacing`, `lag`, `latency`, `frames`,
-`motion` tests: ports of `net_pacing`, `net_lag`, `net_latency`, `net_frames`, `net_motion`, `net_character` and the
+**Proof and measurements.** `retreat_engine_netcore_test` (`tick_pacing`, `pacing`, `lag`, `frames`,
+`motion` tests: ports of `net_pacing`, `net_lag`, `net_frames`, `net_motion`, `net_character` and the
 slow-client cases of `net_slow_clients` / `net_harness`); `cpp_net_game` scenarios `join`, `boxes`, `walkers`, native
 and browser (RX 7600, debug builds, 2026-12-14): server late inputs 0 / 26 / 0 (Rust reference: `boxes` 29,
 `walkers` 0), no client late input or refusal; client corrections 1 to 5 (Rust 6 to 13).
@@ -1235,6 +1235,13 @@ Real defects found on the way: the mip chain of every texture and the byte-by-by
 - **WebRTC transport:** heartbeats keep a quiet connection alive, a client that stops polling times out, joins beyond
   the pending limit wait their turn, a refused or unreachable port (Windows takes 1-2 s per attempt). The pure rule is
   `liveness_test`; the 503 and 500 answers of the signaling are tested with a fake server.
+- **A real shader compile failure** (Dawn's own message and the `shaders/<file>:<line>:` mapping of it) is tested nowhere
+  now: the host tests use a fake device that makes up its error text. `scripts/verify` shader scripts (a tool) show it.
+- **A real-device PNG through `Host`** (the old snapshot test): the fake gives an 8 x 8 picture; real read-back is the gpu
+  tests'.
+- **A refused connection in `send_http`** (an OS refusal takes 1-2 s on Windows): a 503 from a fake site is tested.
+- **Box-on-box contact in `Settling`:** 40 boxes in one layer only touch the floor (the old 200 stacked); stacking is
+  `Stacking.*`, which has a 5 box pyramid.
 - **Host-level shader tests run on a fake device** (`retreat_engine_platform/tests/fake_device.hpp`); compiling and drawing
   with a real device is the render and gpu tests' (a shared WARP device in a gtest environment).
 - **Network timing at seconds scale** (`latency_test.cpp`, deleted): another player sees an action within
@@ -1255,7 +1262,11 @@ Real defects found on the way: the mip chain of every texture and the byte-by-by
 - **Long rollback window:** a restore after 512 ticks (`Rollback.ALongWindowStillMatches` now 128 ticks).
 - **The crash dump** of an unhandled crash (`crash_dump_test.cpp`, deleted: it starts a child process, 0.1-0.25 s; the
   file is in git history, commit before Q4a).
-- Reduced, not removed: scenes and tick counts of the replication, prediction, motion, slow-client, interest and
+- Reduced, not removed (also: `Pacing.AClockThatDriftsSlowIsCaughtUp` now allows 13 late inputs in 64 ticks instead of 64
+  in 640 (20% against 10%); `SlowClients.*` run with burst limits scaled by 1/8 and `ServerLimitDefaults` pins the
+  production ones; `SlowClients...GetsARequestThroughAtOnce` has 2 slow frames of 30 ticks, so its backlog may fit one
+  message; `PoseHistory` 12 worlds instead of 40; `Rollback.ManyBoxes` 24 boxes instead of 96; the record thread test
+  5 adds per server instead of 40; `ReferenceFilesTest` writes one file per kind through the disk store): scenes and tick counts of the replication, prediction, motion, slow-client, interest and
   reconnect tests (`Reconnect` takes `HarnessConfig::reconnect_window_ticks`), the rain scene of the physics
   determinism goldens (24 boxes, 300 ticks; `state_hash 0x1e4ff1fc6b57d506`, re-recorded 2026-12-17).
 - **Seams added** (defaults unchanged): `RelayConfig::backoff_scale` and `poll_interval`,

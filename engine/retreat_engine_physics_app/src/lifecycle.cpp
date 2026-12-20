@@ -203,19 +203,25 @@ engine_physics::Shape to_library_shape(const engine_api::PhysicsShape& shape) {
 }
 
 void create_pending_bodies(World& world) {
+    // Most ticks nothing wants a body: find that out with one unordered pass over the holders (a walk in name order
+    // over every body cost 39 ms of an 80 ms debug tick with 2000 fixed bodies), and only sort what is pending.
     std::vector<Entity> pending;
     for (const Entity entity : world.holders_of<PhysicsBody>()) {
-        if (wants_body(world, entity) && !world.name_of(entity).has_value()) {
+        if (!wants_body(world, entity)) {
+            continue;
+        }
+        if (!world.name_of(entity).has_value()) {
             reject(world, entity,
                    "an entity has a PhysicsBody but no Name; physics bodies need a unique Name, which sets their "
                    "deterministic order");
+            continue;
         }
+        pending.push_back(entity);
     }
-    world.for_each_named_in_name_order<const PhysicsBody>([&](Entity entity, const PhysicsBody&) {
-        if (wants_body(world, entity)) {
-            pending.push_back(entity);
-        }
-    });
+    // Bodies are made in the byte order of their names (the order the name-ordered walk used), never in the order the
+    // entities were added.
+    std::ranges::stable_sort(
+        pending, [&world](Entity left, Entity right) { return *world.name_of(left) < *world.name_of(right); });
     if (pending.empty()) {
         return;
     }

@@ -129,5 +129,14 @@ TEST(Limits, InputContentIsCheckedForShapeAndTick) {
     EXPECT_EQ(check_input_content(limits, 100, UINT64_MAX, ok), Refusal::InputTick);
 }
 
+// The slow-client tests run with burst limits scaled down; this pins the production ones: an honest client that stalls
+// for 2.5 s and catches up (160 inputs, 160 datagrams of one tick each, plus its normal traffic) must fit the burst.
+TEST(ServerLimitDefaults, AStallOfSecondsFitsTheProductionBurst) {
+    const ServerLimits limits;
+    constexpr std::uint32_t ticks_in_stall = 160;  // 2.5 s at 64 ticks
+    EXPECT_GE(limits.max_input_burst, ticks_in_stall * 4);
+    EXPECT_GE(limits.max_datagram_burst, ticks_in_stall * 4);
+}
+
 }  // namespace
 }  // namespace retreat::engine_netcore
