@@ -14,9 +14,6 @@
 //   --keep-going                                      run the timing gates even after a failure
 //   --timing auto|all|none                            timing gates by what changed (default), all, or none
 //   --base <ref>                                      what "changed" is measured against (default origin/main)
-//   --rust auto|all                                   Rust gates only when a Rust input changed (default), or
-//                                                     always (`rust_inputs.mjs`; only in a repository that
-//                                                     passes `frozenRust`, and not with --only)
 //
 // Before building, folders over their size limit are cleaned (`target_size.mjs`: target/ and the C++
 // build folders).
@@ -35,7 +32,6 @@ import { join } from "node:path";
 import { POOLS, expandGateList } from "./gate_list.mjs";
 import { applyGatePriority } from "./gate_priority.mjs";
 import { pruneCppBuilds, pruneTarget } from "./target_size.mjs";
-import { RUST_MODES, rustDecision, rustGatesToSkip } from "./rust_inputs.mjs";
 import { TEST_GATES, blockedGates, commandFor, coveredGates, gatesToStart, selectGates } from "./lane_plan.mjs";
 import { DEFAULT_BASE, TIMING_MODES, changedFiles, timingDecision } from "./timing_selection.mjs";
 
@@ -71,7 +67,6 @@ export function parseCheckArguments(argv) {
     jobsCpp: DEFAULT_CPP_JOBS,
     timing: "auto",
     base: DEFAULT_BASE,
-    rust: "auto",
     passedArgs: null,
   };
   const separator = argv.indexOf("--");
@@ -102,10 +97,7 @@ export function parseCheckArguments(argv) {
     else if (option === "--jobs-timing") options.jobsTiming = count(value(++index, option), option);
     else if (option === "--jobs-cpp") options.jobsCpp = count(value(++index, option), option);
     else if (option === "--base") options.base = value(++index, option);
-    else if (option === "--rust") {
-      options.rust = value(++index, option);
-      if (!RUST_MODES.includes(options.rust)) throw new Error(`--rust needs one of ${RUST_MODES.join(", ")}`);
-    } else if (option === "--timing") {
+    else if (option === "--timing") {
       options.timing = value(++index, option);
       if (!TIMING_MODES.includes(options.timing)) throw new Error(`--timing needs one of ${TIMING_MODES.join(", ")}`);
     } else throw new Error(`unknown option ${option} (see the header of scripts/checks/run_checks.mjs)`);
@@ -244,27 +236,16 @@ function formatSeconds(seconds) {
 /**
  * Runs a repository's checks. `root` is the repository, `entries` its gate list, `title` names it in
  * every line, `pictureFolders` are emptied of PNGs before a full run and counted after, and
- * `frozenRust` names the Rust gates skipped when no Rust input changed (`rust_inputs.mjs`).
  * Returns the exit code (0 when every selected gate passed or was skipped by its condition).
  */
-export async function runChecks({ root, entries, argv, title, pictureFolders = [], frozenRust = [], testGates = TEST_GATES }) {
+export async function runChecks({ root, entries, argv, title, pictureFolders = [], testGates = TEST_GATES }) {
   const print = (line) => console.log(`${title}: ${line}`);
   let options;
   let gates;
-  // The Rust gates this run leaves out, and why (empty when they run).
-  let rustSkipped = new Set();
-  let rustReason = "";
   try {
     options = parseCheckArguments(argv);
     const all = expandGateList(entries, (dir) => readdirSync(join(root, dir)));
     gates = selectGates(all, { ...options, testGates });
-    // `--only` names its gates, so it runs them whatever changed.
-    if (frozenRust.length > 0 && !options.only) {
-      const toSkip = rustGatesToSkip(all, gates, frozenRust, options.verify);
-      const decision = rustDecision(options.rust === "all" ? [] : changedFiles(root, options.base), options.rust, options.base);
-      rustReason = decision.reason;
-      if (!decision.run) rustSkipped = new Set(toSkip);
-    }
   } catch (error) {
     console.error(`${title}: ${error.message}`);
     return 2;
@@ -278,8 +259,7 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
   const durationsFile = join(logDir, "durations.json");
   const durations = readDurations(durationsFile);
 
-  const rustLine = rustSkipped.size > 0 ? `SKIP ${rustSkipped.size} Rust gates (${[...rustSkipped].join(", ")}): ${rustReason}` : rustReason ? `Rust gates run: ${rustReason}` : "";
-  const runnable = gates.filter((gate) => !rustSkipped.has(gate.name));
+  const runnable = gates;
 
   if (options.list) {
     for (const gate of runnable) {
@@ -287,7 +267,6 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       print(`${gate.pool.padEnd(7)} ${gate.name.padEnd(34)} ${commandFor(gate, options).join(" ")}${extra ? `  (${extra})` : ""}`);
     }
     print(`${runnable.length} gates; lanes: native ${poolSizes.native}, browser ${poolSizes.browser}, cpp ${poolSizes.cpp}, timing ${poolSizes.timing}`);
-    if (rustLine) print(rustLine);
     for (const { name, reason } of coveredGates(runnable)) print(`skip ${name}: ${reason}`);
     printTimingDecisions(evaluateConditions(runnable, root, options), options, print);
     return 0;
@@ -304,11 +283,6 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
 
   const states = new Map(gates.map((gate) => [gate.name, "pending"]));
   const results = new Map();
-  if (rustLine) print(rustLine);
-  for (const name of rustSkipped) {
-    states.set(name, "skipped");
-    results.set(name, { status: "skipped", seconds: 0, note: rustReason });
-  }
   const conditions = evaluateConditions(runnable, root, options);
   printTimingDecisions(conditions, options, print);
   for (const { name, reason } of coveredGates(runnable)) {
@@ -424,7 +398,6 @@ export async function runChecks({ root, entries, argv, title, pictureFolders = [
       lines.push(`    ${result.status.toUpperCase().padEnd(7)} ${String(result.seconds).padStart(5)} s  ${gate.name}${result.note && result.status !== "passed" ? `  (${result.note})` : ""}`);
     }
   }
-  if (rustLine) lines.push(rustLine);
   lines.push(`${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped; wall time ${formatSeconds(wall)} (gates one after another would take ${formatSeconds(gateSeconds)})`);
   if (pictureFolders.length > 0) lines.push(`pictures (open them): ${countPictures(root, pictureFolders).join(", ")}`);
   for (const gate of failed) {
