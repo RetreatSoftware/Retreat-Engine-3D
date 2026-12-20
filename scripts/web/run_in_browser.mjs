@@ -26,7 +26,7 @@
 // `--web-dir` / `--snapshot-dir` are for the C++ build (`build_web.mjs --cpp web-dev`, task E3); `--query gpu=webgl2` makes
 // its page use WebGL2 instead of WebGPU.
 //
-// Before: scripts/web/build.sh (fills target/web). Needs Node 22+ (built-in fetch and WebSocket)
+// Before: node scripts/web/build_web.mjs --cpp web-dev (fills target/web_cpp). Needs Node 22+ (built-in fetch and WebSocket)
 // and Chrome, Chromium or Edge (found automatically, or set RETREAT_BROWSER=<path to binary>).
 // No npm packages.
 //
@@ -140,7 +140,7 @@ function parseArguments(argv) {
   }
   if (!options.script) usage("missing the script path");
   if (!options.url) {
-    if (!existsSync(join(WEB_DIR, "index.html"))) usage(`${WEB_DIR} is empty; run scripts/web/build.sh (Rust) or build_web.mjs --cpp web-dev (C++) first`);
+    if (!existsSync(join(WEB_DIR, "index.html"))) usage(`${WEB_DIR} is empty; run build_web.mjs --cpp web-dev first`);
     if (!existsSync(join(WEB_DIR, options.script))) usage(`${options.script} is not in ${WEB_DIR} (the build copies scripts/verify)`);
   }
   return options;

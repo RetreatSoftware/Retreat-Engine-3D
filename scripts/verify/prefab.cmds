@@ -1,6 +1,6 @@
 # Prefabs (prefab.rs): a placeholder replaced by a prefab of two foxes, and a replace whose file is
 # missing (art that is only on some machines) keeping its placeholder. Run:
-# cargo run -p retreat_sandbox -- --headless --commands scripts/verify/prefab.cmds
+# engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/prefab.cmds
 # Expected pictures: prefab_placeholders.png two red boxes right and left of the cube;
 # prefab_replaced.png the right box gone and two foxes there (the right one turned 90 degrees), the
 # left box still there; prefab_background.png a third fox pair behind the cube, placed in the

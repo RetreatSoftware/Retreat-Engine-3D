@@ -1,6 +1,6 @@
 # Plays glTF animation clips on Fox.glb through the contract's AnimationPlayback. Clip time is
 # simulation time (1/64 s per fixed tick), so every picture and assert is the same on every run.
-# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/animation.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/animation.cmds
 # Expected pictures (the fox stands left of the cube, 2 units from the middle):
 #   animation_survey.png: the fox in its Survey pose, 1 s into the clip (head turned, standing).
 #   animation_run.png:    the fox mid-stride (Run clip, 0.5 s in): legs apart, body stretched.

@@ -4,13 +4,11 @@
 // CLAUDE.md points here instead of repeating it). The runner and its options: scripts/checks/run_checks.mjs.
 //
 //   node scripts/verify/all.mjs                 the automated tests, once, when a task is finished
-//   node scripts/verify/all.mjs --fast [--verify outfit] [-- -p retreat_engine art_zones]   while working
+//   node scripts/verify/all.mjs --fast [--verify cpp_snapshot]   while working
 //   node scripts/verify/all.mjs --list          the plan
 //
-// Lanes: `cargo` gates share Cargo's lock on a target folder, named in `uses` (target/debug,
-// target/wasm32-unknown-unknown/debug, target/wasm32-unknown-unknown/web-dev); `native` verify
-// scripts run the built sandbox directly (no `cargo run` each); `browser` checks need the web build;
-// `cpp` gates (C++ builds and tests, `scripts/checks/cpp_gates.mjs`) run one at a time;
+// Lanes: `cpp` gates (C++ builds and tests, `scripts/checks/cpp_gates.mjs`) run one at a time; `native` verify
+// scripts run the built sandbox directly; `browser` checks need the web page build (`cpp_web_page`);
 // `timing` gates (the network scenarios) run last, one at a time; other lanes run below them in CPU priority (gate_priority.mjs).
 
 import { resolve } from "node:path";
@@ -21,11 +19,8 @@ import { runChecks } from "../checks/run_checks.mjs";
 import { CPP_SIMULATION_FOLDERS, CPP_VERIFY_SCRIPTS } from "./cpp_lists.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
-const SANDBOX = resolve(ROOT, "target", "debug", process.platform === "win32" ? "retreat_sandbox.exe" : "retreat_sandbox");
-/** The sandbox run directly finds its assets through this (what `cargo run` gives it via CARGO_MANIFEST_DIR). */
-const SANDBOX_ENV = { BEVY_ASSET_ROOT: resolve(ROOT, "sandbox") };
 const RUNNER = "scripts/web/run_in_browser.mjs";
-/** The C++ sandbox (native-debug build) that runs the C++ verify scripts; the Rust scripts never use it. */
+/** The C++ sandbox (native-debug build) that runs the C++ verify scripts. */
 const CPP_SANDBOX = resolve(ROOT, "engine", "build", "native-debug", "sandbox", process.platform === "win32" ? "retreat_sandbox.exe" : "retreat_sandbox");
 /** The page the browser runs them in: web/index_cpp.html and the web-dev build (`build_web.mjs --cpp`), served from here. */
 const CPP_WEB_DIR = "target/web_cpp";
@@ -51,78 +46,9 @@ function cppPageInputCheck(name, script, option, backend, ...values) {
   };
 }
 
-/** A browser check: the runner on one script of the web build. */
-function browserCheck(name, script, options = []) {
-  return { name: `browser:${name}`, pool: "browser", needs: ["web_build"], run: ["node", RUNNER, script, "--timeout", "1800", ...options] };
-}
-
-// What each timing gate proves, as paths (the one place; the user's rule of 2026-12-08: a timing
-// check runs only when the change can affect what it proves; `scripts/checks/timing_selection.mjs`).
-// The network scenarios prove networking, physics and the simulation between real processes, so they
-// watch the whole engine and contract crates except the files listed as drawing, UI, saving or
-// tooling only (a new engine file runs them until it is listed here), the sandbox code they play,
-// their own scripts, and versions. Browser variants also watch the page and its scripts.
-
-/** Engine and contract files that cannot change what a network scenario proves. */
-const NET_NEVER = [
-  ...[
-    "animation", "audio", "camera", "character_outfit", "crystal_visual", "disc_visual", "ground_rect_visual",
-    "gpu_pipeline_errors", "headless", "hit_flash", "material", "material_glow", "mipmapped_image", "model",
-    "motion_record", "navigation_commands", "perf", "prefab", "records", "shader_material", "snapshot", "storage",
-    "ui_grids", "ui_hide_all", "ui_hud_boxes", "ui_theme", "platform/native_bots", "platform/native_records",
-    "platform/wasm_tests", "platform/wasm_text_fields", "net/harness",
-  ].map((file) => `crates/retreat_engine/src/${file}.rs`),
-  ...["animation_playback", "game_camera", "navigation", "record_store", "save_store", "sound_playback", "ui_grid", "ui_theme", "visuals"].map(
-    (file) => `crates/retreat_engine_api/src/${file}.rs`,
-  ),
-  // Sandbox demos no network scenario plays.
-  ...["greeting", "hud_boxes", "item_grids", "stripes_material", "ui_theme_demo"].map((file) => `sandbox/src/${file}.rs`),
-  "**/*.md",
-];
-/** Watched by every network scenario. */
-const NET_ALWAYS = [
-  "Cargo.toml",
-  "Cargo.lock",
-  "crates/*/Cargo.toml",
-  "crates/retreat_engine/src/**",
-  "crates/retreat_engine_api/src/**",
-  "sandbox/Cargo.toml",
-  "sandbox/src/**",
-  "sandbox/assets/sounds/**",
-  "scripts/verify/network/run.mjs",
-];
-/** Only the browser build reads these; only the --served-page scenario serves the page natively. */
-const BROWSER_ONLY = ["crates/retreat_engine/src/platform/wasm*.rs", "web/**", "scripts/web/**"];
-const SERVED_PAGE_ONLY = ["crates/retreat_engine/src/platform/native_web_server.rs"];
-
-/** The scripts a scenario plays: its folder (the boxes scenario: the root scripts, or `browser/`). */
-function scenarioScripts(scenario, browser) {
-  if (scenario !== "boxes") return [`scripts/verify/network/${scenario}/**`];
-  return browser ? ["scripts/verify/network/browser/**"] : ["scripts/verify/network/*.cmds"];
-}
-
-/** A network scenario (native processes, or a browser client B), with the paths it watches. */
-function networkCheck(name, scenario, { browser = false, servedPage = false } = {}) {
-  const args = [...(scenario === "boxes" ? [] : ["--scenario", scenario]), ...(browser ? ["--browser"] : []), ...(servedPage ? ["--served-page"] : [])];
-  const web = browser || servedPage;
-  return {
-    name: `net:${name}`,
-    pool: "timing",
-    needs: web ? ["build", "web_build"] : ["build"],
-    run: ["node", "scripts/verify/network/run.mjs", ...args],
-    whenChanged: {
-      paths: [...NET_ALWAYS, ...scenarioScripts(scenario, browser), ...(web ? BROWSER_ONLY : [])],
-      except: [...NET_NEVER, ...(web ? [] : BROWSER_ONLY), ...(servedPage ? [] : SERVED_PAGE_ONLY)],
-    },
-  };
-}
-
-/** The gates of the frozen Rust build: skipped when no Rust input changed (`scripts/checks/rust_inputs.mjs`). */
-export const ENGINE_RUST_GATES = ["fmt", "build", "test", "clippy", "wasm32", "web_build", "verify:", "browser:", "net:"];
-
 export const ENGINE_GATES = [
   ...cppGates({ verify: CPP_VERIFY_SCRIPTS, app: CPP_SANDBOX, simulationFolders: CPP_SIMULATION_FOLDERS,
-    // storage.cmds writes the real save backend in `saves/`, as the Rust gate does.
+    // storage.cmds writes the real save backend in `saves/`.
     verifyUses: { storage: ["saves-folder"] } }),
   // A failing script fails the run (exit code 1 with the line and the reason), natively.
   {
@@ -191,57 +117,16 @@ export const ENGINE_GATES = [
       paths: ["engine/retreat_engine_site/**", "engine/retreat_engine_netcore/**", "engine/retreat_engine_net/**", "engine/retreat_engine_api/**", "engine/retreat_engine_core/**", "engine/retreat_engine_platform/**", "engine/CMakeLists.txt", "engine/CMakePresets.json", "engine/vcpkg.json", "engine/coresdk.pin", "web/index_cpp.html", "scripts/web/**", "scripts/verify/cpp_platform.mjs", "scripts/verify/cpp_platform/**"],
     },
   },
-  { name: "fmt", pool: "tool", mode: "both", run: ["cargo", "fmt", "--all", "--check"] },
-  { name: "node_tests", pool: "tool", run: ["node", "--test", "scripts/web/*.test.mjs", "scripts/checks/*.test.mjs", "scripts/dev/*.test.mjs"] },
-  { name: "build", pool: "cargo", uses: ["target-debug"], run: ["cargo", "build", "-p", "retreat_sandbox"] },
-  { name: "test", pool: "cargo", mode: "both", uses: ["target-debug"], run: ["cargo", "test", "--workspace"], fastArgs: ["--workspace"] },
-  { name: "clippy", pool: "cargo", uses: ["target-debug"], run: ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"] },
-  // In --fast runs; a full run skips it: the web build compiles every crate for wasm32 (`coveredBy`).
-  { name: "wasm32", pool: "cargo", mode: "both", coveredBy: "web_build", uses: ["target-wasm32-debug"], run: ["cargo", "check", "--workspace", "--target", "wasm32-unknown-unknown"] },
-  { name: "web_build", pool: "cargo", uses: ["target-wasm32-web-dev"], run: ["bash", "scripts/web/build.sh"] },
-  {
-    each: { dir: "scripts/verify", suffix: ".cmds", exclude: ["cpp_*.cmds"] },
-    name: "verify:{stem}",
-    pool: "native",
-    mode: "full",
-    needs: ["build"],
-    env: SANDBOX_ENV,
-    run: [SANDBOX, "--headless", "--commands", "{file}"],
-    // Both use the real save backend: files in `saves/` of the working directory.
-    usesFor: { storage: ["saves-folder"], module_highscore: ["saves-folder"] },
-  },
-  // Builds with `cargo build` itself (a no-op after `build`) and swaps a texture file during the run.
-  { name: "verify:hot_reload", pool: "native", needs: ["build"], uses: ["target-debug"], run: ["bash", "scripts/verify/hot_reload_texture.sh"] },
-  browserCheck("audio", "scripts/verify/audio.cmds"),
-  browserCheck("storage", "scripts/verify/storage.cmds"),
-  browserCheck("item_grids", "scripts/verify/item_grids.cmds"),
-  browserCheck("perf", "scripts/verify/perf.cmds"),
-  browserCheck("hud_boxes", "scripts/verify/hud_boxes.cmds"),
-  // Theme fonts over HTTP, gradients, borders and shadows in WebGL2.
-  browserCheck("ui_theme", "scripts/verify/ui_theme.cmds"),
-  browserCheck("cursor", "scripts/verify/cursor.cmds", ["--click-for-pointer-lock"]),
-  browserCheck("text_field_page", "scripts/verify/browser/text_field_page.cmds", ["--type-into-field", "Ada"]),
-  // The wasm-bindgen tests, in headless Chrome without a chromedriver (decided 2026-12-08: run_wasm_tests.mjs).
-  { name: "browser:wasm_tests", pool: "browser", uses: ["target-wasm32-web-dev"], run: ["node", "scripts/web/run_wasm_tests.mjs"] },
-  networkCheck("boxes", "boxes"),
-  networkCheck("boxes_browser", "boxes", { browser: true }),
-  networkCheck("players", "players"),
-  networkCheck("players_browser", "players", { browser: true }),
-  networkCheck("preset_players", "preset_players"),
-  networkCheck("preset_players_browser", "preset_players", { browser: true }),
-  networkCheck("walkers", "walkers"),
-  networkCheck("walkers_browser", "walkers", { browser: true }),
-  networkCheck("walkers_served_page", "walkers", { servedPage: true }),
+  { name: "node_tests", pool: "tool", run: ["node", "--test", "scripts/web/*.test.mjs", "scripts/checks/*.test.mjs"] },
 ];
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const code = await runChecks({
     root: ROOT,
     entries: ENGINE_GATES,
-    frozenRust: ENGINE_RUST_GATES,
     argv: process.argv.slice(2),
     title: "engine checks",
-    pictureFolders: ["target/snapshots", "target/snapshots/web"],
+    pictureFolders: ["target/snapshots/cpp"],
   });
   process.exit(code);
 }

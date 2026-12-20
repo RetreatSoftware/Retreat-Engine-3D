@@ -1,7 +1,7 @@
 # Saving through the platform backend: a file in the saves folder natively, localStorage in the
 # browser. The same script runs on both and must pass on both. (A script normally keeps saves
 # in memory; save.use_platform_backend opts in to the real backend, and the script cleans up.)
-# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/storage.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/storage.cmds
 # Expected picture:
 #   storage.png: the usual scene (cube on the green plane) and toolbar; saving draws nothing.
 

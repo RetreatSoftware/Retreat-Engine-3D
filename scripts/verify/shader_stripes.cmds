@@ -1,5 +1,5 @@
 # Puts the custom stripes shader on the cube and the fox, and shows that it animates.
-# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/shader_stripes.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/shader_stripes.cmds
 # Expected pictures:
 #   shader_stripes_a.png: cube and fox covered in yellow/purple diagonal stripes; ground still green.
 #   shader_stripes_b.png: same scene 0.5 s of simulation time later: the stripes have slid

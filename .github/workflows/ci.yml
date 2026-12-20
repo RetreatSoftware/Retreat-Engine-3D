@@ -9,23 +9,8 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # Pinned to the toolchain this PC builds with (`rustc --version`), so CI and the local gates
-      # see the same lints. Change it together with the local default toolchain, never alone.
-      - uses: dtolnay/rust-toolchain@1.98.1
-      - name: Install Bevy's Linux system libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace 
-
-  # The C++ build (engine/, CLAUDE.md "C++ toolchain"), beside the Rust job until cutover. Windows, so
+  # The C++ build (engine/, CLAUDE.md "C++ toolchain"). Windows, so
   # CI uses the same presets, clang-cl and MSVC STL as the PC. Versions come from cpp/toolchain.json of the
   # CoreSDK commit in engine/coresdk.pin; `cpp.mjs check-toolchain` fails the job when a pin below disagrees.
   cpp:

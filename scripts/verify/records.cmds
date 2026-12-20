@@ -1,6 +1,6 @@
 # Server records (crawler plan CE1): a versioned document per owner and part, read back, listed
 # and deleted. Under a script the store is in memory, so the run leaves nothing behind.
-# Run: cargo run -p retreat_sandbox -- --headless --no-render --commands scripts/verify/records.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --no-render --commands scripts/verify/records.cmds
 # (no pictures: records are not drawn).
 
 records.status

@@ -1,7 +1,7 @@
 # Models worn on a character (CharacterOutfit): a chain shirt skinned on the body's skeleton
 # replacing the torso, a short sword on the right hand's socket and a round shield on the left
 # forearm's socket, following the clips; then the outfit taken off again.
-# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/outfit.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/outfit.cmds
 # Expected pictures (the human, 1.8 m, seen from his front-left, close up):
 #   outfit_bare.png:   the body in its underclothes, nothing worn.
 #   outfit_worn.png:   the bind pose in a grey chain shirt (no skin of the torso showing through),

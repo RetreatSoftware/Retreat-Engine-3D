@@ -1,8 +1,7 @@
 // Starting a headless browser for a check: on the PC's GPU, or SwiftShader when there is none
 // (`browser_renderer.mjs`), with a fresh profile, a DevTools Protocol client, and the browser's whole
 // process tree ended and its profile deleted on every way out (pass, fail, timeout, an error or a
-// signal: `endBrowser`). Shared by `run_in_browser.mjs` (command scripts in the web build) and
-// `run_wasm_tests.mjs` (the wasm-bindgen tests, without a chromedriver). One browser per process.
+// signal: `endBrowser`). Used by `run_in_browser.mjs` (command scripts in the web build). One browser per process.
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";

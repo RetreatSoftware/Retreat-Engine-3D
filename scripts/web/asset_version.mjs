@@ -1,5 +1,5 @@
 // The asset version of a web build: the name of the page's art cache (web/asset_cache.js) carries it, so a build with
-// other art never answers from an older build's cache. One function for the Rust and the C++ web builds.
+// other art never answers from an older build's cache. Used by the C++ web build.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";

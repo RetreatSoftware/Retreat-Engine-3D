@@ -1,5 +1,5 @@
 # Loads a glTF model from the sandbox assets folder and saves target/snapshots/model_spawn.png.
-# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/model_spawn.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/model_spawn.cmds
 # Expected picture: the starting scene plus an orange fox standing on the ground right of the cube.
 # Fox.glb is modeled in centimeters (about 80 units tall), so scale 0.02 makes it about 1.6 m.
 

@@ -5,7 +5,7 @@
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 
-/** Ninja jobs of one C++ gate: half the threads, because Cargo gates run beside it. */
+/** Ninja jobs of one C++ gate: half the threads, because other gates run beside it. */
 export function cppBuildJobs(threads = availableParallelism()) {
   return Math.max(2, Math.floor(threads / 2));
 }

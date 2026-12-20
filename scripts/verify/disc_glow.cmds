@@ -1,7 +1,7 @@
 # Ground discs and material glow (2026-12-06, Dungeon-Crawler's Crystal Crawler telegraph and
 # crystal light): `visual.set_disc` draws a level see-through disc or ring on the ground,
 # `visual.material_glow` scales one named glTF material's emissive light.
-# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/disc_glow.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/disc_glow.cmds
 # Expected picture disc_glow.png: in front of the fox, on the ground, a wide faint orange disc with a
 # bright orange ring on its edge and a smaller, stronger red disc in its middle; all flat on the
 # ground, the floor visible through them.

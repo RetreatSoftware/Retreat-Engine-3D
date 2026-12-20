@@ -1,5 +1,5 @@
 # Changes colors and textures, with a snapshot before and after.
-# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/material_change.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/material_change.cmds
 # Expected pictures:
 #   material_before.png: blue cube on green ground, orange fox right of the cube.
 #   material_after.png:  orange cube, checkerboard ground, blue-tinted fox, and a second

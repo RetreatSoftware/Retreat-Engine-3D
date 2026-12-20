@@ -83,13 +83,3 @@ test("a misspelt Rust gate and a C++ gate needing a Rust gate are refused", () =
   assert.throws(() => rustGatesToSkip([gate("fmt")], [], ["fnt"]), /no gate is called that/);
   assert.throws(() => rustGatesToSkip([gate("build"), gate("cpp_x", ["build"])], [], ["build"]), /needs the Rust gate/);
 });
-
-// Every gate of the engine is either Rust (skipped) or one of these, so a new gate is classified on purpose.
-test("the engine's gate list splits into Rust gates and C++ or tool gates", async () => {
-  const { ENGINE_GATES, ENGINE_RUST_GATES } = await import("../verify/all.mjs");
-  const all = expandGateList(ENGINE_GATES, (dir) => readdirSync(join(ROOT, dir)));
-  const skipped = new Set(rustGatesToSkip(all, all, ENGINE_RUST_GATES));
-  const kept = all.map((each) => each.name).filter((name) => !skipped.has(name));
-  assert.deepEqual(kept.filter((name) => !name.startsWith("cpp_") && name !== "node_tests"), []);
-  assert.ok(!kept.includes("test") && skipped.has("net:boxes") && skipped.has("verify:outfit"));
-});

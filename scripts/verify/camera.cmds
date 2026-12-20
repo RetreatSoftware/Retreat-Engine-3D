@@ -1,6 +1,6 @@
 # Drives the game camera through its commands: the sandbox camera is a retreat_engine_api
 # GameCamera, and the engine builds the real camera from it.
-# Run: cargo run -p retreat_sandbox -- --headless --commands scripts/verify/camera.cmds
+# Run: engine/build/native-debug/sandbox/retreat_sandbox --headless --commands scripts/verify/camera.cmds
 # Expected pictures:
 #   camera_default.png: the usual view: cube in the middle of the green plane, seen from above
 #                       and to the left (identical to the first picture of any other script).

@@ -18,7 +18,6 @@ import { closeSync, cpSync, mkdirSync, openSync, readdirSync, rmSync, statSync }
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { localDepsAreOn } from "../dev/local_deps.mjs";
 import { enqueue, ensureQueueFolders, isFinal, liveRunnerPid, newSubmissionId, queueFolder, readResult } from "./check_queue.mjs";
 import { git, submissionRef } from "./queue_git.mjs";
 
@@ -67,9 +66,6 @@ export function ensureRunner(folder = queueFolder()) {
 /** Submits HEAD of the repository in `cwd`. Returns the stored entry. Throws with what to do on a mistake. */
 export function submitHead(cwd, folder = queueFolder()) {
   const repoPath = git(["rev-parse", "--show-toplevel"], cwd).output;
-  if (localDepsAreOn(repoPath)) {
-    throw new Error(`queue_submit: ${repoPath} builds against local checkouts (scripts/dev/local_deps.mjs is on); run \`node ../Retreat-Engine-3D/scripts/dev/local_deps.mjs off\` there, rebuild, and submit again (the queue tests the pinned commits)`);
-  }
   if (process.env.RETREAT_CORESDK_DIR) {
     throw new Error(`queue_submit: RETREAT_CORESDK_DIR is set (${process.env.RETREAT_CORESDK_DIR}): builds use that CoreSDK checkout, the queue tests the commit in <C++ folder>/coresdk.pin; unset it (\`Remove-Item Env:RETREAT_CORESDK_DIR\`), rebuild, and submit again`);
   }

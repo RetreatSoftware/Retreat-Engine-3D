@@ -8,7 +8,7 @@
 //        [--assets <dir>] [--licensed <dir>] [--scripts <dir> | --no-scripts] [--no-build] [--build-dir <the app's folder>]
 //
 // `--no-build` only assembles the folder from an existing build. `web-release` is the size-optimized build (`-Os`); its
-// sizes are printed with the same rule as the Rust build (`web_sizes.mjs`), and every file that compresses well gets
+// sizes are printed by `web_sizes.mjs`, and every file that compresses well gets
 // `.br` and `.gz` copies (compress_web.mjs), which the game server and the website send to browsers that take them. The page loads `<app>.js`, which loads
 // `<app>.wasm` beside it.
 // --assets (default sandbox/assets) is copied as assets/, --licensed as assets_licensed/ (`licensed://`) when it exists
