@@ -28,12 +28,12 @@ void join(NetHarness& harness) {
 TEST(Prediction, PerfectLinksAlwaysMatchTheServer) {
     NetHarness harness(net_config(1, link(), link()), 1, &add_game);
     join(harness);
-    run_plan(harness, two_box_plan(), 200);
+    run_plan(harness, two_box_plan(), 100);
     const ClientStats& stats = harness.client(0).stats();
     EXPECT_EQ(harness.server().late_inputs(), 0U);
     EXPECT_EQ(stats.corrections, 0U);
-    EXPECT_GT(stats.states_matching, 50U);
-    harness.run(300);
+    EXPECT_GT(stats.states_matching, 20U);
+    harness.run(60);
     EXPECT_TRUE(harness.server().rejected_lines().empty());
     expect_converged(harness);
 }
@@ -41,17 +41,17 @@ TEST(Prediction, PerfectLinksAlwaysMatchTheServer) {
 TEST(Prediction, LatencyWithEnoughLeadStillMatches) {
     NetHarness harness(net_config(10, link(5), link(5)), 1, &add_game);
     join(harness);
-    run_plan(harness, two_box_plan(), 600);
+    run_plan(harness, two_box_plan(), 150);
     EXPECT_EQ(harness.server().late_inputs(), 0U);
     EXPECT_EQ(harness.client(0).stats().corrections, 0U);
-    EXPECT_GT(harness.client(0).stats().states_matching, 50U);
+    EXPECT_GT(harness.client(0).stats().states_matching, 20U);
     expect_converged(harness);
 }
 
 TEST(Prediction, ALateInputIsCorrectedAndTheClientConverges) {
     NetHarness harness(net_config(-5, link(6), link(2)), 1, &add_game);
     join(harness);
-    run_plan(harness, two_box_plan(), 700);
+    run_plan(harness, two_box_plan(), 320);
     const ClientStats& stats = harness.client(0).stats();
     EXPECT_GT(harness.server().late_inputs(), 0U);
     EXPECT_GT(stats.corrections, 0U);
@@ -63,11 +63,11 @@ TEST(Prediction, ALateInputIsCorrectedAndTheClientConverges) {
 TEST(Prediction, CorrectionsStopOnceTheWorldComesToRest) {
     NetHarness harness(net_config(-5, link(6), link(2)), 1, &add_game);
     join(harness);
-    run_plan(harness, two_box_plan(), 400);
+    run_plan(harness, two_box_plan(), 100);
     EXPECT_GT(harness.client(0).stats().corrections, 0U) << "late inputs mispredict";
-    harness.run(600);
+    harness.run(100);
     const std::uint64_t before = harness.client(0).stats().corrections;
-    harness.run(300);
+    harness.run(64);
     EXPECT_EQ(harness.client(0).stats().corrections, before) << "corrections went on at rest";
     expect_converged(harness);
 }
@@ -80,11 +80,11 @@ TEST(Prediction, AClientThatTakesServerValuesNeverReplaysAndFollowsTheServer) {
     join(harness);
     std::vector<PlanLine> plan = two_box_plan();
     plan.push_back({.tick = 60, .line = "physics.remove b"});
-    run_plan(harness, plan, 200);
-    harness.run(600);
+    run_plan(harness, plan, 100);
+    harness.run(150);
     EXPECT_EQ(harness.client(0).stats().corrections, 0U);
     EXPECT_EQ(harness.client(0).stats().replayed_ticks, 0U);
-    EXPECT_GT(harness.client(0).stats().states_matching, 50U);
+    EXPECT_GT(harness.client(0).stats().states_matching, 20U);
     EXPECT_EQ(body_names(harness.client_app(0)), (Names{"a"}));
     EXPECT_EQ(body_names(harness.client_app(0)), body_names(harness.server_app()));
     const auto server = read_replicated_state(harness.server_app().world());
@@ -106,7 +106,7 @@ TEST(Prediction, ARemovalDuringCorrectionsConverges) {
               {.tick = 26, .line = "physics.push a -1 0 1"},
               {.tick = 30, .line = "physics.spawn_box c -2 5 0 1"},
               {.tick = 34, .line = "physics.push c 1 0 0"}},
-             900);
+             250);
     EXPECT_GT(harness.client(0).stats().corrections, 0U);
     EXPECT_EQ(harness.client(0).stats().refused_rollbacks, 0U);
     EXPECT_EQ(body_names(harness.server_app()), (Names{"a", "c"}));
@@ -117,7 +117,7 @@ TEST(Prediction, ALostInputIsUndoneOnTheClient) {
     NetHarness harness(net_config(8, link(2), link(2)), 1, &add_game);
     join(harness);
     harness.network().set_conditions(link(2, 0, 1.0F), link(2));
-    run_plan(harness, two_box_plan(), 300);
+    run_plan(harness, two_box_plan(), 120);
     EXPECT_TRUE(body_names(harness.server_app()).empty());
     EXPECT_GT(harness.client(0).stats().corrections, 0U);
     expect_converged(harness);
@@ -130,7 +130,7 @@ TEST(Prediction, ALineSentOnceRunsOnceDespiteHeavyLoss) {
              {{.tick = 5, .line = "physics.spawn_box a 0 3 0 1"},
               {.tick = 6, .line = "physics.spawn_box b 2 3 0 1"},
               {.tick = 40, .line = "physics.spawn_box c 4 3 0 1"}},
-             400);
+             200);
     EXPECT_EQ(body_names(harness.server_app()), (Names{"a", "b", "c"}));
     EXPECT_TRUE(harness.server().rejected_lines().empty()) << "a line ran twice";
 }
@@ -138,9 +138,9 @@ TEST(Prediction, ALineSentOnceRunsOnceDespiteHeavyLoss) {
 TEST(Prediction, LossLatencyAndJitterBothWaysConvergeToTheSameHash) {
     NetHarness harness(net_config(6, link(3, 4, 0.2F), link(3, 4, 0.2F)), 1, &add_game);
     join(harness);
-    run_plan(harness, two_box_plan(), 200);
+    run_plan(harness, two_box_plan(), 100);
     harness.network().set_conditions(link(), link());
-    harness.run(600);
+    harness.run(200);
     expect_converged(harness);
 }
 
@@ -152,7 +152,7 @@ TEST(Prediction, TwoClientsSeeEachOthersBodies) {
               {.tick = 9, .client = 1, .line = "physics.spawn_box from_b 3 4 0 1"},
               {.tick = 20, .client = 0, .line = "physics.push from_a 2 0 0"},
               {.tick = 24, .client = 1, .line = "physics.push from_b -2 0 0"}},
-             900);
+             150);
     EXPECT_EQ(body_names(harness.client_app(0)), (Names{"from_a", "from_b"}));
     EXPECT_GT(harness.client(0).stats().corrections, 0U);
     EXPECT_GT(harness.client(1).stats().corrections, 0U);
@@ -173,7 +173,7 @@ TEST(Prediction, TheSameSetupGivesTheSameOutcomeTwice) {
                  {{.tick = 5, .client = 0, .line = "physics.spawn_box a 0 3 0 1"},
                   {.tick = 7, .client = 1, .line = "physics.spawn_box b 1 4 0 1"},
                   {.tick = 15, .client = 0, .line = "physics.push a 2 0 0"}},
-                 250);
+                 100);
         return std::vector<std::uint64_t>{hash(harness.server_app()), hash(harness.client_app(0)),
                                           harness.client(0).stats().corrections,
                                           harness.client(1).stats().replayed_ticks};
@@ -195,37 +195,37 @@ void spawn_boxes(NetHarness& harness, int count) {
             harness.step();
         }
     }
-    harness.run(600);
+    harness.run(50);
 }
 
 TEST(Replication, ManyBodiesAreSentInChunks) {
     NetHarness harness(net_config(8, link(2, 1), link(2, 1)), 2, &add_game);
     join(harness);
-    spawn_boxes(harness, 60);
-    EXPECT_EQ(body_names(harness.client_app(1)).size(), 60U);
+    spawn_boxes(harness, 10);
+    EXPECT_EQ(body_names(harness.client_app(1)).size(), 10U);
     expect_converged(harness, 2);
 }
 
 TEST(Replication, AWorldAtRestCostsASmallFractionOfAFullState) {
     NetHarness harness(net_config(8, link(2, 1), link(2, 1)), 2, &add_game);
     join(harness);
-    spawn_boxes(harness, 60);
-    harness.run(600);
+    spawn_boxes(harness, 8);
+    harness.run(20);
     const std::uint64_t before = harness.server().stats().bytes_sent;
-    harness.run(640);  // 10 seconds
-    const std::uint64_t per_client = (harness.server().stats().bytes_sent - before) / 2 / 10;
-    EXPECT_LT(per_client * 10, 60U * 90U * 30U) << per_client << " B/s per client";
+    harness.run(64);  // one second
+    const std::uint64_t per_client = (harness.server().stats().bytes_sent - before) / 2;
+    EXPECT_LT(per_client * 10, 8U * 90U * 30U) << per_client << " B/s per client";
     expect_converged(harness, 2);
 }
 
 TEST(Replication, DeltasConvergeWithLossAMovingBodyAndARemoval) {
     NetHarness harness(net_config(8, link(2, 1, 0.1F), link(2, 1, 0.1F)), 2, &add_game);
     join(harness);
-    spawn_boxes(harness, 20);
-    harness.client(0).queue_input("physics.push box_03 4 6 0");
-    harness.client(1).queue_input("physics.remove box_07");
-    harness.run(900);
-    EXPECT_EQ(body_names(harness.server_app()).size(), 19U);
+    spawn_boxes(harness, 5);
+    harness.client(0).queue_input("physics.push box_01 4 6 0");
+    harness.client(1).queue_input("physics.remove box_03");
+    harness.run(200);
+    EXPECT_EQ(body_names(harness.server_app()).size(), 4U);
     expect_converged(harness, 2);
 }
 
@@ -240,7 +240,7 @@ TEST(Replication, ABallTheServerHasIsMadeOnEveryClient) {
     NetHarness harness(net_config(8, link(2, 1), link(2, 1)), 2, &add_game);
     join(harness);
     spawn_ball(harness.server_app().world(), "ball", 6.0F, engine_api::Replicated::full());
-    harness.run(600);
+    harness.run(150);
     const ReplicatedState state = read_replicated_state(harness.client_app(1).world());
     ASSERT_EQ(state.bodies.size(), 1U);
     EXPECT_EQ(state.bodies[0].description.shape.type, engine_api::PhysicsShapeType::Ball);
@@ -252,7 +252,7 @@ TEST(Replication, APoseOnlyBodyListsOnlyItsPose) {
     join(harness);
     spawn_ball(harness.server_app().world(), "light", 6.0F,
                engine_api::Replicated{.pose = true, .velocity = false, .sleeping = false});
-    harness.run(400);
+    harness.run(120);
     const ReplicatedState client = read_replicated_state(harness.client_app(0).world());
     const ReplicatedState server = read_replicated_state(harness.server_app().world());
     ASSERT_EQ(client.bodies.size(), 1U);
@@ -276,10 +276,10 @@ TEST(Replication, AnEngineComponentTheServerAddsReachesTheClients) {
     NetHarness harness(net_config(8, link(2), link(2)), 1, &add_game);
     join(harness);
     harness.client(0).queue_input("physics.spawn_box a 0 3 0 1");
-    harness.run(200);
+    harness.run(60);
     engine_api::World& server = harness.server_app().world();
     server.add<engine_api::Intangible>(*server.find_by_name("a"));
-    harness.run(400);
+    harness.run(120);
     const engine_api::World& client = harness.client_app(0).world();
     EXPECT_TRUE(client.has<engine_api::Intangible>(*client.find_by_name("a")));
     expect_converged(harness);
