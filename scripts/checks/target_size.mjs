@@ -11,7 +11,7 @@
 // brings the objects back); `vcpkg_installed` goes only if that is not enough, because restoring it
 // holds the PC's one vcpkg lock.
 
-import { lstatSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -57,6 +57,8 @@ const gigabytes = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 /** Measures `<root>/target` and runs `cargo clean` there when it is over the limit. A failed clean
  * (a file another process holds) is reported and the check goes on. */
 export function pruneTarget(root, print, limit = TARGET_LIMIT_BYTES) {
+  // No Cargo.toml: a C++ repository. Its `target/` holds only check logs and pictures, and `cargo clean` has nothing to do.
+  if (!existsSync(join(root, "Cargo.toml"))) return { bytes: 0, cleaned: false };
   const bytes = folderBytes(join(root, "target"));
   if (!mustClean(bytes, limit)) return { bytes, cleaned: false };
   print(`target/ is ${gigabytes(bytes)}, over the ${gigabytes(limit)} limit: cargo clean (the build comes back from sccache)`);

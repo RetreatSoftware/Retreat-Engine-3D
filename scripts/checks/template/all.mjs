@@ -10,11 +10,7 @@
 // gates `scripts/cpp/cpp.mjs`, the fixed shim (copy CoreSDK's `scripts/cpp/cpp.mjs`, set `CPP_FOLDER`) plus
 // `<C++ folder>/coresdk.pin`, `CMakePresets.json`, `vcpkg.json` and the root `.clang-format`/`.clang-tidy`
 // (`cpp.mjs sync-config`); it builds in `<C++ folder>/build/` (Retreat-CoreSDK `CLAUDE.md`, "C++ tooling").
-// Until the repository has C++, delete `...cppGates()`; after the Rust to C++ cutover, delete the Rust gates.
-// `RUST_GATES` names the Rust gates: while Rust is frozen they are skipped when no Rust input changed (engine
-// `scripts/checks/rust_inputs.mjs`). A repository whose Rust is not frozen leaves `frozenRust` out.
-// List every Rust gate of the repository, and first check that its Rust tests read none of the
-// `NOT_RUST_INPUTS` paths (Dungeon-Crawler's read every `.cmds` under `scripts/`, `cpp_*` included).
+// A C++-only repository (every Retreat repository but the website): no Rust gates, no `frozenRust`.
 
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -40,17 +36,9 @@ function checksFolder() {
 const load = (file) => import(pathToFileURL(join(checksFolder(), file)).href);
 const { cppGates } = await load("cpp_gates.mjs");
 
-export const RUST_GATES = ["fmt", "test", "clippy", "wasm32"];
-
-export const GATES = [
-  { name: "fmt", pool: "tool", mode: "both", run: ["cargo", "fmt", "--all", "--check"] },
-  { name: "test", pool: "cargo", mode: "both", uses: ["target-debug"], run: ["cargo", "test", "--workspace"], fastArgs: ["--workspace"] },
-  { name: "clippy", pool: "cargo", uses: ["target-debug"], run: ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"] },
-  { name: "wasm32", pool: "cargo", mode: "both", uses: ["target-wasm32-debug"], run: ["cargo", "check", "--workspace", "--target", "wasm32-unknown-unknown"] },
-  ...cppGates(),
-];
+export const GATES = [...cppGates()];
 
 if (process.argv[1] && resolve(process.argv[1]) === SELF) {
   const { runChecks } = await load("run_checks.mjs");
-  process.exit(await runChecks({ root: ROOT, entries: GATES, frozenRust: RUST_GATES, argv: process.argv.slice(2), title: "checks" }));
+  process.exit(await runChecks({ root: ROOT, entries: GATES, argv: process.argv.slice(2), title: "checks" }));
 }
