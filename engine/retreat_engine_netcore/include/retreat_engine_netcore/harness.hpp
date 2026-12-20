@@ -29,6 +29,8 @@ struct HarnessConfig {
     std::uint64_t seed = 1;
     ServerLimits limits;
     std::vector<std::string> allowed_commands;
+    // How long a client keeps trying to reconnect (the production default; a test may shorten it).
+    std::uint64_t reconnect_window_ticks = ClientConfig{}.reconnect_window_ticks;
 };
 
 // Adds the game to one machine's app (resources, systems, commands); called for the server and for each client

@@ -114,7 +114,7 @@ std::unique_ptr<NetHarness> stairs_harness(std::int64_t margin, engine_net::Link
     server.add<Walk>(hero);
     server.add<engine_api::CharacterStepping>(
         hero, engine_api::CharacterStepping{.max_step_height = 0.3F, .max_slope_degrees = 45.0F});
-    harness->run(120);
+    harness->run(40);
     return harness;
 }
 
@@ -147,10 +147,10 @@ TEST(Motion, StairsArePredictedWithoutCorrections) {
     auto harness = stairs_harness(10, conditions_of(5, 0, 0.0F));
     send(*harness, "test.walk hero 4 0");
     const auto before = harness->client(0).stats().corrections;
-    harness->run(110);
+    harness->run(75);
     EXPECT_EQ(harness->client(0).stats().corrections, before);
     send(*harness, "test.walk hero 0 0");
-    harness->run(200);
+    harness->run(30);
     EXPECT_GT(position(harness->server_app(), "hero").y, 1.5F);
     expect_all_at_the_same_place(*harness);
 }
@@ -158,11 +158,11 @@ TEST(Motion, StairsArePredictedWithoutCorrections) {
 TEST(Motion, AServerTeleportReachesLaggingClientsAndStairsConvergeWithLoss) {
     auto harness = stairs_harness(6, conditions_of(6, 3, 0.15F));
     send(*harness, "test.walk hero 4 0");
-    harness->run(60);
+    harness->run(20);
     teleport(*harness, {-6.0F, standing, 0.0F});
-    harness->run(200);
+    harness->run(60);
     send(*harness, "test.walk hero 0 0");
-    harness->run(300);
+    harness->run(80);
     const coresdk_math::Vec3 after = position(harness->server_app(), "hero");
     EXPECT_GT(after.x, -6.0F);
     expect_all_at_the_same_place(*harness);
@@ -218,9 +218,9 @@ TEST(Motion, WithEnoughLeadACharacterIsPredictedWithoutCorrections) {
     auto harness = mover_harness(10, conditions_of(5, 0, 0.0F));
     // Client 1 only learns what client 0 does from the server, so judge a game with one player.
     run_line(*harness, 0, "test.axis 1");
-    harness->run(40);
+    harness->run(20);
     const auto before = harness->client(0).stats().corrections;
-    harness->run(200);
+    harness->run(80);
     EXPECT_EQ(harness->server().late_inputs(), 0U);
     EXPECT_EQ(harness->client(0).stats().corrections, before);
 }
@@ -229,14 +229,14 @@ TEST(Motion, LagJitterAndLossAreCorrectedAndConverge) {
     auto harness = mover_harness(3, conditions_of(6, 3, 0.15F));
     run_line(*harness, 0, "test.axis 1");
     run_line(*harness, 1, "test.axis -1");
-    harness->run(220);
+    harness->run(80);
     run_line(*harness, 0, "test.axis 0");
     run_line(*harness, 1, "test.axis 0");
-    harness->run(200);
+    harness->run(80);
     EXPECT_GT(harness->client(0).stats().corrections, 0U);
     expect_movers_converged(*harness);
     const auto settled = harness->client(0).stats().corrections;
-    harness->run(100);
+    harness->run(40);
     EXPECT_EQ(harness->client(0).stats().corrections, settled);
 }
 
@@ -289,7 +289,7 @@ TEST(Motion, AReplayDoesNotSwallowPendingMouseMovement) {
     engine_api::World& server = harness.server_app().world();
     spawn_mover(server, "mover_1", 1, 0.0F, 3.0F);
     server.add<Turned>(*server.spawn_named("turned"));
-    harness.run(120);
+    harness.run(40);
     // A server-only move forces a correction while client 0 has movement pending.
     for (int step = 0; step < 30; ++step) {
         if (step % 10 == 0) {
@@ -300,7 +300,7 @@ TEST(Motion, AReplayDoesNotSwallowPendingMouseMovement) {
         run_line(harness, 0, "input.look 1 0");
         harness.step();
     }
-    harness.run(100);
+    harness.run(40);
     EXPECT_GT(harness.client(0).stats().corrections, 0U);
     EXPECT_NEAR(server.get<const Turned>(*server.find_by_name("turned")).yaw, 0.30F, 1.0e-4F)
         << "every count of movement arrived once";

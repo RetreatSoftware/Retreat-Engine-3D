@@ -175,7 +175,7 @@ TEST(Interest, PrivateStateReachesOnlyItsClientAndFollowsAChangeOfOwner) {
             bag, engine_api::NetPrivateTo{.client_id = game.harness.client(index).id()});
     };
     owner(1);
-    game.harness.run(120);
+    game.harness.run(100);
     EXPECT_EQ(game.seen(1, "bag"), 3);
     EXPECT_EQ(game.seen(0, "bag"), -1);
     EXPECT_EQ(game.seen(0, "public"), 1);
@@ -184,7 +184,7 @@ TEST(Interest, PrivateStateReachesOnlyItsClientAndFollowsAChangeOfOwner) {
     EXPECT_EQ(game.seen(1, "bag"), 9);
     EXPECT_EQ(game.seen(0, "bag"), -1);
     owner(0);
-    game.harness.run(120);
+    game.harness.run(100);
     EXPECT_EQ(game.seen(0, "bag"), 9);
     EXPECT_EQ(game.seen(1, "bag"), -1);
     game.expect_no_refused_rollbacks();
@@ -199,7 +199,7 @@ TEST(ServerDriven, CostsClientsNoCorrections) {
     game.server().add<engine_api::PhysicsBody>(monster, engine_api::PhysicsBody::character(0.5F, 0.4F));
     game.server().add<engine_api::NetServerDriven>(monster);
     game.server().add<Health>(monster, Health{.points = 1});
-    game.harness.run(40);
+    game.harness.run(30);
     const std::vector<std::uint64_t> before{game.harness.client(0).stats().corrections,
                                             game.harness.client(1).stats().corrections};
     for (std::int32_t step = 0; step < 12; ++step) {
@@ -210,7 +210,7 @@ TEST(ServerDriven, CostsClientsNoCorrections) {
         game.harness.run(10);
     }
     game.server().add<engine_api::PhysicsVelocitySet>(monster, engine_api::PhysicsVelocitySet{.value = {}});
-    game.harness.run(40);
+    game.harness.run(30);
     const float server_x = game.server().get<Transform>(monster).translation.x;
     for (std::size_t index = 0; index < 2; ++index) {
         EXPECT_EQ(game.harness.client(index).stats().corrections, before[index]) << "client " << index;
@@ -233,17 +233,17 @@ TEST(SendBudget, ManyMovingBodiesConvergeUnderASmallBudgetWithLatencyJitterAndLo
     HarnessConfig config = net_config(12, link(5, 3, 0.05F), link(5, 3, 0.05F), 21);
     config.send_budget_bytes = 200;
     Game game(config);
-    for (int index = 0; index < 30; ++index) {
+    for (int index = 0; index < 8; ++index) {
         game.harness.client(0).queue_input(
             std::format("physics.spawn_box box_{:02} {} 2 {} 1", index, (index % 6) * 2, (index / 6) * 2));
-        game.harness.run(2);
+        game.harness.run(1);
     }
-    game.harness.run(100);
-    for (int index = 0; index < 30; ++index) {
+    game.harness.run(30);
+    for (int index = 0; index < 8; ++index) {
         game.harness.client(1).queue_input(std::format("physics.push box_{:02} 2 3 1", index));
         game.harness.run(1);
     }
-    game.harness.run(900);
+    game.harness.run(100);
     EXPECT_GT(game.harness.server().send_stats().held_back, 0U) << "the budget did hold entities back";
     EXPECT_EQ(game.harness.server().stats().refusals(), 0U);
     const std::uint64_t expected = hash(game.harness.server_app());

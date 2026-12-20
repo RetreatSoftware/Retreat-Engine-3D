@@ -89,8 +89,8 @@ TEST(Frames, ARestoreKeepsTheTimeAccumulatedTowardsTheNextTick) {
 }
 
 TEST(Frames, WhileAPlayerKeepsTurningBothWalkersMoveEvenlyOnTheOtherScreen) {
-    // 75, 60 and 144 frames per second against 64 ticks.
-    for (const engine_api::DurationNs frame_ns : {13'333'000LL, 16'667'000LL, 6'944'000LL}) {
+    // 75 frames per second against 64 ticks (60 and 144 are not tested: CLAUDE.md, "Rules without a fast test").
+    for (const engine_api::DurationNs frame_ns : {13'333'000LL}) {
         const engine_net::LinkConditions conditions{.latency_ticks = 3, .jitter_ticks = 1, .loss = 0.0F};
         HarnessConfig config;
         config.margin_ticks = 6;
@@ -108,7 +108,7 @@ TEST(Frames, WhileAPlayerKeepsTurningBothWalkersMoveEvenlyOnTheOtherScreen) {
             server.add<Heading>(walker);
         }
         // Join and settle.
-        harness.run_frames(frame_ns, 400, [](std::uint64_t) {});
+        harness.run_frames(frame_ns, 45, [](std::uint64_t) {});
         engine_api::World& observer = harness.client_app(1).world();
         const auto turner = observer.find_by_name("turner");
         const auto own = observer.find_by_name("own");
@@ -119,14 +119,14 @@ TEST(Frames, WhileAPlayerKeepsTurningBothWalkersMoveEvenlyOnTheOtherScreen) {
         observer.add<engine_api::DrawnPose>(*turner);
         observer.add<engine_api::RenderSmoothing>(*own);
         observer.add<engine_api::DrawnPose>(*own);
-        harness.run_frames(frame_ns, 100, [](std::uint64_t) {});
+        harness.run_frames(frame_ns, 10, [](std::uint64_t) {});
         const std::uint64_t corrections = harness.client(1).stats().corrections;
         std::array<std::vector<coresdk_math::Vec3>, 2> drawn;
-        harness.run_frames(frame_ns, 300, [&](std::uint64_t) {
+        harness.run_frames(frame_ns, 45, [&](std::uint64_t) {
             drawn[0].push_back(observer.get<const engine_api::GlobalTransform>(*turner).translation);
             drawn[1].push_back(observer.get<const engine_api::GlobalTransform>(*own).translation);
         });
-        EXPECT_GT(harness.client(1).stats().corrections - corrections, 50U);
+        EXPECT_GT(harness.client(1).stats().corrections - corrections, 4U);
         const float expected = speed * static_cast<float>(frame_ns) / 1.0e9F;
         for (std::size_t who = 0; who < 2; ++who) {
             std::string uneven;

@@ -53,7 +53,7 @@ NetHarness::NetHarness(const HarnessConfig& config, std::uint32_t client_count, 
                        ClientConfig{.margin_ticks = config.margin_ticks,
                                     .nonce = 1000 + index,
                                     .token = std::nullopt,
-                                    .reconnect_window_ticks = ClientConfig{}.reconnect_window_ticks,
+                                    .reconnect_window_ticks = config.reconnect_window_ticks,
                                     .reconnect_retry_ticks = ClientConfig{}.reconnect_retry_ticks},
                        [network = network_] { return network->connect(); });
         auto runner = std::make_unique<engine_core::AppRunner>(*app);

@@ -61,11 +61,13 @@ TEST(Reconnect, AfterATwentySecondOutageTheSamePlayerJoinsAgain) {
 }
 
 TEST(Reconnect, ANetworkThatStaysDownEndsInAClearMessageAfterTheWindow) {
-    NetHarness harness(config(2), 1, &named_game);
+    HarnessConfig short_window = config(2);
+    short_window.reconnect_window_ticks = 200;  // the default is 3840
+    NetHarness harness(short_window, 1, &named_game);
     ASSERT_TRUE(harness.run_until_joined(100));
     outage_of_twenty_seconds(harness);
     // The attempts connect on the loopback but hear nothing.
-    harness.run(ClientConfig{}.reconnect_window_ticks + 600);
+    harness.run(short_window.reconnect_window_ticks + 300);
     EXPECT_FALSE(harness.client(0).joined());
     EXPECT_EQ(link(harness).link, NetLink::Lost);
     EXPECT_EQ(link(harness).message, "the connection to the server was lost and could not be made again");
@@ -80,7 +82,7 @@ TEST(Reconnect, AReconnectNeverTakesOverALaterLogin) {
     const auto other = harness.network().connect();
     other->send(engine_net::Channel::Unreliable,
                 encode_client_message(Hello{.nonce = 5, .token = "dana", .resume_of = std::nullopt}));
-    harness.run(400);
+    harness.run(150);
     EXPECT_FALSE(harness.client(0).joined());
     EXPECT_EQ(link(harness).link, NetLink::Lost);
     EXPECT_EQ(link(harness).message, "you joined from another place");
@@ -91,7 +93,7 @@ TEST(Reconnect, AClientThatNeverJoinedDoesNotRetry) {
     NetHarness harness(config(2), 1, &named_game);
     harness.run(1);
     harness.network().disconnect(0);
-    harness.run(600);
+    harness.run(250);
     EXPECT_EQ(link(harness).link, NetLink::Lost);
     EXPECT_EQ(harness.client(0).stats().reconnects, 0U);
 }
