@@ -289,10 +289,17 @@ ReplicatedState read_replicated_state(World& world, std::size_t* oversized) {
     bool body_pending = false;
     for (NetValue& value : values) {
         // Too large to send: the data itself, or with its names more than one message holds.
-        encoded.clear();
-        write_net_value(encoded, value);
-        if (value.data.size() > engine_api::max_module_state_bytes ||
-            encoded.bytes().size() > max_state_payload_bytes) {
+        // Whatever is far under the limit is not encoded just to measure it: three lengths take at most 3 bytes each
+        // below 16 KB, and the version one more.
+        constexpr std::size_t framing_bytes_at_most = 16;
+        const std::size_t parts = value.entity.size() + value.id.size() + value.data.size();
+        bool too_large = value.data.size() > engine_api::max_module_state_bytes;
+        if (!too_large && parts + framing_bytes_at_most > max_state_payload_bytes) {
+            encoded.clear();
+            write_net_value(encoded, value);
+            too_large = encoded.bytes().size() > max_state_payload_bytes;
+        }
+        if (too_large) {
             if (oversized != nullptr) {
                 ++*oversized;
             }

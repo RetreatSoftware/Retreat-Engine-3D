@@ -18,7 +18,7 @@ ComponentsSnapshot capture_rollback_components(World& world) {
     for (const auto& [id, component] : world.init_resource<RollbackComponents>().by_id) {
         std::any value = component.capture(world);
         if (value.has_value()) {
-            snapshot.values.emplace_back(id, std::move(value));
+            snapshot.values.emplace_back(std::string_view(id), std::move(value));
         }
     }
     return snapshot;
@@ -28,7 +28,7 @@ void restore_rollback_components(World& world, const ComponentsSnapshot& snapsho
     const auto& registry = world.init_resource<RollbackComponents>();
     for (const auto& [id, value] : snapshot.values) {
         if (!registry.by_id.contains(id)) {
-            throw FatalError("a snapshot holds `" + id + "`, which this world never registered");
+            throw FatalError("a snapshot holds `" + std::string(id) + "`, which this world never registered");
         }
     }
     // Every registered component is restored: one the snapshot does not hold had no holder at the capture.

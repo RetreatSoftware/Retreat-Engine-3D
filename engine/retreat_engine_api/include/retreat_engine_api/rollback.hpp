@@ -31,7 +31,9 @@ struct RollbackComponents {  // NOLINT(bugprone-exception-escape): the implicit 
 
 // Only the components that some entity held; sorted by id.
 struct ComponentsSnapshot {  // NOLINT(bugprone-exception-escape): the implicit move of its vector may allocate
-    std::vector<std::pair<std::string, std::any>> values;
+    // The ids are the registry's own keys (map nodes never move), so a capture copies no string; a snapshot is only
+    // restored into the world that made it.
+    std::vector<std::pair<std::string_view, std::any>> values;
 };
 
 [[nodiscard]] ComponentsSnapshot capture_rollback_components(World& world);

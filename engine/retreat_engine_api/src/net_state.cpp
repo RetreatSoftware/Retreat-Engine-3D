@@ -35,24 +35,65 @@ std::vector<NetValue> read_net_values(World& world) {
     if (registry == nullptr) {
         return values;
     }
+    // Every (entity, type) pair, in registry order (by id) within an entity. The name and the retired flag are looked
+    // up once per entity, not once per value: they cost a map lookup and two liveness checks each.
+    struct Held {
+        Entity entity;
+        const std::string* id = nullptr;
+        const NetStateType* type = nullptr;
+    };
+    std::vector<Held> held;
     for (const auto& [id, type] : registry->by_id) {
-        const std::vector<Entity> entities = type.entities(world);
-        values.reserve(values.size() + entities.size());
-        for (const Entity entity : entities) {
-            const auto name = world.name_of(entity);
-            if (!name.has_value() || world.has<RetiredEntity>(entity)) {
-                continue;
-            }
-            if (auto data = type.read(world, entity)) {
-                values.push_back(
-                    {.entity = std::string(*name), .id = id, .version = type.version, .data = std::move(*data)});
+        for (const Entity entity : type.entities(world)) {
+            held.push_back({.entity = entity, .id = &id, .type = &type});
+        }
+    }
+    if (held.empty()) {
+        return values;
+    }
+    std::ranges::stable_sort(held, {}, [](const Held& one) { return one.entity.bits; });
+    struct Group {
+        std::string_view name;
+        std::size_t first = 0;
+        std::size_t end = 0;
+    };
+    std::vector<Group> groups;
+    for (std::size_t first = 0; first < held.size();) {
+        std::size_t end = first + 1;
+        while (end < held.size() && held[end].entity.bits == held[first].entity.bits) {
+            ++end;
+        }
+        const Entity entity = held[first].entity;
+        const auto name = world.name_of(entity);
+        if (name.has_value() && !world.has<RetiredEntity>(entity)) {
+            groups.push_back({.name = *name, .first = first, .end = end});
+        }
+        first = end;
+    }
+    // Names are unique except for transient duplicates; the value order then also depends on the data, so those
+    // (rare) cases take the full sort below.
+    std::ranges::stable_sort(groups, {}, &Group::name);
+    bool shared_name = false;
+    for (std::size_t index = 1; index < groups.size() && !shared_name; ++index) {
+        shared_name = groups[index].name == groups[index - 1].name;
+    }
+    values.reserve(held.size());
+    for (const Group& group : groups) {
+        for (std::size_t index = group.first; index < group.end; ++index) {
+            const Held& one = held[index];
+            if (auto data = one.type->read(world, one.entity)) {
+                values.push_back({.entity = std::string(group.name),
+                                  .id = *one.id,
+                                  .version = one.type->version,
+                                  .data = std::move(*data)});
             }
         }
     }
-    // Entities sharing a name are only ever transient; the data makes the order total anyway.
-    std::ranges::sort(values, [](const NetValue& a, const NetValue& b) {
-        return std::tie(a.entity, a.id, a.data) < std::tie(b.entity, b.id, b.data);
-    });
+    if (shared_name) {
+        std::ranges::sort(values, [](const NetValue& a, const NetValue& b) {
+            return std::tie(a.entity, a.id, a.data) < std::tie(b.entity, b.id, b.data);
+        });
+    }
     return values;
 }
 
