@@ -1,7 +1,6 @@
 // The shared check runner: runs a repository's gate list (`scripts/verify/all.mjs` of each
 // repository) in parallel lanes, prints a line per gate and a summary with times, and exits 1 naming
-// every failed gate and its log. Dungeon-Crawler loads this file from the engine checkout its
-// Cargo.lock pins (`engine_checkout.mjs`), as it does `run_in_browser.mjs`.
+// every failed gate and its log. Every repository loads this file from an engine checkout (the queue: RETREAT_CHECKS_DIR).
 //
 //   node scripts/verify/all.mjs                       the automated tests (`TEST_GATES` in lane_plan.mjs);
 //                                                     nothing else runs unless it is named
