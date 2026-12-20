@@ -181,13 +181,13 @@ TEST(Prediction, TheSameSetupGivesTheSameOutcomeTwice) {
     EXPECT_EQ(outcome(), outcome());
 }
 
-void spawn_boxes(NetHarness& harness, int count) {
+void spawn_boxes(NetHarness& harness, int count, const std::string& name_prefix = "box_") {
     std::vector<std::string> lines;
     for (int index = 0; index < count; ++index) {
         const float x = (static_cast<float>(index % 10) * 1.2F) - 5.0F;
         const int row = index / 10;
         const float z = (static_cast<float>(row) * 1.2F) - 3.0F;
-        lines.push_back(std::format("physics.spawn_box box_{:02} {} 1 {} 0.5", index, x, z));
+        lines.push_back(std::format("physics.spawn_box {}{:02} {} 1 {} 0.5", name_prefix, index, x, z));
     }
     for (std::size_t index = 0; index < lines.size(); ++index) {
         harness.client(0).queue_input(lines[index]);
@@ -201,8 +201,10 @@ void spawn_boxes(NetHarness& harness, int count) {
 TEST(Replication, ManyBodiesAreSentInChunks) {
     NetHarness harness(net_config(8, link(2, 1), link(2, 1)), 2, &add_game);
     join(harness);
-    spawn_boxes(harness, 10);
-    EXPECT_EQ(body_names(harness.client_app(1)).size(), 10U);
+    // Long names make one broadcast about 1.6 KB, over the 1100 bytes of a state message and the 1150 of a datagram:
+    // it only arrives when it is cut into chunks (a datagram that is too large is refused and counted).
+    spawn_boxes(harness, 12, std::string(90, 'b') + "_");
+    EXPECT_EQ(body_names(harness.client_app(1)).size(), 12U);
     expect_converged(harness, 2);
 }
 

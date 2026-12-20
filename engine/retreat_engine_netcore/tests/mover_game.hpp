@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "retreat_engine_api/command_registry.hpp"
@@ -115,8 +116,13 @@ inline HarnessConfig mover_config(std::int64_t margin, engine_net::LinkCondition
 
 // Two joined clients, each with a character the server spawned.
 inline std::unique_ptr<NetHarness> mover_harness(std::int64_t margin, engine_net::LinkConditions conditions,
-                                                 std::uint32_t clients = 2) {
-    auto harness = std::make_unique<NetHarness>(mover_config(margin, conditions, 21), clients, &add_mover_game);
+                                                 std::uint32_t clients = 2,
+                                                 std::optional<ServerLimits> limits = std::nullopt) {
+    HarnessConfig config = mover_config(margin, conditions, 21);
+    if (limits) {
+        config.limits = *limits;
+    }
+    auto harness = std::make_unique<NetHarness>(config, clients, &add_mover_game);
     static_cast<void>(harness->run_until_joined(600));
     for (std::uint32_t owner = 0; owner < clients; ++owner) {
         spawn_mover(harness->server_app().world(), std::format("mover_{}", owner), owner, 0.0F,

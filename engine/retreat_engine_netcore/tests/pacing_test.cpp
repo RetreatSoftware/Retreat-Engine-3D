@@ -123,8 +123,18 @@ void stall(NetHarness& harness, std::uint64_t frozen, std::uint64_t awake, std::
     }
 }
 
+// The production burst limits (1024 inputs, 1536 datagrams: sixteen seconds of play) scaled by 1/8, because the
+// stalls here are two seconds instead of sixteen: a stall of two seconds must still pass a limiter that would refuse
+// the old fixed per-window counts (found by the Rust build, net_slow_clients.rs).
+ServerLimits scaled_burst_limits() {
+    ServerLimits limits;
+    limits.max_input_burst = 128;
+    limits.max_datagram_burst = 192;
+    return limits;
+}
+
 std::unique_ptr<NetHarness> session(engine_net::LinkConditions conditions) {
-    auto harness = mover_harness(2, conditions, 1);
+    auto harness = mover_harness(2, conditions, 1, scaled_burst_limits());
     harness->run_frames(frame_ns, 20, [](std::uint64_t) {});
     return harness;
 }

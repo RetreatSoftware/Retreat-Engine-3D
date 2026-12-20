@@ -245,7 +245,7 @@ cache 436 s (was 19-30 min). `clang-analyzer-*` on the gtest files is nearly all
 **Crash dumps** (2026-12-16; `retreat_engine_platform/crash_dump.hpp`, installed by `launch`, Windows): an unhandled crash
 of a native app prints `crash: exception 0x...; minidump <path>` and keeps its exit code. Folder: `RETREAT_CRASH_DIR`, else
 `target/checks/crashes`; the check queue sets it to `%LOCALAPPDATA%/retreat-check-queue/crashes` (outlives its clones);
-the newest 10 are kept. Not caught: `std::abort`, `__fastfail`. Test: `crash_dump_test.cpp` crashes a child. **Open:** two
+the newest 10 are kept. Not caught: `std::abort`, `__fastfail`. Test: none since task Q4a (it crashed a child process; see "Rules without a fast test"; `git log -- engine/retreat_engine_platform/tests/crash_dump_test.cpp` has it). **Open:** two
 Modules preview scripts once ended with 0xC0000005 at or after `quit` on a stalled PC (4 min instead of 3 s); not
 reproduced and unexplained. The next one leaves a dump.
 
@@ -1240,18 +1240,19 @@ Real defects found on the way: the mip chain of every texture and the byte-by-by
 - **Network timing at seconds scale** (`latency_test.cpp`, deleted): another player sees an action within
   `local_latency_budget_ms` after joining and a minute later, after a stalled join, after either window froze for 1 s
   and 3 s, after a late join; and the other player moves evenly while the observer drains its lead. They need 6 to 70
-  seconds of 75 fps play. The pure pacing rules are `tick_pacing_test`; the walkers network scenario of
-  `cpp_net_game` (a tool, run by name) shows the delay.
+  seconds of 75 fps play. The pure pacing rules are `tick_pacing_test`; nothing tests the delay end to end now (the
+  walkers scenario of `cpp_net_game`, a tool, shows only that the games run).
 - **Pacing:** a client whose clock runs 5% fast never piles up lead (needs about 2000 ticks); a slow renderer's late
   inputs fall below 64 per 640 ticks once its pacing has converged (about 600 ticks); a stall longer than 2 s and frame rates
   of 60 and 144 per second in `Frames` are not tried.
 - **Send budget:** many moving bodies converge under a 200 byte budget with latency, jitter and 5% loss (30 boxes, 900
-  ticks). The budget's own rules are `state_delta_test`.
-- **Removed entities are purged after the rollback window** (512 ticks) in `NetState`; the purge is covered by the
-  physics app's rollback tests.
+  ticks; `SendBudget.ManyMovingBodies...` deleted, an 8 box version did not converge in 0.1 s). The budget's own rules are
+  `state_delta_test`.
+- **Removed entities are purged after the rollback window** (512 ticks) in `NetState` (the last assertion of
+  `RemovedEntitiesAreRetiredAndPurged`, removed: it needs 600 ticks); retirement is still tested, the purge itself is not.
 - **Long rollback window:** a restore after 512 ticks (`Rollback.ALongWindowStillMatches` now 128 ticks).
-- **The crash dump** of an unhandled crash (`crash_dump_test.cpp`, not built: it starts a child process, 0.1-0.25 s).
-  Run it by hand by adding the file to the platform test target.
+- **The crash dump** of an unhandled crash (`crash_dump_test.cpp`, deleted: it starts a child process, 0.1-0.25 s; the
+  file is in git history, commit before Q4a).
 - Reduced, not removed: scenes and tick counts of the replication, prediction, motion, slow-client, interest and
   reconnect tests (`Reconnect` takes `HarnessConfig::reconnect_window_ticks`), the rain scene of the physics
   determinism goldens (24 boxes, 300 ticks; `state_hash 0x1e4ff1fc6b57d506`, re-recorded 2026-12-17).
