@@ -134,9 +134,10 @@ TEST(Determinism, ACopyRestoredAndRerunGivesTheSameBits) {
     EXPECT_EQ(world.full_hash(), first);
 }
 
-// (The rain scene is 24 boxes for 300 ticks, re-recorded 2026-12-17 for the 0.1 s test limit; the capsule and box scenes
-// are unchanged.) The same numbers on native-debug, native-release, native-asan, web-dev and web-release: a difference between
-// targets (or an unintended change of behaviour) changes them. Re-record only for an intended change.
+// (The rain scene is 24 boxes for 300 ticks, re-recorded 2026-12-17 for the 0.1 s test limit; the capsule and box
+// scenes are unchanged.) The same numbers on native-debug, native-release, native-asan, web-dev and web-release: a
+// difference between targets (or an unintended change of behaviour) changes them. Re-record only for an intended
+// change.
 TEST(Determinism, GoldenHashesAreTheSameOnEveryTarget) {
     World rain = build(box_rain(24, true), 0);
     World capsules = build(capsule_scene(), 0);

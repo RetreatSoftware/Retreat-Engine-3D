@@ -168,23 +168,23 @@ TEST(Interest, PrivateStateReachesOnlyItsClientAndFollowsAChangeOfOwner) {
     Game game(net_config(10, link(4), link(4), 5));
     game.harness.client(0).queue_input("test.add bag 3");
     game.harness.client(0).queue_input("test.add public 1");
-    game.harness.run(60);
+    game.harness.run(40);
     const Entity bag = *game.server().find_by_name("bag");
     const auto owner = [&](std::size_t index) {
         game.server().add<engine_api::NetPrivateTo>(
             bag, engine_api::NetPrivateTo{.client_id = game.harness.client(index).id()});
     };
     owner(1);
-    game.harness.run(100);
+    game.harness.run(50);
     EXPECT_EQ(game.seen(1, "bag"), 3);
     EXPECT_EQ(game.seen(0, "bag"), -1);
     EXPECT_EQ(game.seen(0, "public"), 1);
     game.server().add<Health>(bag, Health{.points = 9});
-    game.harness.run(30);
+    game.harness.run(20);
     EXPECT_EQ(game.seen(1, "bag"), 9);
     EXPECT_EQ(game.seen(0, "bag"), -1);
     owner(0);
-    game.harness.run(100);
+    game.harness.run(50);
     EXPECT_EQ(game.seen(0, "bag"), 9);
     EXPECT_EQ(game.seen(1, "bag"), -1);
     game.expect_no_refused_rollbacks();
@@ -202,53 +202,30 @@ TEST(ServerDriven, CostsClientsNoCorrections) {
     game.harness.run(30);
     const std::vector<std::uint64_t> before{game.harness.client(0).stats().corrections,
                                             game.harness.client(1).stats().corrections};
-    for (std::int32_t step = 0; step < 12; ++step) {
+    for (std::int32_t step = 0; step < 8; ++step) {
         const float direction = step % 2 == 0 ? 1.0F : -1.0F;
         game.server().add<engine_api::PhysicsVelocitySet>(
             monster, engine_api::PhysicsVelocitySet{.value = {direction * 3.0F, 0.0F, 0.0F}});
         game.server().add<Health>(monster, Health{.points = step});
-        game.harness.run(10);
+        game.harness.run(8);
     }
     game.server().add<engine_api::PhysicsVelocitySet>(monster, engine_api::PhysicsVelocitySet{.value = {}});
-    game.harness.run(30);
+    game.harness.run(20);
     const float server_x = game.server().get<Transform>(monster).translation.x;
     for (std::size_t index = 0; index < 2; ++index) {
         EXPECT_EQ(game.harness.client(index).stats().corrections, before[index]) << "client " << index;
-        EXPECT_EQ(game.seen(index, "monster"), 11);
+        EXPECT_EQ(game.seen(index, "monster"), 7);
         const auto entity = game.client(index).find_by_name("monster");
         ASSERT_TRUE(entity.has_value());
         EXPECT_NEAR(game.client(index).get<Transform>(*entity).translation.x, server_x, 0.05F);
     }
     // Removed on the server, it goes on the clients, and a later correction is not refused by their old snapshots.
     game.server().add<engine_api::RemoveNetEntity>(monster);
-    game.harness.run(60);
+    game.harness.run(40);
     EXPECT_FALSE(game.client(0).find_by_name("monster").has_value());
     game.thing("late", "", 0.0F, 3);
-    game.harness.run(60);
+    game.harness.run(40);
     EXPECT_EQ(game.seen(0, "late"), 3);
-    game.expect_no_refused_rollbacks();
-}
-
-TEST(SendBudget, ManyMovingBodiesConvergeUnderASmallBudgetWithLatencyJitterAndLoss) {
-    HarnessConfig config = net_config(12, link(5, 3, 0.05F), link(5, 3, 0.05F), 21);
-    config.send_budget_bytes = 200;
-    Game game(config);
-    for (int index = 0; index < 8; ++index) {
-        game.harness.client(0).queue_input(
-            std::format("physics.spawn_box box_{:02} {} 2 {} 1", index, (index % 6) * 2, (index / 6) * 2));
-        game.harness.run(1);
-    }
-    game.harness.run(30);
-    for (int index = 0; index < 8; ++index) {
-        game.harness.client(1).queue_input(std::format("physics.push box_{:02} 2 3 1", index));
-        game.harness.run(1);
-    }
-    game.harness.run(100);
-    EXPECT_GT(game.harness.server().send_stats().held_back, 0U) << "the budget did hold entities back";
-    EXPECT_EQ(game.harness.server().stats().refusals(), 0U);
-    const std::uint64_t expected = hash(game.harness.server_app());
-    EXPECT_EQ(hash(game.harness.client_app(0)), expected);
-    EXPECT_EQ(hash(game.harness.client_app(1)), expected);
     game.expect_no_refused_rollbacks();
 }
 

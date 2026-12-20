@@ -50,7 +50,7 @@ TEST(Rollback, AFewBoxesResimulateToTheSameBits) {
 }
 
 TEST(Rollback, ManyBoxesMidCollisionResimulateToTheSameBits) {
-    exact_after_restore(40, 40, 30);
+    exact_after_restore(24, 40, 30);
 }
 
 TEST(Rollback, ALongWindowStillMatches) {

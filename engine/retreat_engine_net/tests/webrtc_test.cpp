@@ -114,7 +114,8 @@ public:
             if (!joined) {
                 return;
             }
-            ready_.push_back({.client = std::move(client), .connection = only<ServerConnected>(game_->events).back().connection});
+            ready_.push_back(
+                {.client = std::move(client), .connection = only<ServerConnected>(game_->events).back().connection});
         }
     }
     void TearDown() override {

@@ -100,9 +100,9 @@ TEST(Pacing, ALineQueuedJustBeforeAJumpStillReachesTheServer) {
     EXPECT_GT(harness->client(0).stats().resyncs, 0U);
     const auto& rejected = harness->server().rejected_lines();
     for (const std::string& marker : markers) {
-        EXPECT_TRUE(std::ranges::any_of(
-            rejected, [&](const std::string& line) { return line.find(marker) != std::string::npos; }))
-            << marker;
+        EXPECT_TRUE(std::ranges::any_of(rejected, [&](const std::string& line) {
+            return line.find(marker) != std::string::npos;
+        })) << marker;
     }
 }
 

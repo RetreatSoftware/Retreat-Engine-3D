@@ -41,9 +41,7 @@ endfunction()
 
 if(RETREAT_ENGINE_BUILD_TESTS)
     retreat_add_test(retreat_engine_platform tests/snapshot_name_test.cpp tests/host_test.cpp tests/sdl_input_test.cpp)
-    if(WIN32)
-        target_sources(retreat_engine_platform_test PRIVATE tests/crash_dump_test.cpp)
-    endif()
+    # tests/crash_dump_test.cpp starts a child process (0.1-0.25 s): not built (CLAUDE.md, "Rules without a fast test").
     if(NOT EMSCRIPTEN)
         # Needs a GPU device (WARP).
         target_sources(retreat_engine_platform_test PRIVATE tests/shader_host_test.cpp tests/bots_test.cpp)

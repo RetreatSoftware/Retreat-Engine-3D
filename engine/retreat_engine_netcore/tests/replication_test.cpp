@@ -212,7 +212,7 @@ TEST(Replication, AWorldAtRestCostsASmallFractionOfAFullState) {
     spawn_boxes(harness, 6);
     harness.run(20);
     const std::uint64_t before = harness.server().stats().bytes_sent;
-    harness.run(32);  // half a second
+    harness.run(32);                                                                          // half a second
     const std::uint64_t per_client = (harness.server().stats().bytes_sent - before) / 2 * 2;  // per client per second
     EXPECT_LT(per_client * 10, 6U * 90U * 30U) << per_client << " B/s per client";
     expect_converged(harness, 2);

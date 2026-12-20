@@ -29,7 +29,9 @@ FileReader folder_reader(std::string folder) {
         const std::streamoff size = in.tellg();
         in.seekg(0, std::ios::beg);
         Bytes bytes(size > 0 ? static_cast<std::size_t>(size) : 0);
-        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): istream reads chars
+        in.read(reinterpret_cast<char*>(bytes.data()),
+                static_cast<std::streamsize>(
+                    bytes.size()));  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): istream reads chars
         if (in.bad() || size < 0 || in.gcount() != static_cast<std::streamsize>(bytes.size())) {
             return std::unexpected(ReadError("cannot read the file " + file.generic_string(), false));
         }

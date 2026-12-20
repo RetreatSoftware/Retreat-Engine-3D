@@ -147,10 +147,10 @@ TEST(Motion, StairsArePredictedWithoutCorrections) {
     auto harness = stairs_harness(10, conditions_of(5, 0, 0.0F));
     send(*harness, "test.walk hero 4 0");
     const auto before = harness->client(0).stats().corrections;
-    harness->run(75);
+    harness->run(60);
     EXPECT_EQ(harness->client(0).stats().corrections, before);
     send(*harness, "test.walk hero 0 0");
-    harness->run(30);
+    harness->run(20);
     EXPECT_GT(position(harness->server_app(), "hero").y, 1.5F);
     expect_all_at_the_same_place(*harness);
 }
@@ -218,9 +218,9 @@ TEST(Motion, WithEnoughLeadACharacterIsPredictedWithoutCorrections) {
     auto harness = mover_harness(10, conditions_of(5, 0, 0.0F));
     // Client 1 only learns what client 0 does from the server, so judge a game with one player.
     run_line(*harness, 0, "test.axis 1");
-    harness->run(20);
+    harness->run(15);
     const auto before = harness->client(0).stats().corrections;
-    harness->run(80);
+    harness->run(50);
     EXPECT_EQ(harness->server().late_inputs(), 0U);
     EXPECT_EQ(harness->client(0).stats().corrections, before);
 }
@@ -229,14 +229,14 @@ TEST(Motion, LagJitterAndLossAreCorrectedAndConverge) {
     auto harness = mover_harness(3, conditions_of(6, 3, 0.15F));
     run_line(*harness, 0, "test.axis 1");
     run_line(*harness, 1, "test.axis -1");
-    harness->run(50);
+    harness->run(40);
     run_line(*harness, 0, "test.axis 0");
     run_line(*harness, 1, "test.axis 0");
-    harness->run(50);
+    harness->run(40);
     EXPECT_GT(harness->client(0).stats().corrections, 0U);
     expect_movers_converged(*harness);
     const auto settled = harness->client(0).stats().corrections;
-    harness->run(40);
+    harness->run(25);
     EXPECT_EQ(harness->client(0).stats().corrections, settled);
 }
 

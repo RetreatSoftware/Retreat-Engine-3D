@@ -1221,3 +1221,39 @@ Applies once the engine has a first loop; build the missing pieces in this order
   - **Server send cost at 32 clients** (measured by the load run: 12 to 25 ms per broadcast before): each broadcast decides every entity's audience once (`Audiences`: private owner, zone, zone-wide) instead of string lookups per client, a client's view borrows the one picture of the world (`StateView`), and `DeltaEncoder::encode_view` remembers values in place (no new map and no copy of unchanged values per client). Same rules and tests as before.
   - **UI order in one frame** (`UiGridSystems::WriteViews` then `ReadViews`, then the engine draws windows, HUD and panels): modules that show item windows write their views first, modules whose HUD steps aside read them after, so in the browser (one thread) the bars no longer stayed a frame or two after a window opened. Test `ui_grid_commands.rs` (fails without the sets).
   - Also: `ui.drag_first <grid>` (drag a window's first item: a script cannot know a rolled drop's id), `assert.audio_played <path> [count]` (sound events heard per file), and a `wait_until` that keeps failing logs `<file>:<line>: still waiting after <n> of <max> ticks: <error>` every 1920 ticks (a killed, stuck network check shows which line held it and why).
+
+## Rules without a fast test (task Q4a, 2026-12-17)
+
+Every C++ test runs in at most 0.1 s in `native-debug` (the user's rule; root `CLAUDE.md`, "Working rules"). The rules below
+lost their automated test because no 0.1 s version exists; try them by hand, or restore a test with a smaller scene.
+Real defects found on the way: the mip chain of every texture and the byte-by-byte file reads (`folder_reader`, the store's
+`read_text_file`) cost 60% and 70% of a model load in a debug build (fixed in `image.cpp`, `asset_server.cpp`, `file_io.cpp`).
+
+- **A read-back given up on leaves no callback behind** and **reports exactly once past its time limit** (gpu tests
+  `a_read_back_given_up_on_leaves_no_callback_behind`, `..._reports_exactly_once_even_past_its_time_limit`): each needs a
+  device of its own (0.26 s).
+- **WebRTC transport:** heartbeats keep a quiet connection alive, a client that stops polling times out, joins beyond
+  the pending limit wait their turn, a refused or unreachable port (Windows takes 1-2 s per attempt). The pure rule is
+  `liveness_test`; the 503 and 500 answers of the signaling are tested with a fake server.
+- **Host-level shader tests run on a fake device** (`retreat_engine_platform/tests/fake_device.hpp`); compiling and drawing
+  with a real device is the render and gpu tests' (a shared WARP device in a gtest environment).
+- **Network timing at seconds scale** (`latency_test.cpp`, deleted): another player sees an action within
+  `local_latency_budget_ms` after joining and a minute later, after a stalled join, after either window froze for 1 s
+  and 3 s, after a late join; and the other player moves evenly while the observer drains its lead. They need 6 to 70
+  seconds of 75 fps play. The pure pacing rules are `tick_pacing_test`; the walkers network scenario of
+  `cpp_net_game` (a tool, run by name) shows the delay.
+- **Pacing:** a client whose clock runs 5% fast never piles up lead (needs about 2000 ticks); a slow renderer's late
+  inputs fall below 64 per 640 ticks once its pacing has converged (about 600 ticks); a stall longer than 2 s and frame rates
+  of 60 and 144 per second in `Frames` are not tried.
+- **Send budget:** many moving bodies converge under a 200 byte budget with latency, jitter and 5% loss (30 boxes, 900
+  ticks). The budget's own rules are `state_delta_test`.
+- **Removed entities are purged after the rollback window** (512 ticks) in `NetState`; the purge is covered by the
+  physics app's rollback tests.
+- **Long rollback window:** a restore after 512 ticks (`Rollback.ALongWindowStillMatches` now 128 ticks).
+- **The crash dump** of an unhandled crash (`crash_dump_test.cpp`, not built: it starts a child process, 0.1-0.25 s).
+  Run it by hand by adding the file to the platform test target.
+- Reduced, not removed: scenes and tick counts of the replication, prediction, motion, slow-client, interest and
+  reconnect tests (`Reconnect` takes `HarnessConfig::reconnect_window_ticks`), the rain scene of the physics
+  determinism goldens (24 boxes, 300 ticks; `state_hash 0x1e4ff1fc6b57d506`, re-recorded 2026-12-17).
+- **Seams added** (defaults unchanged): `RelayConfig::backoff_scale` and `poll_interval`,
+  `WebRtcClientConfig::retry_wait_ms`, `HarnessConfig::reconnect_window_ticks`, `mover_harness(..., clients)`.
